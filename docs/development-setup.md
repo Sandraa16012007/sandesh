@@ -1,0 +1,159 @@
+# SANDESH Development Setup & Operations
+
+This document covers day-to-day development workflows, Docker container management, running tests, database migrations, health checking, and troubleshooting.
+
+---
+
+## 1. Daily Development Workflow
+
+```bash
+# 1. Start all infrastructure containers
+docker compose up -d
+
+# 2. In a separate terminal, run the Next.js frontend dev server
+cd frontend
+npm run dev
+
+# 3. Access local endpoints:
+#    Frontend Dashboard:   http://localhost:3000/dashboard
+#    Django API Root:      http://localhost:8000/api/v1/
+#    Interactive API Docs: http://localhost:8000/api/docs/
+#    Mailpit Email UI:     http://localhost:8025/
+```
+
+---
+
+## 2. Docker Service Management
+
+### Common Commands
+
+```bash
+# Start all services in the background
+docker compose up -d
+
+# Stop all services gracefully
+docker compose down
+
+# Stop all services and remove named volumes (Warning: resets Postgres DB & Redis)
+docker compose down -v
+
+# View real-time logs from all services
+docker compose logs -f
+
+# View logs from a specific container
+docker compose logs backend -f
+docker compose logs worker -f
+
+# Restart a specific service (e.g. after code changes)
+docker compose restart backend
+docker compose restart worker
+```
+
+---
+
+## 3. Database Migrations & Django CLI
+
+All Django commands should be run inside the `sandesh-backend` container:
+
+```bash
+# Apply pending migrations
+docker compose exec backend python manage.py migrate
+
+# Create new migrations when modifying models
+docker compose exec backend python manage.py makemigrations
+
+# Open interactive Django Python shell
+docker compose exec backend python manage.py shell
+
+# Create a local administrative superuser
+docker compose exec -it backend python manage.py createsuperuser
+```
+
+### PostgreSQL Data Persistence
+PostgreSQL stores data in the named Docker volume `pgdata`. Even when containers are stopped, rebuilt, or restarted (`docker compose restart db`), database records, schemas, and migrations persist intact.
+
+---
+
+## 4. Background Workers & Celery Tasks
+
+Celery tasks execute inside the `sandesh-worker` container, connected to Redis broker on database `1` and storing results on database `2`.
+
+```bash
+# Monitor Celery worker output in real-time
+docker compose logs worker -f
+
+# Test Celery task execution via Django shell
+docker compose exec backend python manage.py shell -c "from apps.core.tasks import test_celery_task; res = test_celery_task.delay(10, 20); print('Task ID:', res.id, 'Result:', res.get(timeout=5))"
+```
+
+---
+
+## 5. Health Check & Monitoring
+
+The health check view (`GET /api/v1/health/`) verifies:
+1. **Django Web Application**: Returns `200 OK` when healthy.
+2. **PostgreSQL**: Performs a live `SELECT 1;` query against the database.
+3. **Redis**: Sends a `PING` command to the Redis server.
+
+### Direct Backend Check
+```bash
+curl http://localhost:8000/api/v1/health/
+# Output: {"status":"ok","database":"ok","redis":"ok","version":"1.0.0"}
+```
+
+### Frontend Proxy Check (Through Next.js Rewrite)
+```bash
+curl http://localhost:3000/api/v1/health/
+# Proxied seamlessly through Next.js rewrite in next.config.ts
+```
+
+### Dashboard Live Widget
+The sidebar contains a **SYSTEM STATUS** widget that automatically polls the health endpoint every 30 seconds and renders:
+- Application: `Online` (Green dot)
+- Database: `Connected` (Teal dot)
+- Redis: `Healthy` (Teal dot)
+- A manual retry button `↻` allows on-demand status refreshes without page reloads.
+
+---
+
+## 6. Frontend Commands & Quality Checks
+
+```bash
+cd frontend
+
+# Run development server with Hot Module Replacement (Turbopack)
+npm run dev
+
+# Run type check (TypeScript compiler)
+npx tsc --noEmit
+
+# Run ESLint validation
+npm run lint
+
+# Build production bundle with Webpack
+npm run build
+
+# Start production server locally
+npm run start
+```
+
+---
+
+## 7. Troubleshooting Common Issues
+
+### 1. `EPERM: operation not permitted` on Windows Builds
+- **Cause**: Windows file-lock transient collision during Next.js cache generation.
+- **Fix**: Re-run the build command or run outside isolated sandbox environments (`npm run build`).
+
+### 2. Port Collisions (e.g., 5432 or 8000 already in use)
+- **Cause**: Local PostgreSQL or Django servers already running on the host.
+- **Fix**: Stop the conflicting host process or adjust the host-side port binding in `docker-compose.yaml` (e.g. `"5433:5432"`).
+
+### 3. Backend Unreachable from Frontend
+- **Check**: Verify `BACKEND_INTERNAL_URL` in `frontend/.env.local` points to `http://localhost:8000`.
+- **Check**: Verify `docker compose ps` shows `sandesh-backend` is in an `Up (healthy)` state.
+- **Check**: Check container logs with `docker compose logs backend --tail 50`.
+
+### 4. Celery Worker Disconnected
+- **Check**: Ensure `sandesh-redis` container is healthy (`docker compose ps`).
+- **Fix**: Restart the worker container: `docker compose restart worker`.

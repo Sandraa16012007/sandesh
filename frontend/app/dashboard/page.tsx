@@ -33,7 +33,7 @@ export default function DashboardPage() {
             {/* Manage Audience Button */}
             <Link
               href="/audience"
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#6D4FD3] text-[#6D4FD3] bg-white hover:bg-[#F5F3FF] text-sm font-semibold transition-colors shadow-2xs"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#6D4FD3] text-[#6D4FD3] bg-white hover:bg-[#F5F3FF] text-sm font-semibold transition-all duration-150 shadow-2xs active:scale-95"
             >
               <UsersIcon size={18} strokeWidth={2.2} />
               Manage Audience
@@ -42,7 +42,7 @@ export default function DashboardPage() {
             {/* + Create Campaign Button */}
             <Link
               href="/campaigns/create"
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#6D4FD3] hover:bg-[#5B3FBD] text-white text-sm font-semibold transition-colors shadow-2xs"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#6D4FD3] hover:bg-[#5B3FBD] text-white text-sm font-semibold transition-all duration-150 shadow-2xs active:scale-95"
             >
               <PlusIcon size={18} strokeWidth={2.5} />
               Create Campaign

@@ -103,8 +103,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onClick={onClose}
                 className={`group flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-150 ${
                   active
-                    ? "bg-[#F4F0FD] text-[#6D4FD3] font-semibold shadow-xs"
-                    : "text-[#5B607A] hover:text-[#0F1222] hover:bg-[#F4F3FB]"
+                    ? "bg-[#F4F0FD] text-[#6D4FD3] font-semibold shadow-xs border-l-2 border-[#6D4FD3] pl-[calc(theme(spacing[3.5])-2px)]"
+                    : "text-[#5B607A] hover:text-[#0F1222] hover:bg-[#F4F3FB] hover:translate-x-0.5"
                 }`}
               >
                 <div className="flex items-center gap-3">

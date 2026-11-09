@@ -96,8 +96,8 @@ export const Topbar: React.FC<TopbarProps> = ({
   <header
     className={`sticky top-0 z-30 flex h-16 w-full items-center justify-between border-b border-[#E3E1F1] bg-white/90 px-4 sm:px-6 backdrop-blur-md transition-all ${className}`}
   >
-    {/* Left: Mobile hamburger & Left-aligned Search Bar */}
-    <div className="flex items-center gap-3 min-w-0 flex-1 max-w-md">
+    {/* Left: Mobile hamburger & Breadcrumb / Search Bar */}
+    <div className="flex items-center gap-3 min-w-0 flex-1 max-w-xl">
       {onToggleMobileSidebar && (
         <button
           type="button"
@@ -109,7 +109,19 @@ export const Topbar: React.FC<TopbarProps> = ({
         </button>
       )}
 
-      {/* Global Search Bar (Moved to Left) */}
+      {/* Breadcrumb info (desktop visible when provided) */}
+      {(breadcrumb || title) && (
+        <div className="hidden lg:flex flex-col shrink-0 pr-3 border-r border-[#E3E1F1]/70">
+          <span className="text-[10px] font-medium text-[#5B607A] leading-tight">
+            {breadcrumb}
+          </span>
+          <span className="text-xs font-bold text-[#0F1222] leading-tight">
+            {title}
+          </span>
+        </div>
+      )}
+
+      {/* Global Search Bar */}
       <div className="w-full">
         <div className="relative">
           <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-[#5B607A]">
@@ -121,8 +133,11 @@ export const Topbar: React.FC<TopbarProps> = ({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search audience, campaigns, templates..."
-            className="w-full rounded-xl border border-[#E3E1F1] bg-[#FAF9FD] py-2 pl-9 pr-4 text-xs sm:text-sm text-[#0F1222] placeholder:text-[#5B607A] transition-all focus:border-[#6D4FD3] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#6D4FD3]/15"
+            className="w-full rounded-xl border border-[#E3E1F1] bg-[#FAF9FD] py-2 pl-9 pr-14 text-xs sm:text-sm text-[#0F1222] placeholder:text-[#5B607A] transition-all focus:border-[#6D4FD3] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#6D4FD3]/15"
           />
+          <kbd className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md border border-[#E3E1F1] bg-white px-1.5 py-0.5 text-[10px] font-semibold text-[#5B607A] shadow-2xs">
+            ⌘K
+          </kbd>
         </div>
       </div>
     </div>

@@ -100,7 +100,7 @@ export const PendingApprovalsCard: React.FC<PendingApprovalsCardProps> = ({
                       onClick={() => handleAction(person.id, "rejected")}
                       aria-label={`Reject ${person.name}`}
                       title="Reject"
-                      className="h-8 w-8 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200/70 flex items-center justify-center transition-colors"
+                      className="h-8 w-8 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 hover:scale-105 active:scale-95 border border-rose-200/70 flex items-center justify-center transition-all duration-150"
                     >
                       <CloseIcon size={15} strokeWidth={2.5} />
                     </button>
@@ -109,7 +109,7 @@ export const PendingApprovalsCard: React.FC<PendingApprovalsCardProps> = ({
                       onClick={() => handleAction(person.id, "approved")}
                       aria-label={`Approve ${person.name}`}
                       title="Approve"
-                      className="h-8 w-8 rounded-lg bg-teal-50 text-teal-700 hover:bg-teal-100 border border-teal-200/70 flex items-center justify-center transition-colors"
+                      className="h-8 w-8 rounded-lg bg-teal-50 text-teal-700 hover:bg-teal-100 hover:scale-105 active:scale-95 border border-teal-200/70 flex items-center justify-center transition-all duration-150"
                     >
                       <CheckIcon size={15} strokeWidth={2.5} />
                     </button>

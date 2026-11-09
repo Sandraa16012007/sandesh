@@ -59,7 +59,7 @@ export const RecentCampaignsTable: React.FC<RecentCampaignsTableProps> = ({
         </div>
         <Link
           href="/campaigns"
-          className="inline-flex items-center gap-1 text-xs font-semibold text-[#6D4FD3] hover:text-[#5B3FBD] transition-colors"
+          className="inline-flex items-center gap-1 text-xs font-semibold text-[#6D4FD3] hover:text-[#5B3FBD] transition-all duration-150 hover:underline underline-offset-2 active:scale-95"
         >
           View all
           <ChevronRightIcon size={14} />
@@ -141,7 +141,7 @@ export const RecentCampaignsTable: React.FC<RecentCampaignsTableProps> = ({
         <span>Showing 4 of 29 campaigns</span>
         <button
           type="button"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#6D4FD3] hover:text-[#5B3FBD] transition-colors"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#6D4FD3] hover:text-[#5B3FBD] hover:underline underline-offset-2 transition-all duration-150 active:scale-95"
         >
           <DownloadIcon size={14} />
           Download Registry Report (CSV)

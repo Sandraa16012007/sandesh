@@ -48,7 +48,7 @@ export const AudienceGrowthChart: React.FC<AudienceGrowthChartProps> = ({
         <div className="relative shrink-0">
           <button
             type="button"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E3E1F1] bg-white text-xs font-medium text-[#0F1222] hover:bg-[#F4F3FB] transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E3E1F1] bg-white text-xs font-medium text-[#0F1222] hover:bg-[#F4F3FB] transition-all duration-150 active:scale-95"
           >
             <span>{selectedRange}</span>
             <ChevronDownIcon size={14} className="text-[#5B607A]" />

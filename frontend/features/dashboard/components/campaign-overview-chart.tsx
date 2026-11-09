@@ -63,7 +63,7 @@ export const CampaignOverviewChart: React.FC<CampaignOverviewChartProps> = ({
             {/* Vertical Bar */}
             <div className="h-[110px] flex items-end">
               <div
-                className="w-11 sm:w-13 rounded-t-xl transition-all duration-500 ease-out hover:opacity-90"
+                className="w-11 sm:w-13 rounded-t-xl transition-all duration-150 ease-out hover:opacity-80 cursor-pointer"
                 style={{
                   height: `${bar.heightPx}px`,
                   backgroundColor: bar.color,

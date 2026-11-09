@@ -60,7 +60,7 @@ export const AudienceStateChart: React.FC<AudienceStateChartProps> = ({
               {/* Progress Bar Track */}
               <div className="h-2 w-full bg-[#F4F3FB] rounded-full overflow-hidden">
                 <div
-                  className="h-full rounded-full transition-all duration-500 ease-out"
+                  className="h-full rounded-full transition-all duration-300 ease-out group-hover:brightness-110"
                   style={{
                     width: `${item.percentage}%`,
                     backgroundColor: color,

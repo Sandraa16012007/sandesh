@@ -23,12 +23,12 @@ export const KPICards: React.FC<KPICardsProps> = ({ className = "" }) => {
       className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 ${className}`}
     >
       {/* 1. TOTAL AUDIENCE */}
-      <div className="bg-white border border-[#E3E1F1] rounded-2xl p-5 shadow-xs hover:border-[#6D4FD3]/30 transition-all">
+      <div className="bg-white border border-[#E3E1F1] rounded-2xl p-5 shadow-xs hover:border-[#6D4FD3]/30 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 group">
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-semibold tracking-wider text-[#5B607A] uppercase">
             Total Audience
           </span>
-          <div className="h-9 w-9 rounded-xl bg-[#F5F3FF] text-[#6D4FD3] flex items-center justify-center">
+          <div className="h-9 w-9 rounded-xl bg-[#F5F3FF] text-[#6D4FD3] flex items-center justify-center group-hover:scale-110 transition-transform duration-200">
             <UsersIcon size={18} strokeWidth={2.2} />
           </div>
         </div>
@@ -47,12 +47,12 @@ export const KPICards: React.FC<KPICardsProps> = ({ className = "" }) => {
       </div>
 
       {/* 2. ACTIVE CAMPAIGNS */}
-      <div className="bg-white border border-[#E3E1F1] rounded-2xl p-5 shadow-xs hover:border-[#6D4FD3]/30 transition-all">
+      <div className="bg-white border border-[#E3E1F1] rounded-2xl p-5 shadow-xs hover:border-[#6D4FD3]/30 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 group">
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-semibold tracking-wider text-[#5B607A] uppercase">
             Active Campaigns
           </span>
-          <div className="h-9 w-9 rounded-xl bg-[#E0F7FA] text-[#0284C7] flex items-center justify-center">
+          <div className="h-9 w-9 rounded-xl bg-[#E0F7FA] text-[#0284C7] flex items-center justify-center group-hover:scale-110 transition-transform duration-200">
             <CampaignsIcon size={18} strokeWidth={2.2} />
           </div>
         </div>
@@ -69,12 +69,12 @@ export const KPICards: React.FC<KPICardsProps> = ({ className = "" }) => {
       </div>
 
       {/* 3. SAVED SEGMENTS */}
-      <div className="bg-white border border-[#E3E1F1] rounded-2xl p-5 shadow-xs hover:border-[#6D4FD3]/30 transition-all">
+      <div className="bg-white border border-[#E3E1F1] rounded-2xl p-5 shadow-xs hover:border-[#6D4FD3]/30 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 group">
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-semibold tracking-wider text-[#5B607A] uppercase">
             Saved Segments
           </span>
-          <div className="h-9 w-9 rounded-xl bg-[#E0F2F1] text-[#0D9488] flex items-center justify-center">
+          <div className="h-9 w-9 rounded-xl bg-[#E0F2F1] text-[#0D9488] flex items-center justify-center group-hover:scale-110 transition-transform duration-200">
             <SegmentsIcon size={18} strokeWidth={2.2} />
           </div>
         </div>
