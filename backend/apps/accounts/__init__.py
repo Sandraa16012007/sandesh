@@ -1,0 +1,4 @@
+"""
+Accounts application package.
+"""
+
