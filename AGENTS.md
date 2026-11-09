@@ -26,4 +26,4 @@ SANDESH is a modular-monolith targeted messaging platform designed for public co
 - Update the README.md file after implementation of any core feature or module, and also propose changes to PRD.md if needed. Refer to docs folder for more information, designs and requirements.
 
 ## UI Design
-- Keep the UI consistent across all pages in the app. Refer to the home/landing page whenever creating a new component or page so that the UI and component design, overall style, color pallete and typography is consistent across all pages.
+- Keep the UI consistent across all pages in the app. Refer to the dashboard page whenever creating a new component or page so that the UI and component design, overall style, color pallete and typography is consistent across all pages.

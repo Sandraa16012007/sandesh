@@ -42,6 +42,13 @@ out/
 .npm
 *.tsbuildinfo
 next-env.d.ts
+.vercel
+coverage/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+*.log
 
 # Docker data & local storage
 pgdata/
