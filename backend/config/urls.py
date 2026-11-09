@@ -27,6 +27,7 @@ urlpatterns = [
     ),
 
     # Version 1 API Root
+    path("api/v1/auth/", include("apps.accounts.urls", namespace="accounts")),
     path("api/v1/", include("apps.core.urls", namespace="core")),
 ]
 

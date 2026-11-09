@@ -93,3 +93,20 @@ For comprehensive guides, refer to the `docs/` directory:
 - [Development Setup & Operations](docs/development-setup.md) — Workflows, migrations, Celery, and troubleshooting.
 - [Project Structure](docs/project-structure.md) — Annotated directory tree of the frontend and backend.
 - [Product Requirements Document](docs/PRD.md) — Full product specification and architecture.
+
+---
+
+## Authentication & Accounts Module (PRD Section 4.5, 8.2, 9.2, 10.3, 12.1)
+
+- **Custom User Model**: Primary identifier email (case-insensitive & unique), role-based status tracking (`PENDING`, `INVITED`, `ACTIVE`, `DEACTIVATED`), check constraints enforcing roles for active users, and `is_active` status mapping.
+- **JWT Architecture**: 15-minute access token in response body, 7-day refresh token stored in an `httpOnly`, `SameSite=Lax`, `Secure` (outside debug) cookie scoped to `/api/v1/auth/`.
+- **Security & Throttling**:
+  - Per-account lockout after 5 consecutive failed login attempts for 15 minutes.
+  - Per-IP DRF throttles: login (5/min), registration (5/hour), `NUM_PROXIES` header parsing for client IP resolution behind Next.js proxy.
+  - Token rotation on refresh with immediate blacklisting of stale refresh tokens and invalidation upon logout.
+- **Endpoints**:
+  - `POST /api/v1/auth/register` (Public registration, creates `PENDING` account, never issues tokens)
+  - `POST /api/v1/auth/login` (Email + password authentication, issues access token and sets refresh cookie)
+  - `POST /api/v1/auth/refresh` (Rotates refresh cookie and returns new access token)
+  - `POST /api/v1/auth/logout` (Blacklists refresh token and clears cookie)
+
