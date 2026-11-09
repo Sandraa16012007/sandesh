@@ -1,0 +1,56 @@
+@import "tailwindcss";
+
+:root {
+  --brand-purple: #8F72E8;
+  --brand-navy: #2B366D;
+  --brand-sky: #70D8FB;
+  --purple-600: #6D4FD3;
+  --purple-700: #5B3FBD;
+  --purple-50: #F5F3FF;
+  --purple-100: #E9E2FB;
+  --bg-app: #F4F3FB;
+  --border: #E3E1F1;
+  --text-secondary: #5B607A;
+  --ink: #0F1222;
+}
+
+@theme {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --color-brand-purple: #8F72E8;
+  --color-brand-navy: #2B366D;
+  --color-brand-sky: #70D8FB;
+  --color-purple-600: #6D4FD3;
+  --color-purple-700: #5B3FBD;
+  --color-purple-50: #F5F3FF;
+  --color-purple-100: #E9E2FB;
+  --color-bg-app: #F4F3FB;
+  --color-border: #E3E1F1;
+  --color-text-secondary: #5B607A;
+  --color-ink: #0F1222;
+}
+
+* {
+  border-color: var(--border);
+}
+
+body {
+  background-color: var(--bg-app);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Glass & Crisp Card Utilities */
+.glass-panel {
+  background: rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--border);
+}
+
+.card-crisp {
+  background-color: #ffffff;
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 3px 0 rgba(15, 18, 34, 0.04), 0 1px 2px -1px rgba(15, 18, 34, 0.02);
+}
