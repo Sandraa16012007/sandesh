@@ -126,3 +126,4 @@ frontend/
 └── types/                    # Shared TypeScript interfaces
     └── dashboard.ts          # Domain types for KPIs, charts, campaigns, and statuses
 ```
+

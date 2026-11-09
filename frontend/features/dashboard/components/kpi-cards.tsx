@@ -91,12 +91,12 @@ export const KPICards: React.FC<KPICardsProps> = ({ className = "" }) => {
       </div>
 
       {/* 4. MESSAGE TEMPLATES */}
-      <div className="bg-white border border-[#E3E1F1] rounded-2xl p-5 shadow-xs hover:border-[#6D4FD3]/30 transition-all">
+      <div className="bg-white border border-[#E3E1F1] rounded-2xl p-5 shadow-xs hover:border-[#6D4FD3]/30 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 group">
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-semibold tracking-wider text-[#5B607A] uppercase">
             Message Templates
           </span>
-          <div className="h-9 w-9 rounded-xl bg-[#F5F3FF] text-[#8F72E8] flex items-center justify-center">
+          <div className="h-9 w-9 rounded-xl bg-[#F5F3FF] text-[#8F72E8] flex items-center justify-center group-hover:scale-110 transition-transform duration-200">
             <TemplatesIcon size={18} strokeWidth={2.2} />
           </div>
         </div>
@@ -113,12 +113,12 @@ export const KPICards: React.FC<KPICardsProps> = ({ className = "" }) => {
       </div>
 
       {/* 5. PENDING APPROVALS */}
-      <div className="bg-white border border-[#E3E1F1] rounded-2xl p-5 shadow-xs hover:border-[#6D4FD3]/30 transition-all">
+      <div className="bg-white border border-[#E3E1F1] rounded-2xl p-5 shadow-xs hover:border-[#6D4FD3]/30 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 group">
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-semibold tracking-wider text-[#5B607A] uppercase">
             Pending Approvals
           </span>
-          <div className="h-9 w-9 rounded-xl bg-[#FEE2E2] text-[#DC2626] flex items-center justify-center">
+          <div className="h-9 w-9 rounded-xl bg-[#FEE2E2] text-[#DC2626] flex items-center justify-center group-hover:scale-110 transition-transform duration-200">
             <ShieldAlertIcon size={18} strokeWidth={2.2} />
           </div>
         </div>

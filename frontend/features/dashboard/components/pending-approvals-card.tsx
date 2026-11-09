@@ -61,7 +61,7 @@ export const PendingApprovalsCard: React.FC<PendingApprovalsCardProps> = ({
       </div>
 
       {/* List */}
-      <div className="p-6 divide-y divide-[#E3E1F1]/50 space-y-4">
+      <div className="p-6 space-y-4">
         {approvals.map((person, idx) => {
           const theme = avatarThemes[idx % avatarThemes.length];
           return (

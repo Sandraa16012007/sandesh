@@ -135,9 +135,6 @@ export const Topbar: React.FC<TopbarProps> = ({
             placeholder="Search audience, campaigns, templates..."
             className="w-full rounded-xl border border-[#E3E1F1] bg-[#FAF9FD] py-2 pl-9 pr-14 text-xs sm:text-sm text-[#0F1222] placeholder:text-[#5B607A] transition-all focus:border-[#6D4FD3] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#6D4FD3]/15"
           />
-          <kbd className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md border border-[#E3E1F1] bg-white px-1.5 py-0.5 text-[10px] font-semibold text-[#5B607A] shadow-2xs">
-            ⌘K
-          </kbd>
         </div>
       </div>
     </div>

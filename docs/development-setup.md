@@ -157,3 +157,4 @@ npm run start
 ### 4. Celery Worker Disconnected
 - **Check**: Ensure `sandesh-redis` container is healthy (`docker compose ps`).
 - **Fix**: Restart the worker container: `docker compose restart worker`.
+
