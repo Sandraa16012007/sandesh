@@ -101,16 +101,23 @@ For comprehensive guides, refer to the `docs/` directory:
 - **Custom User Model**: Primary identifier email (case-insensitive & unique), role-based status tracking (`PENDING`, `INVITED`, `ACTIVE`, `DEACTIVATED`), check constraints enforcing roles for active users, and `is_active` status mapping.
 - **JWT Architecture**: 15-minute access token in response body, 7-day refresh token stored in an `httpOnly`, `SameSite=Lax`, `Secure` (outside debug) cookie scoped to `/api/v1/auth/`.
 - **Security & Throttling**:
-  - Per-account lockout after 5 consecutive failed login attempts for 15 minutes.
-  - Per-IP DRF throttles: login (5/min), registration (5/hour), `NUM_PROXIES` header parsing for client IP resolution behind Next.js proxy.
-  - Token rotation on refresh with immediate blacklisting of stale refresh tokens and invalidation upon logout.
+  - Per-account lockout after 5 consecutive failed login attempts for 15 minutes; successful login resets the counter.
+  - Per-IP DRF throttles: login (5/min), registration (5/hour), forgot password (5/hour), general authenticated API (120/min/user).
+  - Reverse proxy handling: `NUM_PROXIES` and `get_client_ip` extract the real client IP address from `X-Forwarded-For` behind the Next.js rewrite.
+  - Password validators: minimum 10 characters, not common, not entirely numeric, and not similar to email/full name.
+  - Token timeouts: 1 day for password resets, 3 days for invitations (PRD Section 12.1); strictly single-use and invalidated immediately upon password creation.
+  - Token rotation on refresh with immediate blacklisting of stale refresh tokens and invalidation upon logout or deactivation.
+  - Anti-enumeration: uniform 202 response for forgot-password requests regardless of email existence or status.
 - **Endpoints**:
   - `POST /api/v1/auth/register` (Public registration, creates `PENDING` account, never issues tokens)
   - `POST /api/v1/auth/login` (Email + password authentication, issues access token and sets refresh cookie)
   - `POST /api/v1/auth/refresh` (Rotates refresh cookie and returns new access token)
   - `POST /api/v1/auth/logout` (Blacklists refresh token and clears cookie)
   - `GET /api/v1/auth/me` (Authenticated profile endpoint returning user profile and complete permissions array)
-  - `PATCH /api/v1/auth/me` (Updates user profile: full name, phone, designation)
+  - `PATCH /api/v1/auth/me` (Updates user profile: full name, phone, designation; email, role, department remain read-only)
+  - `POST /api/v1/auth/change-password` (Authenticated password change requiring current password; invalidates other sessions)
+  - `POST /api/v1/auth/forgot-password` (Public password reset request with uniform 202 response)
+  - `POST /api/v1/auth/set-password` (Public password setup for invitations and resets; transitions `INVITED` to `ACTIVE`)
 
 ---
 

@@ -9,6 +9,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .serializers import (
+    ChangePasswordSerializer,
+    ForgotPasswordSerializer,
     LoginSerializer,
     RegisterSerializer,
     UserProfileSerializer,
@@ -23,7 +25,12 @@ from .services import (
     rotate_refresh_token,
     set_refresh_cookie,
 )
-from .throttles import LoginRateThrottle, RegisterRateThrottle
+from .throttles import (
+    ForgotPasswordRateThrottle,
+    LoginRateThrottle,
+    RegisterRateThrottle,
+)
+from .user_services import change_user_password, request_password_reset
 
 
 class RegisterView(APIView):
@@ -206,4 +213,85 @@ class MeView(APIView):
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+class ChangePasswordView(APIView):
+    """
+    Authenticated user password change endpoint.
+    POST /api/v1/auth/change-password
+    Requires current password; enforces password validators; invalidates other sessions.
+    PRD Sections 8.2 D2-08, 10.3.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        summary="Change user password",
+        request=ChangePasswordSerializer,
+        responses={
+            200: OpenApiResponse(description="Password changed successfully."),
+            400: OpenApiResponse(description="Validation error or wrong current password."),
+            401: OpenApiResponse(description="Unauthenticated."),
+        },
+    )
+    def post(self, request):
+        serializer = ChangePasswordSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        new_access, new_refresh = change_user_password(
+            user=request.user,
+            current_password=serializer.validated_data["current_password"],
+            new_password=serializer.validated_data["new_password"],
+            new_password_confirm=serializer.validated_data["new_password_confirm"],
+        )
+
+        response = Response(
+            {
+                "message": "Password changed successfully.",
+                "access": new_access,
+            },
+            status=status.HTTP_200_OK,
+        )
+        set_refresh_cookie(response, new_refresh)
+        return response
+
+
+class ForgotPasswordView(APIView):
+    """
+    Public forgot password endpoint.
+    POST /api/v1/auth/forgot-password
+    Sends one-time reset link with 1-day expiry.
+    Returns uniform 202 response to prevent account enumeration.
+    PRD Sections 10.3, 12.1.
+    """
+
+    permission_classes = [AllowAny]
+    throttle_classes = [ForgotPasswordRateThrottle]
+
+    @extend_schema(
+        summary="Request password reset link",
+        request=ForgotPasswordSerializer,
+        responses={
+            202: OpenApiResponse(
+                description="Uniform response indicating email sent if account exists."
+            ),
+            400: OpenApiResponse(description="Validation error."),
+        },
+    )
+    def post(self, request):
+        serializer = ForgotPasswordSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        request_password_reset(serializer.validated_data["email"])
+
+        return Response(
+            {
+                "message": (
+                    "If an active account exists with that email address, "
+                    "a password reset link has been sent."
+                )
+            },
+            status=status.HTTP_202_ACCEPTED,
+        )
+
 

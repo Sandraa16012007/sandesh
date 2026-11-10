@@ -97,10 +97,14 @@ DATABASES = {
     }
 }
 
-# Password validation
+# Password validation (PRD Section 8.2 D2-05, 12.1)
 AUTH_PASSWORD_VALIDATORS = [
     {
         "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
+        "OPTIONS": {
+            "user_attributes": ("email", "full_name"),
+            "max_similarity": 0.7,
+        },
     },
     {
         "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
@@ -115,6 +119,10 @@ AUTH_PASSWORD_VALIDATORS = [
         "NAME": "django.contrib.auth.password_validation.NumericPasswordValidator",
     },
 ]
+
+# Password reset & invitation timeouts (PRD Section 12.1)
+PASSWORD_RESET_TIMEOUT = 24 * 60 * 60  # 1 day (86,400s)
+INVITATION_TIMEOUT = 3 * 24 * 60 * 60  # 3 days (259,200s)
 
 # Internationalization
 LANGUAGE_CODE = "en-us"

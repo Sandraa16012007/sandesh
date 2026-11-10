@@ -51,7 +51,7 @@ class RegisterSerializer(serializers.Serializer):
             )
 
         email = attrs.get("email")
-        temp_user = User(email=email)
+        temp_user = User(email=email, full_name=attrs.get("full_name", ""))
         try:
             password_validation.validate_password(password, user=temp_user)
         except ValidationError as e:
@@ -144,5 +144,33 @@ class UserProfileSerializer(serializers.ModelSerializer):
         if dept:
             return {"id": dept.id, "name": getattr(dept, "name", "")}
         return None
+
+
+class ChangePasswordSerializer(serializers.Serializer):
+    """
+    Serializer for authenticated user password change (POST /api/v1/auth/change-password).
+    """
+
+    current_password = serializers.CharField(
+        write_only=True,
+        style={"input_type": "password"},
+    )
+    new_password = serializers.CharField(
+        write_only=True,
+        style={"input_type": "password"},
+    )
+    new_password_confirm = serializers.CharField(
+        write_only=True,
+        style={"input_type": "password"},
+    )
+
+
+class ForgotPasswordSerializer(serializers.Serializer):
+    """
+    Serializer for public forgot password request (POST /api/v1/auth/forgot-password).
+    """
+
+    email = serializers.EmailField(max_length=254)
+
 
 

@@ -6,7 +6,6 @@ Enforces status transitions, security guards, token generation, and email dispat
 from typing import Optional, Tuple
 from django.conf import settings
 from django.contrib.auth import password_validation
-from django.contrib.auth.tokens import default_token_generator
 from django.core.mail import send_mail
 from django.db import transaction
 from django.utils import timezone
@@ -19,23 +18,44 @@ from rest_framework_simplejwt.token_blacklist.models import (
 )
 
 from .models import User, UserRole, UserStatus
+from .tokens import invitation_token_generator, password_reset_token_generator
 
 
 def generate_invitation_tokens(user: User) -> Tuple[str, str]:
     """
-    Generate secure, one-time uid and token pair for invitation or password setup.
+    Generate secure, one-time uid and token pair for invitation (3-day validity).
     """
     uid = urlsafe_base64_encode(force_bytes(user.pk))
-    token = default_token_generator.make_token(user)
+    token = invitation_token_generator.make_token(user)
+    return uid, token
+
+
+def generate_password_reset_tokens(user: User) -> Tuple[str, str]:
+    """
+    Generate secure, one-time uid and token pair for password reset (1-day validity).
+    """
+    uid = urlsafe_base64_encode(force_bytes(user.pk))
+    token = password_reset_token_generator.make_token(user)
     return uid, token
 
 
 def build_set_password_link(user: User) -> Tuple[str, str, str]:
     """
-    Construct the frontend set-password URL with uid and token.
+    Construct the frontend set-password URL with uid and token for an invitation.
     Returns (uid, token, link).
     """
     uid, token = generate_invitation_tokens(user)
+    base_url = getattr(settings, "FRONTEND_URL", "http://localhost:3000").rstrip("/")
+    link = f"{base_url}/set-password?uid={uid}&token={token}"
+    return uid, token, link
+
+
+def build_password_reset_link(user: User) -> Tuple[str, str, str]:
+    """
+    Construct the frontend set-password URL with uid and token for a password reset.
+    Returns (uid, token, link).
+    """
+    uid, token = generate_password_reset_tokens(user)
     base_url = getattr(settings, "FRONTEND_URL", "http://localhost:3000").rstrip("/")
     link = f"{base_url}/set-password?uid={uid}&token={token}"
     return uid, token, link
@@ -352,10 +372,28 @@ def resend_user_invitation(user: User) -> str:
 def trigger_user_password_reset(user: User) -> str:
     """
     Trigger password reset email with a fresh secure token (PRD 10.4).
+    Valid for 1 day (PRD Section 12.1).
     """
-    _, _, reset_link = build_set_password_link(user)
+    _, _, reset_link = build_password_reset_link(user)
     send_password_reset_email(user, reset_link)
     return reset_link
+
+
+def request_password_reset(email: str) -> None:
+    """
+    Public forgot password request (PRD Section 10.3, 12.1).
+    Sends reset link if user exists and is active.
+    Never raises an error or reveals whether the account exists (anti-enumeration).
+    """
+    normalized_email = email.lower().strip() if email else ""
+    try:
+        user = User.objects.get(email=normalized_email)
+    except User.DoesNotExist:
+        return
+
+    # Only send reset link for active or invited accounts
+    if user.status in (UserStatus.ACTIVE, UserStatus.INVITED):
+        trigger_user_password_reset(user)
 
 
 @transaction.atomic
@@ -368,7 +406,7 @@ def complete_set_password(
 ) -> User:
     """
     Public set-password flow (PRD 10.3).
-    Used for both invitations and password resets.
+    Used for both invitations (3 days) and password resets (1 day).
     Validates uid, one-time token, and password strength; transitions INVITED -> ACTIVE.
     """
     if not uid_str or not token:
@@ -383,10 +421,17 @@ def complete_set_password(
     except (TypeError, ValueError, OverflowError, User.DoesNotExist):
         raise ValidationError({"token": ["Invalid or expired password reset link."]})
 
-    if not default_token_generator.check_token(user, token):
+    # Check against appropriate token generator with fallback
+    is_valid = False
+    if user.status == UserStatus.INVITED:
+        is_valid = invitation_token_generator.check_token(user, token)
+    if not is_valid:
+        is_valid = password_reset_token_generator.check_token(user, token)
+
+    if not is_valid:
         raise ValidationError({"token": ["The invitation or reset link has expired or has already been used."]})
 
-    # Validate password rules per Django validators
+    # Validate password rules per Django validators (min 10, not common, not numeric, not similar to user)
     try:
         password_validation.validate_password(password, user=user)
     except Exception as e:
@@ -403,4 +448,46 @@ def complete_set_password(
     user.save()
 
     return user
+
+
+@transaction.atomic
+def change_user_password(
+    *,
+    user: User,
+    current_password: str,
+    new_password: str,
+    new_password_confirm: str,
+) -> Tuple[str, str]:
+    """
+    Authenticated user password change (PRD Section 8.2 D2-08, 10.3).
+    Requires verification of current password.
+    Enforces password validators on new password.
+    Invalidates all other outstanding sessions for the user.
+    Returns (new_access_token, new_refresh_token).
+    """
+    if not user.check_password(current_password):
+        raise ValidationError({"current_password": ["Current password is incorrect."]})
+
+    if new_password != new_password_confirm:
+        raise ValidationError({"new_password_confirm": ["Passwords do not match."]})
+
+    try:
+        password_validation.validate_password(new_password, user=user)
+    except Exception as e:
+        messages = list(e.messages) if hasattr(e, "messages") else [str(e)]
+        raise ValidationError({"new_password": messages})
+
+    user.set_password(new_password)
+    user.failed_login_count = 0
+    user.locked_until = None
+    user.save()
+
+    # Invalidate all prior outstanding refresh sessions for this user
+    invalidate_user_refresh_tokens(user)
+
+    # Issue a fresh pair for the current authenticated session
+    from .services import generate_tokens_for_user
+
+    access_token, refresh_token = generate_tokens_for_user(user)
+    return access_token, refresh_token
 

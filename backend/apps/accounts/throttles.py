@@ -20,3 +20,12 @@ class RegisterRateThrottle(AnonRateThrottle):
 
     scope = "register"
 
+
+class ForgotPasswordRateThrottle(AnonRateThrottle):
+    """
+    Throttle forgot password attempts per IP (5 requests / hour).
+    Follows PRD Section 12.1.
+    """
+
+    scope = "forgot_password"
+
