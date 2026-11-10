@@ -1,41 +1,51 @@
 "use client";
 
-import React from "react";
-import { AppShell } from "@/components/layout/app-shell";
+import React, { Suspense } from "react";
+import { useSearchParams } from "next/navigation";
 import { AuthGate } from "@/components/auth/AuthGate";
-import { UsersIcon } from "@/components/icons";
+import { AppShell } from "@/components/layout/app-shell";
+import { UserManagementView } from "@/features/users/components/user-management-view";
+import { USER_STATUS_VALUES } from "@/features/users/constants";
+import type { UserStatus } from "@/types/users";
+
+function UsersPageContent() {
+  const searchParams = useSearchParams();
+  const statusParam = searchParams?.get("status") ?? "";
+
+  const initialStatus: UserStatus | "" = USER_STATUS_VALUES.includes(
+    statusParam as UserStatus
+  )
+    ? (statusParam as UserStatus)
+    : "";
+
+  return <UserManagementView initialStatus={initialStatus} />;
+}
+
+function UsersPageFallback() {
+  return (
+    <AppShell title="User Management" breadcrumb="Administration / Users">
+      <div className="space-y-6 pb-12">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-[#0F1222]">
+            User Management
+          </h1>
+          <p className="mt-1 text-sm text-[#5B607A]">
+            Manage workspace access, review registration requests and control
+            user roles.
+          </p>
+        </div>
+        <div className="h-64 animate-pulse rounded-2xl border border-[#E3E1F1] bg-white" />
+      </div>
+    </AppShell>
+  );
+}
 
 export default function UsersPage() {
   return (
     <AuthGate permission="users.manage">
-      <AppShell title="Users" breadcrumb="Administration / Users">
-        <div className="space-y-6 pb-12">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-[#0F1222]">
-              Users
-            </h1>
-            <p className="text-sm text-[#5B607A] mt-1">
-              Manage workspace members, roles, and account access.
-            </p>
-          </div>
-
-          {/* Placeholder content */}
-          <div className="bg-white rounded-2xl border border-[#E3E1F1] shadow-xs flex flex-col items-center justify-center py-20 gap-4">
-            <div className="h-14 w-14 rounded-2xl bg-[#F4F0FD] flex items-center justify-center">
-              <UsersIcon size={28} className="text-[#6D4FD3]" />
-            </div>
-            <div className="text-center max-w-xs">
-              <p className="text-sm font-semibold text-[#0F1222]">
-                User management coming soon
-              </p>
-              <p className="text-xs text-[#5B607A] mt-1">
-                Invite users, assign roles, and manage account access from here.
-              </p>
-            </div>
-          </div>
-        </div>
-      </AppShell>
+      <Suspense fallback={<UsersPageFallback />}>
+        <UsersPageContent />
+      </Suspense>
     </AuthGate>
   );
 }
-

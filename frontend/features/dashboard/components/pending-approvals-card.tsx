@@ -49,7 +49,7 @@ export const PendingApprovalsCard: React.FC<PendingApprovalsCardProps> = ({
             </span>
           </div>
           <Link
-            href="/approvals"
+            href="/users?status=PENDING"
             className="text-xs font-semibold text-[#6D4FD3] hover:text-[#5B3FBD] transition-colors"
           >
             Review all

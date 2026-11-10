@@ -171,6 +171,15 @@ For comprehensive guides, refer to the `docs/` directory:
   - `AuthBootstrap`: Automatic silent session restore on root layout load via `/api/v1/auth/refresh`.
   - `MSW`: Mock Service Worker handlers for seamless local simulation toggleable via `NEXT_PUBLIC_ENABLE_MSW`.
 
+### Frontend User Management (Hour 5A)
+
+- **Routes**:
+  - `/users` — User listing with tabs (All Users, Pending Approval, Invited, Active, Deactivated), search by name/email, role & status filters, server-side pagination, and row actions. Guards with `users.manage`.
+  - `/users/[id]` — User details/edit page showing name, email, phone, designation, department, role, status, creation date, plus account/security actions.
+- **Actions** (all gated by `users.manage`): invite user, approve/reject registration requests, deactivate/reactivate, resend invitation, reset password, and role/profile edits.
+- **Validation & guards**: Zod + React Hook Form on the client mirroring backend rules; server-side standardized error envelopes mapped to fields; confirmation dialogs for sensitive actions; self-deactivation and last-admin protection enforced by the backend.
+- **Integration**: Uses the existing Axios client (`withCredentials`, token refresh interceptor), Redux auth state/permissions, `<Can>` component, and the dashboard shell (AppShell, SANDESH logo, brand purple/navy, badge/table styling). Navigation shows the Users item only to users with `users.manage`; non-admin access redirects to `/403`.
+
 ---
 
 ## Frontend Permission-Aware Navigation & Page Protection (PRD Section 6.4, 6.5, 11.4)
