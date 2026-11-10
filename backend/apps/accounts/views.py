@@ -4,13 +4,14 @@ Implements PRD Section 10.3.
 """
 from drf_spectacular.utils import extend_schema, OpenApiResponse
 from rest_framework import status
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .serializers import (
     LoginSerializer,
     RegisterSerializer,
+    UserProfileSerializer,
     UserSummarySerializer,
 )
 from .services import (
@@ -154,3 +155,55 @@ class LogoutView(APIView):
         response = Response(status=status.HTTP_204_NO_CONTENT)
         clear_refresh_cookie(response)
         return response
+
+
+class MeView(APIView):
+    """
+    Current user profile and permissions endpoint.
+    GET /api/v1/auth/me/: returns current profile and complete permissions array.
+    PATCH /api/v1/auth/me/: updates full_name, phone, designation.
+    Accessible to every active authenticated user for their own profile.
+    PRD Sections 6.4, 10.3.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        summary="Get current user profile and permissions",
+        responses={
+            200: OpenApiResponse(
+                response=UserProfileSerializer,
+                description="Current user profile and effective permissions list.",
+            ),
+            401: OpenApiResponse(description="Unauthenticated or token expired."),
+            403: OpenApiResponse(description="Account deactivated or pending."),
+        },
+    )
+    def get(self, request):
+        serializer = UserProfileSerializer(request.user, context={"request": request})
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    @extend_schema(
+        summary="Update current user profile",
+        request=UserProfileSerializer,
+        responses={
+            200: OpenApiResponse(
+                response=UserProfileSerializer,
+                description="Updated user profile.",
+            ),
+            400: OpenApiResponse(description="Validation error."),
+            401: OpenApiResponse(description="Unauthenticated or token expired."),
+            403: OpenApiResponse(description="Account deactivated or pending."),
+        },
+    )
+    def patch(self, request):
+        serializer = UserProfileSerializer(
+            request.user,
+            data=request.data,
+            partial=True,
+            context={"request": request},
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_200_OK)
+

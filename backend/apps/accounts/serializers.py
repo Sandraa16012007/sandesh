@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
 from .models import User, UserStatus
-from .services import get_user_permissions
+from .permissions import get_user_permissions
 
 
 class RegisterSerializer(serializers.Serializer):
@@ -102,4 +102,47 @@ class UserSummarySerializer(serializers.ModelSerializer):
 
     def get_permissions(self, obj: User) -> list[str]:
         return get_user_permissions(obj)
+
+
+class UserProfileSerializer(serializers.ModelSerializer):
+    """
+    Profile serializer for GET / PATCH /api/v1/auth/me/.
+    Returns user details along with the complete permissions array.
+    Allows updating full_name, phone, and designation.
+    """
+
+    permissions = serializers.SerializerMethodField()
+    department = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = [
+            "id",
+            "email",
+            "full_name",
+            "phone",
+            "designation",
+            "role",
+            "department",
+            "status",
+            "permissions",
+        ]
+        read_only_fields = [
+            "id",
+            "email",
+            "role",
+            "department",
+            "status",
+            "permissions",
+        ]
+
+    def get_permissions(self, obj: User) -> list[str]:
+        return get_user_permissions(obj)
+
+    def get_department(self, obj: User) -> dict | None:
+        dept = getattr(obj, "department", None)
+        if dept:
+            return {"id": dept.id, "name": getattr(dept, "name", "")}
+        return None
+
 

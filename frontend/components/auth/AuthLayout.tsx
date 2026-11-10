@@ -16,13 +16,13 @@ export function AuthLayout({ children, activeTab }: AuthLayoutProps) {
     activeTab || (pathname?.includes("/register") ? "register" : "login");
 
   return (
-    <div className="min-h-screen w-full flex flex-col lg:flex-row bg-[#F4F3FB] text-[#0F1222]">
+    <div className="min-h-screen w-full flex flex-col lg:h-screen lg:min-h-0 lg:flex-row lg:overflow-hidden bg-[#F4F3FB] text-[#0F1222]">
       {/* =========================================================================
           LEFT PANEL — SANDESH Introduction & Value Proposition
           ========================================================================= */}
       <section
         aria-label="SANDESH Introduction"
-        className="lg:w-[48%] xl:w-[45%] bg-gradient-to-br from-[#1E2548] via-[#242C57] to-[#2B366D] text-white p-6 sm:p-10 lg:p-14 flex flex-col justify-between relative overflow-hidden shrink-0"
+        className="lg:w-[48%] xl:w-[45%] bg-gradient-to-br from-[#1E2548] via-[#242C57] to-[#2B366D] text-white p-6 sm:p-10 lg:p-14 flex flex-col justify-between relative overflow-hidden shrink-0 lg:h-full lg:min-h-0 [@media(max-height:920px)]:lg:p-10"
       >
         {/* Subtle decorative background glow and pattern */}
         <div
@@ -62,11 +62,11 @@ export function AuthLayout({ children, activeTab }: AuthLayoutProps) {
         </div>
 
         {/* Center: Custom Outreach Illustration & Content */}
-        <div className="relative z-10 my-8 lg:my-auto space-y-6">
+        <div className="relative z-10 my-8 lg:my-auto space-y-6 [@media(max-height:920px)]:lg:space-y-4">
           {/* Subtle Custom Outreach Vector Illustration */}
           <div
             aria-hidden="true"
-            className="w-full max-w-md mx-auto py-2 opacity-95"
+            className="hidden [@media(min-height:801px)]:block max-lg:block w-full max-w-md mx-auto py-2 opacity-95"
           >
             <svg
               viewBox="0 0 420 180"
@@ -255,7 +255,7 @@ export function AuthLayout({ children, activeTab }: AuthLayoutProps) {
         </div>
 
         {/* Bottom Supporting Text */}
-        <div className="relative z-10 pt-6 border-t border-white/10 text-xs text-[#A89FD3]">
+        <div className="relative z-10 pt-6 [@media(max-height:920px)]:lg:pt-4 border-t border-white/10 text-xs text-[#A89FD3]">
           One workspace for more connected communities.
         </div>
       </section>
@@ -263,11 +263,11 @@ export function AuthLayout({ children, activeTab }: AuthLayoutProps) {
       {/* =========================================================================
           RIGHT PANEL — Authentication Screen Container
           ========================================================================= */}
-      <main className="flex-1 flex flex-col justify-center items-center p-4 sm:p-8 lg:p-12 xl:p-16">
-        <div className="w-full max-w-md">
+      <main className="flex-1 flex flex-col justify-center lg:justify-start items-center p-4 sm:p-8 lg:px-12 lg:py-6 xl:px-16 lg:min-h-0 lg:overflow-y-auto [@media(max-height:920px)]:lg:py-3 [@media(max-height:920px)]:lg:p-5">
+        <div className="w-full max-w-md my-auto">
           {/* Top Toggle: Login / Create Account (shown on login & register) */}
           {(pathname === "/login" || pathname === "/register") && (
-            <div className="mb-6 p-1 rounded-xl bg-[#EBE8F7] border border-[#E3E1F1] flex items-center">
+            <div className="mb-6 [@media(max-height:920px)]:lg:mb-2 p-1 rounded-xl bg-[#EBE8F7] border border-[#E3E1F1] flex items-center">
               <Link
                 href="/login"
                 className={`flex-1 py-2 text-center text-xs sm:text-sm font-semibold rounded-lg transition-all duration-150 ${
@@ -292,12 +292,12 @@ export function AuthLayout({ children, activeTab }: AuthLayoutProps) {
           )}
 
           {/* Form Card */}
-          <div className="card-crisp rounded-2xl p-6 sm:p-8 shadow-xs border border-[#E3E1F1]">
+          <div className="card-crisp rounded-2xl p-6 sm:p-8 [@media(max-height:920px)]:lg:p-4 shadow-xs border border-[#E3E1F1]">
             {children}
           </div>
 
           {/* Footer note */}
-          <div className="mt-6 text-center text-xs text-[#5B607A]">
+          <div className="mt-6 [@media(max-height:920px)]:lg:mt-2 text-center text-xs text-[#5B607A]">
             SANDESH Communication Workspace &bull; Secure Authentication
           </div>
         </div>

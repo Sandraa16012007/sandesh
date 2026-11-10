@@ -168,10 +168,13 @@ CSRF_TRUSTED_ORIGINS = config(
 )
 CORS_ALLOW_CREDENTIALS = True
 
+# Data protection and privacy (PRD Appendix A5, Section 13.5)
+MASK_PII_FOR_COMM_TEAM = config("MASK_PII_FOR_COMM_TEAM", default=True, cast=bool)
+
 # Django REST Framework
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "apps.accounts.authentication.SANDESHJWTAuthentication",
     ),
     "DEFAULT_PERMISSION_CLASSES": (
         "rest_framework.permissions.IsAuthenticated",

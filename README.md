@@ -109,6 +109,29 @@ For comprehensive guides, refer to the `docs/` directory:
   - `POST /api/v1/auth/login` (Email + password authentication, issues access token and sets refresh cookie)
   - `POST /api/v1/auth/refresh` (Rotates refresh cookie and returns new access token)
   - `POST /api/v1/auth/logout` (Blacklists refresh token and clears cookie)
+  - `GET /api/v1/auth/me` (Authenticated profile endpoint returning user profile and complete permissions array)
+  - `PATCH /api/v1/auth/me` (Updates user profile: full name, phone, designation)
+
+---
+
+## Role-Based Access Control (RBAC) Module (PRD Section 6.1–6.4, 10.3, 10.6, 12.1)
+
+- **Central Permission Definitions**: 16 PRD permission codes defined centrally in `apps.accounts.permissions.PermissionCode` (`dashboard.view`, `users.manage`, `org.manage`, `audit.view`, `audience.view`, `audience.write`, `audience.delete`, `audience.import`, `segments.view`, `segments.write`, `campaigns.view`, `campaigns.create`, `campaigns.manage`, `templates.view`, `templates.write`, `templates.manage`).
+- **Exact Role-to-Permission Mapping (PRD 6.4)**:
+  - `ADMIN` (16 permissions): Full platform governance, user management, audit logs, audience CRUD + import, segments, campaigns, templates.
+  - `CAMPAIGN_MANAGER` (11 permissions): Audience management, segment authoring, campaign management & approval, template management.
+  - `COMMUNICATION_TEAM` (7 permissions): Content authoring (campaign drafts & templates), read-only access to audience and segments with automated contact-data masking.
+- **Reusable DRF Permission Classes**:
+  - `HasPermission`: Denies by default unless user is active, authenticated, and possesses all view-declared permission codes.
+  - `RequirePermission(code)`: Factory creating individual DRF permission classes (e.g. `HasUsersManage`, `HasDashboardView`, `HasAudienceWrite`).
+  - Role-specific classes: `IsAdminRole`, `IsCampaignManagerRole`, `IsCommunicationTeamRole`.
+- **Immediate Deactivation Rejection**: Custom `SANDESHJWTAuthentication` loads user status directly from PostgreSQL on every request. Deactivated accounts (`status = DEACTIVATED`) are rejected immediately with HTTP 403 (`account_deactivated`) on their next request even if their JWT access token is unexpired.
+- **Dynamic Role Resolution**: Permissions are evaluated dynamically against the user's database role without storing stale permission claims in the JWT. Changing a user's role takes effect immediately across all requests with the existing token.
+- **Contact Data Masking (PRD 6.4 & 10.7)**:
+  - Implemented at the serializer (`ContactMaskingSerializerMixin`) and service (`mask_contact_data`, `mask_email`, `mask_phone`) level.
+  - Automatically masks recipient email (`a***@example.org`) and phone (`+91 98******10`) for `COMMUNICATION_TEAM` users while preserving unmasked data for `ADMIN` and `CAMPAIGN_MANAGER`. Configurable via `MASK_PII_FOR_COMM_TEAM`.
+- **Testing**:
+  - Parametrized test suite (`apps/accounts/tests/test_permissions.py`) testing every permission code x all 3 roles, protected endpoints x roles x anonymous access, role changes, immediate deactivation, and masking (128 total backend tests passing).
 
 ### Frontend Authentication Experience (Hour 3)
 - **Two-Panel Layout**: Responsive split design featuring SANDESH introduction, custom SVG community outreach illustration, and 3 key value proposition highlights on the left panel; clean, accessible authentication card on the right panel.

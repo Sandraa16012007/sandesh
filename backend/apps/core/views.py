@@ -11,6 +11,8 @@ from rest_framework import permissions, serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.accounts.permissions import HasDashboardView
+
 logger = logging.getLogger(__name__)
 
 
@@ -100,4 +102,46 @@ class HealthCheckView(APIView):
             status.HTTP_200_OK if is_healthy else status.HTTP_503_SERVICE_UNAVAILABLE
         )
         return Response(payload, status=http_status)
+
+
+class DashboardSummaryView(APIView):
+    """
+    Dashboard summary metrics endpoint.
+    Protected by permission: dashboard.view.
+    PRD Sections 6.3, 6.4, 10.6.
+    """
+
+    permission_classes = [HasDashboardView]
+
+    @extend_schema(
+        summary="Dashboard summary",
+        description="Returns top-level KPIs, breakdowns and pending items. Requires dashboard.view.",
+        responses={
+            200: OpenApiResponse(description="Dashboard metrics summary"),
+            401: OpenApiResponse(description="Unauthenticated"),
+            403: OpenApiResponse(description="Permission denied"),
+        },
+    )
+    def get(self, request, *args, **kwargs) -> Response:
+        payload = {
+            "audience": {"total": 0, "active": 0, "eligible": 0},
+            "campaigns": {
+                "total": 0,
+                "by_status": {
+                    "DRAFT": 0,
+                    "PENDING_APPROVAL": 0,
+                    "APPROVED": 0,
+                    "CANCELLED": 0,
+                },
+            },
+            "templates": {"total": 0, "active": 0},
+            "languages_covered": 0,
+            "audience_by_language": [],
+            "audience_by_state": [],
+            "audience_growth": [],
+            "recent_campaigns": [],
+            "awaiting_approval": [],
+        }
+        return Response(payload, status=status.HTTP_200_OK)
+
 

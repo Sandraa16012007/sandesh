@@ -17,70 +17,11 @@ from .exceptions import (
     InvalidCredentials,
     TokenNotValid,
 )
-from .models import User, UserRole, UserStatus
+from .models import User, UserStatus
 
 REFRESH_COOKIE_NAME = "refresh_token"
 REFRESH_COOKIE_PATH = "/api/v1/auth/"
 REFRESH_COOKIE_AGE = 7 * 24 * 60 * 60  # 7 days in seconds
-
-ROLE_PERMISSIONS: dict[str, list[str]] = {
-    UserRole.ADMIN: [
-        "dashboard.view",
-        "users.manage",
-        "org.manage",
-        "audit.view",
-        "audience.view",
-        "audience.write",
-        "audience.delete",
-        "audience.import",
-        "segments.view",
-        "segments.write",
-        "campaigns.view",
-        "campaigns.create",
-        "campaigns.manage",
-        "templates.view",
-        "templates.write",
-        "templates.manage",
-    ],
-    UserRole.CAMPAIGN_MANAGER: [
-        "dashboard.view",
-        "audience.view",
-        "audience.write",
-        "segments.view",
-        "segments.write",
-        "campaigns.view",
-        "campaigns.create",
-        "campaigns.manage",
-        "templates.view",
-        "templates.write",
-        "templates.manage",
-    ],
-    UserRole.COMMUNICATION_TEAM: [
-        "dashboard.view",
-        "audience.view",
-        "segments.view",
-        "campaigns.view",
-        "campaigns.create",
-        "templates.view",
-        "templates.write",
-    ],
-}
-
-
-def get_user_permissions(user: User) -> list[str]:
-    """
-    Return permissions array for user according to PRD Section 6.4.
-    """
-    if not user.is_active:
-        return []
-    if user.is_superuser:
-        all_perms: set[str] = set()
-        for perms in ROLE_PERMISSIONS.values():
-            all_perms.update(perms)
-        return sorted(list(all_perms))
-    if user.role:
-        return ROLE_PERMISSIONS.get(user.role, [])
-    return []
 
 
 def authenticate_user(email: str, password: str) -> User:
