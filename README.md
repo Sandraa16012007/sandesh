@@ -110,3 +110,17 @@ For comprehensive guides, refer to the `docs/` directory:
   - `POST /api/v1/auth/refresh` (Rotates refresh cookie and returns new access token)
   - `POST /api/v1/auth/logout` (Blacklists refresh token and clears cookie)
 
+### Frontend Authentication Experience (Hour 3)
+- **Two-Panel Layout**: Responsive split design featuring SANDESH introduction, custom SVG community outreach illustration, and 3 key value proposition highlights on the left panel; clean, accessible authentication card on the right panel.
+- **Routes & Pages**:
+  - `/login`: Email + password authentication with show/hide password, error banners for pending, locked, deactivated, and invalid credentials states.
+  - `/register`: Full name, email, optional phone, and password confirmation with real-time requirement indicators (min 10 chars, non-numeric, anti-email similarity).
+  - `/pending-approval`: Confirmation state for newly registered accounts awaiting administrator approval.
+  - `/forgot-password`: Anti-enumeration password reset dispatch screen with neutral feedback.
+  - `/set-password`: Password reset and invitation activation screen with URL parameter validation (`uid`, `token`).
+- **State Management & Routing**:
+  - In-memory Redux storage for JWT access token (`features/auth/authSlice.ts`); never persisted to `localStorage` or `sessionStorage`.
+  - `AuthGate`: Route protection guard ensuring unauthenticated requests to `/dashboard` redirect to `/login?next=<path>`.
+  - `AuthBootstrap`: Automatic silent session restore on root layout load via `/api/v1/auth/refresh`.
+  - `MSW`: Mock Service Worker handlers for seamless local simulation toggleable via `NEXT_PUBLIC_ENABLE_MSW`.
+

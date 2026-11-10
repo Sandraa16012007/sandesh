@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   DashboardIcon,
   UsersIcon,
@@ -16,6 +16,9 @@ import {
   CloseIcon,
 } from "@/components/icons";
 import { SystemStatus } from "@/features/dashboard/components/system-status";
+import { useAppDispatch, useAppSelector } from "@/lib/store";
+import { clearAuth } from "@/features/auth/authSlice";
+import { logoutApi } from "@/api/auth";
 
 export interface NavItem {
   label: string;
@@ -46,6 +49,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
   className = "",
 }) => {
   const pathname = usePathname();
+  const router = useRouter();
+  const dispatch = useAppDispatch();
+  const user = useAppSelector((state) => state.auth.user);
+
+  const handleLogout = async () => {
+    try {
+      await logoutApi();
+    } catch {
+      // Ignore network errors on logout
+    } finally {
+      dispatch(clearAuth());
+      router.push("/login");
+    }
+  };
+
+  const displayName = user?.full_name || "Dr. Rajesh Sharma";
+  const displayEmail = user?.email || "rajesh.sharma@sandesh.gov.in";
+  const initials = displayName
+    .split(" ")
+    .map((n) => n[0])
+    .slice(0, 2)
+    .join("")
+    .toUpperCase() || "RS";
 
   const isItemActive = (href: string) => {
     if (href === "/dashboard") {
@@ -153,19 +179,42 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <span>Settings</span>
         </Link>
 
-        {/* Current User Card */}
-        <div className="flex items-center gap-3 pt-2.5 border-t border-[#E3E1F1]">
-          <div className="h-9 w-9 rounded-full bg-[#F4F0FD] text-[#6D4FD3] border border-[#E9E2FB] font-bold text-xs flex items-center justify-center shrink-0 shadow-xs">
-            RS
+        {/* Current User Card with Logout */}
+        <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[#E3E1F1]">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="h-9 w-9 rounded-full bg-[#F4F0FD] text-[#6D4FD3] border border-[#E9E2FB] font-bold text-xs flex items-center justify-center shrink-0 shadow-xs">
+              {initials}
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-semibold text-[#0F1222] truncate">
+                {displayName}
+              </p>
+              <p className="text-[11px] text-[#5B607A] truncate">
+                {displayEmail}
+              </p>
+            </div>
           </div>
-          <div className="flex-1 min-w-0">
-            <p className="text-xs font-semibold text-[#0F1222] truncate">
-              Dr. Rajesh Sharma
-            </p>
-            <p className="text-[11px] text-[#5B607A] truncate">
-              rajesh.sharma@sandesh.gov.in
-            </p>
-          </div>
+          <button
+            type="button"
+            onClick={handleLogout}
+            title="Sign out of SANDESH"
+            className="p-1.5 rounded-lg text-[#5B607A] hover:text-rose-600 hover:bg-rose-50 transition-colors shrink-0 cursor-pointer"
+            aria-label="Sign out"
+          >
+            <svg
+              className="w-4 h-4"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"
+              />
+            </svg>
+          </button>
         </div>
       </div>
     </div>
