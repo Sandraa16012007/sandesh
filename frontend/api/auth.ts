@@ -5,6 +5,7 @@ import {
   RefreshResponse,
   ForgotPasswordResponse,
   SetPasswordResponse,
+  UserProfile,
 } from "@/types/auth";
 
 export interface LoginPayload {
@@ -72,6 +73,18 @@ export async function setPasswordApi(
     "/auth/set-password",
     payload
   );
+  return response.data;
+}
+
+export async function getMeApi(): Promise<UserProfile> {
+  const response = await apiClient.get<UserProfile>("/auth/me");
+  return response.data;
+}
+
+export async function updateMeApi(
+  payload: Partial<Pick<UserProfile, "full_name" | "phone" | "designation">>
+): Promise<UserProfile> {
+  const response = await apiClient.patch<UserProfile>("/auth/me", payload);
   return response.data;
 }
 

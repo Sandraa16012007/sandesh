@@ -9,6 +9,12 @@ export interface UserSummary {
   permissions: string[];
 }
 
+export interface UserProfile extends UserSummary {
+  phone?: string | null;
+  designation?: string;
+  department?: { id: number; name: string } | null;
+}
+
 export interface LoginResponse {
   access: string;
   user: UserSummary;

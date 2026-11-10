@@ -147,3 +147,35 @@ For comprehensive guides, refer to the `docs/` directory:
   - `AuthBootstrap`: Automatic silent session restore on root layout load via `/api/v1/auth/refresh`.
   - `MSW`: Mock Service Worker handlers for seamless local simulation toggleable via `NEXT_PUBLIC_ENABLE_MSW`.
 
+---
+
+## Frontend Permission-Aware Navigation & Page Protection (PRD Section 6.4, 6.5, 11.4)
+
+- **Authentication & Permission Profile Hydration**:
+  - `AuthBootstrap` chains silent token refresh (`POST /api/v1/auth/refresh`) with complete profile & permissions fetch (`GET /api/v1/auth/me`).
+  - Redux authentication state stores the full `UserProfile` including effective permissions array (`permissions: PermissionCode[]`).
+  - Immediate session invalidation: If `/auth/me` is rejected (e.g. deactivated account, revoked credentials), the entire auth state is purged and the user is redirected to sign-in.
+- **Declarative Conditional Rendering (`<Can>` Component)**:
+  - `<Can permission="...">` and `<Can anyPermission={[...]}>`: Conditionally renders child elements based on user permissions with optional `fallback` and `not` inversion props.
+  - Used in dashboard buttons (e.g. `Manage Audience` gated by `audience.view`, `Create Campaign` gated by `campaigns.create`).
+- **Reusable Permission Hooks (`hooks/usePermission.ts`)**:
+  - `usePermission(code)`: Checks single or multiple required permissions.
+  - `useAnyPermission(codes)`: Checks possession of at least one permission.
+  - `useHasRole(role)`: Checks role assignment (`ADMIN`, `CAMPAIGN_MANAGER`, `COMMUNICATION_TEAM`).
+  - `useIsReadOnly(domain)`: Flags read-only access for `COMMUNICATION_TEAM` on audience & segments.
+  - `useCurrentUser()`: Returns user profile, permissions array, bootstrap state, and loading flags.
+- **Dynamic Permission-Aware Sidebar (PRD 6.5)**:
+  - Navigation items dynamically filtered based on authenticated user's permissions:
+    - **All roles**: Dashboard, Audience, Segments, Campaigns, Templates, Profile.
+    - **ADMIN only**: Users, Settings, Audit Log (grouped under an "Administration" header).
+    - **COMMUNICATION_TEAM**: Displays a "Read-only" badge for Audience and Segments navigation items.
+    - **Disabled items**: "Analytics" and "Integrations" are always rendered as disabled items with a "Soon" badge across all roles.
+  - Profile link always accessible from the sidebar bottom section.
+  - User details & role badge dynamically populated from the active Redux profile.
+- **Direct Route Protection & Unauthorized Page (`/403`)**:
+  - `AuthGate` checks route permissions (`getRequiredPermissionForPath`) and custom `permission` props.
+  - Unauthenticated access redirects to `/login?next=<path>`.
+  - Authenticated access without required permission redirects immediately to `/403`.
+  - Loading states prevent layout flash or exposure of protected content during authentication verification.
+  - `/403` page includes compliant microcopy, current role indicator, "Back to dashboard", and account switch actions matching the SANDESH design system.
+

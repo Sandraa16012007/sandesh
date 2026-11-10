@@ -8,6 +8,7 @@ import {
   MenuIcon,
   CheckIcon,
 } from "@/components/icons";
+import { useAppSelector } from "@/lib/store";
 
 export interface TopbarProps {
   onToggleMobileSidebar?: () => void;
@@ -44,11 +45,21 @@ export const Topbar: React.FC<TopbarProps> = ({
   breadcrumb = "Workspace / Overview",
   className = "",
 }) => {
+  const user = useAppSelector((state) => state.auth.user);
   const [selectedLang, setSelectedLang] = useState<string>("EN");
   const [isLangOpen, setIsLangOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [unreadNotifications, setUnreadNotifications] = useState(2);
   const [searchQuery, setSearchQuery] = useState("");
+
+  const userInitials =
+    user?.full_name
+      ?.split(" ")
+      .map((n) => n[0])
+      .slice(0, 2)
+      .join("")
+      .toUpperCase() || "?";
+  const userName = user?.full_name || "User";
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const langDropdownRef = useRef<HTMLDivElement>(null);
@@ -261,10 +272,10 @@ export const Topbar: React.FC<TopbarProps> = ({
 
       {/* User Thumbnail Avatar */}
       <div
-        title="Dr. Rajesh Sharma"
+        title={userName}
         className="h-9 w-9 rounded-full bg-[#F4F0FD] text-[#6D4FD3] border border-[#E9E2FB] font-bold text-xs flex items-center justify-center shrink-0 shadow-2xs select-none cursor-pointer hover:border-[#6D4FD3]/40 transition-colors"
       >
-        RS
+        {userInitials}
       </div>
     </div>
   </header>

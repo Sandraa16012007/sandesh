@@ -1,12 +1,14 @@
-import { createSlice, PayloadAction } from "@reduxjs/toolkit";
-import { UserSummary } from "@/types/auth";
+import { createSlice, createAsyncThunk, PayloadAction } from "@reduxjs/toolkit";
+import { UserProfile, UserSummary } from "@/types/auth";
+import { getMeApi } from "@/api/auth";
 
 export interface AuthState {
   accessToken: string | null;
-  user: UserSummary | null;
+  user: UserProfile | null;
   isAuthenticated: boolean;
   isBootstrapped: boolean;
   isLoading: boolean;
+  isLoadingProfile: boolean;
   error: string | null;
 }
 
@@ -16,8 +18,31 @@ const initialState: AuthState = {
   isAuthenticated: false,
   isBootstrapped: false,
   isLoading: false,
+  isLoadingProfile: false,
   error: null,
 };
+
+/**
+ * Async thunk to fetch the current user profile and permissions
+ * from /api/v1/auth/me/.
+ */
+export const fetchCurrentUser = createAsyncThunk<
+  UserProfile,
+  void,
+  { rejectValue: string }
+>("auth/fetchCurrentUser", async (_, { rejectWithValue }) => {
+  try {
+    const profile = await getMeApi();
+    return profile;
+  } catch (err: unknown) {
+    const errorMsg =
+      (err as { response?: { data?: { error?: { message?: string } } } })
+        ?.response?.data?.error?.message ||
+      (err as Error)?.message ||
+      "Failed to load user profile";
+    return rejectWithValue(errorMsg);
+  }
+});
 
 export const authSlice = createSlice({
   name: "auth",
@@ -25,11 +50,14 @@ export const authSlice = createSlice({
   reducers: {
     setAuthTokens(
       state,
-      action: PayloadAction<{ accessToken: string; user?: UserSummary }>
+      action: PayloadAction<{ accessToken: string; user?: UserSummary | UserProfile }>
     ) {
       state.accessToken = action.payload.accessToken;
       if (action.payload.user) {
-        state.user = action.payload.user;
+        state.user = {
+          ...action.payload.user,
+          permissions: action.payload.user.permissions || [],
+        };
       }
       state.isAuthenticated = true;
       state.isBootstrapped = true;
@@ -39,12 +67,21 @@ export const authSlice = createSlice({
     setAccessToken(state, action: PayloadAction<string>) {
       state.accessToken = action.payload;
       state.isAuthenticated = true;
-      state.isBootstrapped = true;
       state.isLoading = false;
       state.error = null;
     },
-    setUser(state, action: PayloadAction<UserSummary>) {
-      state.user = action.payload;
+    setUser(state, action: PayloadAction<UserProfile | UserSummary>) {
+      state.user = {
+        ...action.payload,
+        permissions: action.payload.permissions || [],
+      };
+      state.isAuthenticated = true;
+      state.isLoadingProfile = false;
+    },
+    setUserPermissions(state, action: PayloadAction<string[]>) {
+      if (state.user) {
+        state.user.permissions = action.payload;
+      }
     },
     clearAuth(state) {
       state.accessToken = null;
@@ -52,6 +89,7 @@ export const authSlice = createSlice({
       state.isAuthenticated = false;
       state.isBootstrapped = true;
       state.isLoading = false;
+      state.isLoadingProfile = false;
       state.error = null;
     },
     setBootstrapped(state, action: PayloadAction<boolean>) {
@@ -60,10 +98,37 @@ export const authSlice = createSlice({
     setAuthLoading(state, action: PayloadAction<boolean>) {
       state.isLoading = action.payload;
     },
+    setProfileLoading(state, action: PayloadAction<boolean>) {
+      state.isLoadingProfile = action.payload;
+    },
     setAuthError(state, action: PayloadAction<string | null>) {
       state.error = action.payload;
       state.isLoading = false;
+      state.isLoadingProfile = false;
     },
+  },
+  extraReducers: (builder) => {
+    builder
+      .addCase(fetchCurrentUser.pending, (state) => {
+        state.isLoadingProfile = true;
+        state.error = null;
+      })
+      .addCase(fetchCurrentUser.fulfilled, (state, action) => {
+        state.user = action.payload;
+        state.isLoadingProfile = false;
+        state.isAuthenticated = true;
+        state.isBootstrapped = true;
+        state.error = null;
+      })
+      .addCase(fetchCurrentUser.rejected, (state, action) => {
+        state.isLoadingProfile = false;
+        state.isBootstrapped = true;
+        // Invalidate auth session if profile cannot be verified
+        state.accessToken = null;
+        state.user = null;
+        state.isAuthenticated = false;
+        state.error = action.payload || "Session expired or rejected";
+      });
   },
 });
 
@@ -71,11 +136,12 @@ export const {
   setAuthTokens,
   setAccessToken,
   setUser,
+  setUserPermissions,
   clearAuth,
   setBootstrapped,
   setAuthLoading,
+  setProfileLoading,
   setAuthError,
 } = authSlice.actions;
 
 export default authSlice.reducer;
-
