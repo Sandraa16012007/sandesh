@@ -83,3 +83,20 @@ export const setPasswordSchema = z
 
 export type SetPasswordFormData = z.infer<typeof setPasswordSchema>;
 
+export const changePasswordSchema = z.object({
+  current_password: z.string().min(1, "Current password is required."),
+  new_password: z
+    .string()
+    .min(10, "New password must be at least 10 characters long.")
+    .refine((val) => !/^\d+$/.test(val), {
+      message: "New password cannot be entirely numeric.",
+    }),
+  new_password_confirm: z.string().min(1, "Please confirm your new password."),
+})
+.refine((data) => data.new_password === data.new_password_confirm, {
+  message: "Passwords do not match.",
+  path: ["new_password_confirm"],
+});
+
+export type ChangePasswordFormData = z.infer<typeof changePasswordSchema>;
+

@@ -172,6 +172,7 @@ For comprehensive guides, refer to the `docs/` directory:
   - `/pending-approval`: Confirmation state for newly registered accounts awaiting administrator approval.
   - `/forgot-password`: Anti-enumeration password reset dispatch screen with neutral feedback.
   - `/set-password`: Password reset and invitation activation screen with URL parameter validation (`uid`, `token`).
+  - `/profile`: Self-service profile page — editable full name, phone, and designation; read-only email, role, and department; change-password form with current-password verification and field-level validation.
 - **State Management & Routing**:
   - In-memory Redux storage for JWT access token (`features/auth/authSlice.ts`); never persisted to `localStorage` or `sessionStorage`.
   - `AuthGate`: Route protection guard ensuring unauthenticated requests to `/dashboard` redirect to `/login?next=<path>`.

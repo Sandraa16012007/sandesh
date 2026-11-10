@@ -88,3 +88,24 @@ export async function updateMeApi(
   return response.data;
 }
 
+export interface ChangePasswordPayload {
+  current_password: string;
+  new_password: string;
+  new_password_confirm: string;
+}
+
+export interface ChangePasswordResponse {
+  message: string;
+  access: string;
+}
+
+export async function changePasswordApi(
+  payload: ChangePasswordPayload
+): Promise<ChangePasswordResponse> {
+  const response = await apiClient.post<ChangePasswordResponse>(
+    "/auth/change-password",
+    payload
+  );
+  return response.data;
+}
+
