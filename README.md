@@ -133,6 +133,30 @@ For comprehensive guides, refer to the `docs/` directory:
 - **Testing**:
   - Parametrized test suite (`apps/accounts/tests/test_permissions.py`) testing every permission code x all 3 roles, protected endpoints x roles x anonymous access, role changes, immediate deactivation, and masking (128 total backend tests passing).
 
+---
+
+## Administrator User Management Module (PRD Section 6.1–6.4, 7.1, 9.2, 10.4)
+
+- **Endpoints & Operations (Guarded by `users.manage`)**:
+  - `GET /api/v1/users`: Server-side pagination (`page`, `page_size` up to 100), full-text search (`search` across `full_name` and `email`), role filter (`role`), status filter (`status`), and ordering.
+  - `POST /api/v1/users`: Admin invitation creating an `INVITED` user with unusable password, generating a secure one-time token, and sending an invitation email with setup link `/set-password?uid=<uid>&token=<token>`. In `DEBUG`, includes `invite_link` in response.
+  - `GET /api/v1/users/{id}`: Detailed user profile including `department`, `invited_by`, `approved_by`, `approved_at`, `status`, `deactivation_reason`, and complete permissions array.
+  - `PATCH /api/v1/users/{id}`: Updates `full_name`, `phone`, `designation`, `department`, and `role` subject to self-protection and last-admin guards.
+  - `POST /api/v1/users/{id}/approve`: Approves a `PENDING` registration (`PENDING → ACTIVE`), assigns requested role, records approver metadata, and dispatches approval email.
+  - `POST /api/v1/users/{id}/reject`: Rejects a `PENDING` registration (`PENDING → DEACTIVATED`) with optional reason.
+  - `POST /api/v1/users/{id}/deactivate`: Deactivates an account (`ACTIVE/INVITED → DEACTIVATED`) with required reason, blacklists outstanding refresh sessions, and triggers immediate block on the user's next API request.
+  - `POST /api/v1/users/{id}/activate`: Reactivates an account (`DEACTIVATED → ACTIVE`), clears deactivation reason and reset counters.
+  - `POST /api/v1/users/{id}/resend-invite`: Resends invitation email with a fresh token (strictly for `INVITED` users).
+  - `POST /api/v1/users/{id}/reset-password`: Sends an administrative password reset email with secure token.
+  - `POST /api/v1/auth/set-password`: Public one-time password activation endpoint for invitations and password resets (`INVITED → ACTIVE`), with immediate token invalidation.
+- **Security & Transition Guards (PRD 6.2)**:
+  - **Self-Protection**: Administrators cannot deactivate themselves or change their own role.
+  - **Last-Admin Protection**: Cannot deactivate or demote the last active Administrator.
+  - **Single-Use Tokens**: Invitation and reset tokens expire immediately upon password creation.
+  - **Immediate Session Revocation**: Deactivation blacklists refresh tokens in SimpleJWT and causes the custom `SANDESHJWTAuthentication` to reject subsequent requests with HTTP 403 `account_deactivated`.
+- **Testing**:
+  - Comprehensive test suite (`apps/accounts/tests/test_user_management.py`, 21 tests) covering pagination, filters, invitations, one-time token use, approval, rejection, deactivation, reactivation, guards, and RBAC denial (149 total backend tests passing).
+
 ### Frontend Authentication Experience (Hour 3)
 - **Two-Panel Layout**: Responsive split design featuring SANDESH introduction, custom SVG community outreach illustration, and 3 key value proposition highlights on the left panel; clean, accessible authentication card on the right panel.
 - **Routes & Pages**:

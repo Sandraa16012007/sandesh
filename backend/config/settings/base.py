@@ -132,6 +132,9 @@ MEDIA_ROOT = BASE_DIR / "media"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+# Frontend App URL
+FRONTEND_URL = config("FRONTEND_URL", default="http://localhost:3000")
+
 # Redis & Celery
 REDIS_URL = config("REDIS_URL", default="redis://redis:6379/0")
 CELERY_BROKER_URL = config("CELERY_BROKER_URL", default="redis://redis:6379/1")

@@ -2,7 +2,7 @@
 URL configuration for SANDESH project.
 """
 from django.contrib import admin
-from django.urls import include, path
+from django.urls import include, path, re_path
 from drf_spectacular.views import (
     SpectacularAPIView,
     SpectacularRedocView,
@@ -28,6 +28,7 @@ urlpatterns = [
 
     # Version 1 API Root
     path("api/v1/auth/", include("apps.accounts.urls", namespace="accounts")),
+    re_path(r"^api/v1/users", include("apps.accounts.user_urls", namespace="users")),
     path("api/v1/", include("apps.core.urls", namespace="core")),
 ]
 
