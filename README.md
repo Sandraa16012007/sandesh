@@ -258,6 +258,64 @@ docker compose exec backend python manage.py create_initial_admin
 
 ---
 
+## Audience Management Module (PRD Sections 8.3, 9.5, 10.7, 11, 15)
+
+- **Data model (`apps.audience`)**:
+  - `AudienceMember` stores full name, email, phone, date of birth, gender,
+    preferred language, state/district/city, occupation/department/designation,
+    organization name, active status, consent state (given, source, timestamp,
+    per-channel Email/SMS/WhatsApp/Push flags), global opt-out metadata, source,
+    and engagement placeholders.
+  - Normalized masters: languages (13), states/UTs (36), districts (LGD import),
+    occupations (11); organizations and departments reuse the existing modules.
+  - Database constraints and indexes enforce case-insensitive email uniqueness,
+    normalized phone uniqueness, district-belongs-to-state integrity, and fast
+    filtering/ordering. Careful `save()` normalization keeps ORM/admin writes safe.
+- **Endpoints (mounted at `/api/v1/audience` without a trailing slash)**:
+  - `GET /api/v1/audience` — pagination (10/20/50/100), server-side search,
+    sorting, and filters for gender, age range, language, state/district, city,
+    occupation, department, active status, consent, opt-out, source, and dates.
+  - `POST /api/v1/audience`, `GET/PATCH/PUT/DELETE /api/v1/audience/{id}`.
+  - `GET /api/v1/audience/stats` — total, active, inactive, opted-out,
+    no-consent, plus by-language and by-state breakdowns.
+  - `POST /api/v1/audience/{id}/activate`, `/deactivate`, `/opt-out`.
+  - `POST /api/v1/audience/bulk-status` — activate/deactivate up to 500 members.
+  - Dependent master endpoints: `/api/v1/meta/languages`, `/states`,
+    `/districts?state=`, `/occupations`, and `/api/v1/departments`.
+  - Full reference: [`docs/api/audience.md`](docs/api/audience.md).
+- **Validation & privacy**:
+  - E.164 phone normalization with India as the default region; invalid numbers
+    are rejected.
+  - Duplicate detection on lowercased email **or** normalized phone for both
+    create and update, backed by database uniqueness for race safety and
+    field-specific duplicate errors.
+  - DOB cannot be future-dated; derived age respects the birthday boundary.
+  - State/district consistency, at-least-one-contact-method, and consent-source
+    rules are enforced in the serializer, service and client form.
+  - `COMMUNICATION_TEAM` sees masked email/phone at the serializer/query layer
+    and is read-only. Hard delete requires the Admin role. Inactive and
+    opted-out members are excluded from campaign eligibility.
+- **Frontend routes**:
+  - `/audience` — summary cards, filters, sorting, pagination, and the exact
+    empty state "No audience members yet. Add a recipient or import a CSV to get
+    started." CSV import is intentionally disabled in this milestone.
+  - `/audience/new` and `/audience/[id]/edit` — sectioned form (Personal,
+    Contact, Location, Professional, Language & Consent, Account Status) with
+    "Communication Consent" and the required microcopy.
+  - `/audience/[id]` — full details, derived age, consent/channel summary, and
+    role-aware Edit, Activate/Deactivate, Mark opted out, and Admin-only Delete
+    confirmation dialogs.
+- **Seed limitations**:
+  - `python manage.py seed_masters` is idempotent and seeds the 13 languages, 36
+    states/UTs, and 11 occupations.
+  - District data is **not invented**. Import an authoritative LGD CSV with
+    `python manage.py seed_districts --file <csv>` (`state_code,name,lgd_code`).
+    Until then district selectors are empty and district is optional.
+  - CSV import and the `import_job` tracking FK are deferred to a later
+    milestone; the `CSV_IMPORT` source value is already supported.
+
+---
+
 ## API Documentation & Tools (Day 2)
 
 - **Interactive Swagger UI**: [http://localhost:8000/api/docs/](http://localhost:8000/api/docs/)
@@ -277,17 +335,20 @@ Comprehensive automated testing covering PRD Day 1 and Day 2 specifications:
 docker compose exec backend pytest -v
 ```
 
-- **Total Backend Tests**: **190 passing tests, 0 failures**
+- **Total Backend Tests**: **233 passing tests, 0 failures**
   - `apps/accounts/tests/test_auth.py`: 17 tests (registration, login, refresh, logout, token cookies)
   - `apps/accounts/tests/test_models.py`: 9 tests (user model, constraints, role statuses)
   - `apps/accounts/tests/test_permissions.py`: 128 tests (16 permission codes × 3 roles × anonymous, masking, dynamic role changes)
   - `apps/accounts/tests/test_profile_and_security.py`: 22 tests (profile update, password validators, 5-failure lockout, proxy IP, throttling, token lifecycle)
   - `apps/accounts/tests/test_user_management.py`: 21 tests (pagination, filters, invites, approvals, rejections, deactivation, reactivation, guards)
   - `apps/audit_logs/tests/test_audit_logs.py`: 19 tests (event recording, sanitization, RBAC, filters, append-only, bootstrap command)
+  - `apps/audience/tests/test_audience.py`: 40 tests (model constraints, CRUD, duplicates, E.164, DOB/age boundaries, state/district, consent/opt-out, RBAC, masking, filters, sorting, pagination, admin-only delete)
   - `apps/core/tests/`: 6 tests (health checks, database/redis checks, celery worker verification)
 - **Frontend Quality Assurance**:
   - `npm run lint`: **0 errors**
   - `npx tsc --noEmit`: **0 type errors**
-  - `npm run build`: **Compiled and prerendered successfully** (all 20 static/dynamic routes)
+  - `npm run build`: **Compiled and prerendered successfully** (all 23 static/dynamic routes)
+  - `npm test`: audience list microcopy/empty state, server-side search,
+    role-aware detail actions, and form schema validation covered.
 
 

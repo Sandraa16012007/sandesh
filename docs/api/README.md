@@ -111,6 +111,26 @@ SANDESH defines three core roles with centrally enforced permissions:
 - `auth.login`, `auth.login_failed`, `auth.logout`, `auth.password_change`, `auth.password_reset`, `auth.set_password`
 - `user.invite`, `user.approve`, `user.reject`, `user.role_change`, `user.update`, `user.deactivate`, `user.activate`, `user.resend_invite`
 
+### 4.4 Audience (`/api/v1/audience`)
+*Read endpoints require `audience.view`; writes require `audience.write`; hard
+delete requires `audience.delete` and the Admin role. See
+[`audience.md`](audience.md) for full payloads and filters.*
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/v1/audience` | Paginated list with server-side search, filters, and ordering (`page_size` 10/20/50/100) |
+| `POST` | `/api/v1/audience` | Create an audience member with contact, location, profession and consent details |
+| `GET` | `/api/v1/audience/stats` | Total, active, inactive, opted-out, no-consent, by-language and by-state counts |
+| `POST` | `/api/v1/audience/bulk-status` | Activate/deactivate up to 500 members |
+| `GET` | `/api/v1/audience/{id}` | Retrieve full member details including DOB, consent metadata and engagement placeholders |
+| `PATCH` / `PUT` | `/api/v1/audience/{id}` | Update a member |
+| `DELETE` | `/api/v1/audience/{id}` | Permanently delete (Admin only) |
+| `POST` | `/api/v1/audience/{id}/activate` | Mark active |
+| `POST` | `/api/v1/audience/{id}/deactivate` | Mark inactive |
+| `POST` | `/api/v1/audience/{id}/opt-out` | Global opt-out across all channels |
+| `GET` | `/api/v1/meta/languages`, `/states`, `/districts?state=`, `/occupations` | Dependent master data |
+| `GET` | `/api/v1/departments` | Organization departments |
+
 ---
 
 ## 5. Initial Administrator Bootstrap

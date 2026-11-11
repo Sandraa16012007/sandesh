@@ -10,6 +10,7 @@ export interface PaginationProps {
   count: number;
   onPageChange: (page: number) => void;
   onPageSizeChange?: (pageSize: number) => void;
+  pageSizeOptions?: number[];
   disabled?: boolean;
   itemLabel?: string;
 }
@@ -20,6 +21,7 @@ export function Pagination({
   count,
   onPageChange,
   onPageSizeChange,
+  pageSizeOptions = USER_PAGE_SIZE_OPTIONS,
   disabled = false,
   itemLabel = "users",
 }: PaginationProps) {
@@ -52,7 +54,7 @@ export function Pagination({
                 aria-label="Rows per page"
                 className="appearance-none rounded-lg border border-[#E3E1F1] bg-white pl-2.5 pr-7 py-1.5 text-xs font-medium text-[#0F1222] cursor-pointer focus:outline-none focus:border-[#6D4FD3] focus:ring-2 focus:ring-[#6D4FD3]/15 disabled:opacity-50"
               >
-                {USER_PAGE_SIZE_OPTIONS.map((size) => (
+                {pageSizeOptions.map((size) => (
                   <option key={size} value={size}>
                     {size}
                   </option>

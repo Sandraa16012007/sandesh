@@ -31,5 +31,8 @@ urlpatterns = [
     re_path(r"^api/v1/users", include("apps.accounts.user_urls", namespace="users")),
     re_path(r"^api/v1/audit-logs", include("apps.audit_logs.urls", namespace="audit_logs")),
     path("api/v1/", include("apps.core.urls", namespace="core")),
+    path("api/v1/meta/", include("apps.masters.urls", namespace="masters")),
+    path("api/v1/", include("apps.organizations.urls", namespace="organizations")),
+    re_path(r"^api/v1/audience", include("apps.audience.urls", namespace="audience")),
 ]
 

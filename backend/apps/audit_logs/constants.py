@@ -23,3 +23,13 @@ class AuditAction:
     USER_ACTIVATE = "user.activate"
     USER_RESEND_INVITE = "user.resend_invite"
 
+    # Audience lifecycle events
+    AUDIENCE_CREATE = "audience.create"
+    AUDIENCE_UPDATE = "audience.update"
+    AUDIENCE_ACTIVATE = "audience.activate"
+    AUDIENCE_DEACTIVATE = "audience.deactivate"
+    AUDIENCE_OPT_OUT = "audience.opt_out"
+    AUDIENCE_OPT_IN = "audience.opt_in"
+    AUDIENCE_BULK_STATUS = "audience.bulk_status"
+    AUDIENCE_DELETE = "audience.delete"
+
