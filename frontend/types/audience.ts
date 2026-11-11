@@ -154,6 +154,69 @@ export interface PaginatedAudience {
   results: AudienceMemberListItem[];
 }
 
+// CSV import -----------------------------------------------------------------
+export type ImportJobStatus =
+  | "QUEUED"
+  | "PROCESSING"
+  | "COMPLETED"
+  | "COMPLETED_WITH_ERRORS"
+  | "FAILED";
+
+export interface ImportJob {
+  id: number;
+  file_name: string;
+  status: ImportJobStatus;
+  status_display: string;
+  consent_confirmed: boolean;
+  consent_source: string;
+  total_rows: number;
+  processed_rows: number;
+  created_count: number;
+  duplicate_count: number;
+  error_count: number;
+  progress_percent: number;
+  failure_message: string;
+  uploaded_by: number | null;
+  uploaded_by_name: string;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface ImportRowError {
+  id: number;
+  row_number: number;
+  field: string;
+  error_code: string;
+  message: string;
+}
+
+export interface PaginatedImportJobs {
+  count: number;
+  next: string | null;
+  previous: string | null;
+  results: ImportJob[];
+}
+
+export interface PaginatedImportRowErrors {
+  count: number;
+  next: string | null;
+  previous: string | null;
+  results: ImportRowError[];
+}
+
+export interface ImportJobParams {
+  status?: ImportJobStatus | "";
+  page?: number;
+  page_size?: number;
+}
+
+export interface UploadImportPayload {
+  file: File;
+  consent_confirmed: boolean;
+  consent_source: string;
+}
+
 // Master data selectors -------------------------------------------------------
 export interface Language {
   code: string;

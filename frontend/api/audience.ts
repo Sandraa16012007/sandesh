@@ -6,11 +6,16 @@ import type {
   CreateAudiencePayload,
   Department,
   District,
+  ImportJob,
+  ImportJobParams,
   Language,
   Occupation,
   PaginatedAudience,
+  PaginatedImportJobs,
+  PaginatedImportRowErrors,
   State,
   UpdateAudiencePayload,
+  UploadImportPayload,
 } from "@/types/audience";
 
 /** GET /api/v1/audience — paginated list with server-side filters */
@@ -110,6 +115,77 @@ export async function getAudienceStatsApi(
     params,
   });
   return response.data;
+}
+
+/** GET /api/v1/audience/import/template — header-only CSV template */
+export async function downloadAudienceImportTemplateApi(): Promise<Blob> {
+  const response = await apiClient.get("/audience/import/template", {
+    responseType: "blob",
+    timeout: 30000,
+  });
+  return response.data as Blob;
+}
+
+/** POST /api/v1/audience/imports — multipart upload, returns the queued job */
+export async function uploadAudienceImportApi(
+  payload: UploadImportPayload
+): Promise<ImportJob> {
+  const form = new FormData();
+  form.append("file", payload.file);
+  form.append("consent_confirmed", String(payload.consent_confirmed));
+  form.append("consent_source", payload.consent_source);
+
+  const response = await apiClient.post<{ job: ImportJob }>(
+    "/audience/imports",
+    form,
+    {
+      headers: { "Content-Type": "multipart/form-data" },
+      // Synchronous fallback mode can process large files inline.
+      timeout: 120000,
+    }
+  );
+  return response.data.job;
+}
+
+/** GET /api/v1/audience/imports — paginated import history */
+export async function listAudienceImportJobsApi(
+  params: ImportJobParams = {}
+): Promise<PaginatedImportJobs> {
+  const response = await apiClient.get<PaginatedImportJobs>("/audience/imports", {
+    params,
+  });
+  return response.data;
+}
+
+/** GET /api/v1/audience/imports/{id} — status and progress */
+export async function getAudienceImportJobApi(
+  id: number | string
+): Promise<ImportJob> {
+  const response = await apiClient.get<ImportJob>(`/audience/imports/${id}`);
+  return response.data;
+}
+
+/** GET /api/v1/audience/imports/{id}/errors — paginated row errors */
+export async function listAudienceImportErrorsApi(
+  id: number | string,
+  params: { page?: number; page_size?: number } = {}
+): Promise<PaginatedImportRowErrors> {
+  const response = await apiClient.get<PaginatedImportRowErrors>(
+    `/audience/imports/${id}/errors`,
+    { params }
+  );
+  return response.data;
+}
+
+/** GET /api/v1/audience/imports/{id}/errors.csv — downloadable error report */
+export async function downloadAudienceImportErrorsApi(
+  id: number | string
+): Promise<Blob> {
+  const response = await apiClient.get("/audience/imports/" + id + "/errors.csv", {
+    responseType: "blob",
+    timeout: 30000,
+  });
+  return response.data as Blob;
 }
 
 /** GET /api/v1/meta/languages */

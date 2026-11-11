@@ -283,6 +283,39 @@ docker compose exec backend python manage.py create_initial_admin
   - Dependent master endpoints: `/api/v1/meta/languages`, `/states`,
     `/districts?state=`, `/occupations`, and `/api/v1/departments`.
   - Full reference: [`docs/api/audience.md`](docs/api/audience.md).
+- **CSV import (job-based)**:
+  - `GET /api/v1/audience/import/template` — header-only UTF-8 CSV with the
+    complete 18-column Appendix B header list.
+  - `POST /api/v1/audience/imports` — multipart upload (`file`,
+    `consent_confirmed`, `consent_source`). Returns `202` with the queued job.
+  - `GET /api/v1/audience/imports` — paginated history, newest first, optional
+    `status` filter. `GET /api/v1/audience/imports/{id}` — live progress/counts.
+  - `GET /api/v1/audience/imports/{id}/errors` — paginated row errors without
+    raw cell values; `.../errors.csv` — escaped, BOM-prefixed error report with
+    the original row values for import-authorized roles.
+  - **File rules**: `.csv` only, max 5 MB, UTF-8 with optional BOM, comma
+    separated, max 10,000 data rows, required headers `full_name`,
+    `preferred_language`, `state`, and `email`/`phone` columns. File-level
+    failures return `400` and create no job.
+  - **Row validation**: independent per row; lookups (language, state, district,
+    occupation, department) resolve case-insensitively by code or name and list
+    accepted values on failure; phones normalize to E.164; duplicates are
+    detected by lowercased email or normalized phone against the database and
+    earlier rows in the file, with the first occurrence winning.
+  - **Processing**: Celery task (`IMPORT_EXECUTION_MODE=celery`, default) with a
+    synchronous in-process fallback (`IMPORT_SYNC_FALLBACK=true`) when the
+    broker is unavailable. Chunks of 500 are committed and progress is persisted
+    after each chunk, so a crash marks the job `FAILED` while already-committed
+    rows remain reported.
+  - **Counts**: `created + duplicates + errors = total` at terminal states.
+    Statuses: `QUEUED`, `PROCESSING`, `COMPLETED`, `COMPLETED_WITH_ERRORS`,
+    `FAILED` (a duplicates-only file is `COMPLETED`).
+  - **Privacy**: consent confirmation and a consent source are mandatory and are
+    applied to rows with blank consent cells. Raw file content is cleared on
+    every terminal path — success, validation failure and crash.
+  - **Settings** (`.env`, all optional): `IMPORT_EXECUTION_MODE`,
+    `IMPORT_SYNC_FALLBACK`, `IMPORT_MAX_ROWS` (10000), `IMPORT_MAX_FILE_MB` (5),
+    `IMPORT_CHUNK_SIZE` (500).
 - **Validation & privacy**:
   - E.164 phone normalization with India as the default region; invalid numbers
     are rejected.
@@ -298,21 +331,28 @@ docker compose exec backend python manage.py create_initial_admin
 - **Frontend routes**:
   - `/audience` — summary cards, filters, sorting, pagination, and the exact
     empty state "No audience members yet. Add a recipient or import a CSV to get
-    started." CSV import is intentionally disabled in this milestone.
+    started." The header shows permission-gated "Import CSV" and "Import
+    history" actions.
   - `/audience/new` and `/audience/[id]/edit` — sectioned form (Personal,
     Contact, Location, Professional, Language & Consent, Account Status) with
     "Communication Consent" and the required microcopy.
   - `/audience/[id]` — full details, derived age, consent/channel summary, and
     role-aware Edit, Activate/Deactivate, Mark opted out, and Admin-only Delete
     confirmation dialogs.
+  - `/audience/import` — four-step import wizard (download template, upload file,
+    confirm consent, import progress). Polling stops on terminal states and the
+    finished step reports created/duplicate/error counts with links to the error
+    report; progress uses `aria-live` for screen readers.
+  - `/audience/imports` — import history with status filter and pagination;
+    `/audience/imports/[id]` — job progress, counts, row-error table and error
+    CSV download. Re-uploading a file creates a new job ("retry" status only
+    re-reads the existing job, without re-uploading).
 - **Seed limitations**:
   - `python manage.py seed_masters` is idempotent and seeds the 13 languages, 36
     states/UTs, and 11 occupations.
   - District data is **not invented**. Import an authoritative LGD CSV with
     `python manage.py seed_districts --file <csv>` (`state_code,name,lgd_code`).
     Until then district selectors are empty and district is optional.
-  - CSV import and the `import_job` tracking FK are deferred to a later
-    milestone; the `CSV_IMPORT` source value is already supported.
 
 ---
 
@@ -335,20 +375,21 @@ Comprehensive automated testing covering PRD Day 1 and Day 2 specifications:
 docker compose exec backend pytest -v
 ```
 
-- **Total Backend Tests**: **233 passing tests, 0 failures**
+- **Total Backend Tests**: **273 passing tests, 0 failures**
   - `apps/accounts/tests/test_auth.py`: 17 tests (registration, login, refresh, logout, token cookies)
   - `apps/accounts/tests/test_models.py`: 9 tests (user model, constraints, role statuses)
-  - `apps/accounts/tests/test_permissions.py`: 128 tests (16 permission codes × 3 roles × anonymous, masking, dynamic role changes)
+  - `apps/accounts/tests/test_permissions.py`: 96 tests (permission codes × roles × anonymous, masking, dynamic role changes)
   - `apps/accounts/tests/test_profile_and_security.py`: 22 tests (profile update, password validators, 5-failure lockout, proxy IP, throttling, token lifecycle)
   - `apps/accounts/tests/test_user_management.py`: 21 tests (pagination, filters, invites, approvals, rejections, deactivation, reactivation, guards)
   - `apps/audit_logs/tests/test_audit_logs.py`: 19 tests (event recording, sanitization, RBAC, filters, append-only, bootstrap command)
   - `apps/audience/tests/test_audience.py`: 40 tests (model constraints, CRUD, duplicates, E.164, DOB/age boundaries, state/district, consent/opt-out, RBAC, masking, filters, sorting, pagination, admin-only delete)
-  - `apps/core/tests/`: 6 tests (health checks, database/redis checks, celery worker verification)
+  - `apps/audience/tests/test_imports.py`: 40 tests (file-level rejection, header/row validation, lookups, duplicates, consent defaults, chunking, progress, failure/cleanup, permissions, error CSV escaping, history, and a real 10,000-row acceptance run)
+    - The acceptance test imports 10,000 rows (9,700 created, 100 duplicates, 200 errors) and measured **8.98s** in the local Docker stack — well under the 60s PRD target.
+  - `apps/core/tests/`: 9 tests (health checks, database/redis checks, celery worker verification, dashboard summary)
 - **Frontend Quality Assurance**:
   - `npm run lint`: **0 errors**
   - `npx tsc --noEmit`: **0 type errors**
-  - `npm run build`: **Compiled and prerendered successfully** (all 23 static/dynamic routes)
-  - `npm test`: audience list microcopy/empty state, server-side search,
-    role-aware detail actions, and form schema validation covered.
+  - `npm run build`: **Compiled and prerendered successfully** (all routes, including `/audience/import`, `/audience/imports`, `/audience/imports/[id]`)
+  - `npm test`: **65 tests across 14 files** — audience list microcopy/empty state, server-side search, role-aware detail actions, form schema validation, the import wizard flow, and permission-aware import links.
 
 

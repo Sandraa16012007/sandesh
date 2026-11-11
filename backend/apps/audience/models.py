@@ -32,6 +32,129 @@ class AudienceSource(models.TextChoices):
     CSV_IMPORT = "CSV_IMPORT", _("CSV import")
 
 
+class ImportJobStatus(models.TextChoices):
+    QUEUED = "QUEUED", _("Queued")
+    PROCESSING = "PROCESSING", _("Processing")
+    COMPLETED = "COMPLETED", _("Completed")
+    COMPLETED_WITH_ERRORS = "COMPLETED_WITH_ERRORS", _("Completed with errors")
+    FAILED = "FAILED", _("Failed")
+
+
+TERMINAL_IMPORT_STATUSES = frozenset(
+    {
+        ImportJobStatus.COMPLETED,
+        ImportJobStatus.COMPLETED_WITH_ERRORS,
+        ImportJobStatus.FAILED,
+    }
+)
+
+
+class ImportJob(models.Model):
+    """
+    One CSV upload and its processing outcome (PRD Sections 8.3 and 9.6).
+
+    The raw CSV text is kept only for the lifetime of the job. It is cleared by
+    the import service when processing reaches a terminal state, whether the
+    job succeeds or fails.
+    """
+
+    id = models.BigAutoField(primary_key=True)
+    file_name = models.CharField(_("file name"), max_length=255)
+    file_content = models.TextField(_("file content"), blank=True, default="")
+    status = models.CharField(
+        _("status"),
+        max_length=30,
+        choices=ImportJobStatus.choices,
+        default=ImportJobStatus.QUEUED,
+    )
+
+    consent_confirmed = models.BooleanField(_("consent confirmed"), default=False)
+    consent_source = models.CharField(
+        _("consent source"), max_length=200, blank=True, default=""
+    )
+
+    total_rows = models.PositiveIntegerField(_("total rows"), default=0)
+    processed_rows = models.PositiveIntegerField(_("processed rows"), default=0)
+    created_count = models.PositiveIntegerField(_("created count"), default=0)
+    duplicate_count = models.PositiveIntegerField(_("duplicate count"), default=0)
+    error_count = models.PositiveIntegerField(_("error count"), default=0)
+    failure_message = models.TextField(_("failure message"), blank=True, default="")
+
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="import_jobs",
+        verbose_name=_("uploaded by"),
+    )
+    created_at = models.DateTimeField(_("created at"), auto_now_add=True)
+    updated_at = models.DateTimeField(_("updated at"), auto_now=True)
+    started_at = models.DateTimeField(_("started at"), blank=True, null=True)
+    finished_at = models.DateTimeField(_("finished at"), blank=True, null=True)
+
+    class Meta:
+        db_table = "import_jobs"
+        verbose_name = _("import job")
+        verbose_name_plural = _("import jobs")
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["status"], name="import_status_idx"),
+            models.Index(fields=["created_at"], name="import_created_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.file_name} ({self.status})"
+
+    @property
+    def is_terminal(self) -> bool:
+        return self.status in TERMINAL_IMPORT_STATUSES
+
+    @property
+    def progress_percent(self) -> int:
+        if self.status == ImportJobStatus.COMPLETED:
+            return 100
+        if self.status == ImportJobStatus.COMPLETED_WITH_ERRORS:
+            return 100
+        if self.total_rows <= 0:
+            return 0
+        return min(100, int((self.processed_rows / self.total_rows) * 100))
+
+
+class ImportRowError(models.Model):
+    """A row-level validation or duplicate report for an import job."""
+
+    id = models.BigAutoField(primary_key=True)
+    job = models.ForeignKey(
+        ImportJob,
+        on_delete=models.CASCADE,
+        related_name="row_errors",
+        verbose_name=_("job"),
+    )
+    row_number = models.PositiveIntegerField(
+        _("row number"), help_text=_("1 = first data row")
+    )
+    field = models.CharField(_("field"), max_length=50, blank=True, default="")
+    error_code = models.CharField(_("error code"), max_length=50)
+    message = models.TextField(_("message"))
+    raw_data = models.JSONField(_("raw data"), default=dict, blank=True)
+    created_at = models.DateTimeField(_("created at"), auto_now_add=True)
+
+    class Meta:
+        db_table = "import_row_errors"
+        verbose_name = _("import row error")
+        verbose_name_plural = _("import row errors")
+        ordering = ["row_number", "id"]
+        indexes = [
+            models.Index(
+                fields=["job", "row_number"], name="import_row_job_row_idx"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"Row {self.row_number}: {self.error_code}"
+
+
 class AudienceMemberQuerySet(models.QuerySet):
     """Query helpers shared by the API, filters and future segmentation."""
 
@@ -154,6 +277,14 @@ class AudienceMember(models.Model):
         max_length=20,
         choices=AudienceSource.choices,
         default=AudienceSource.MANUAL,
+    )
+    import_job = models.ForeignKey(
+        ImportJob,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="audience_members",
+        verbose_name=_("import job"),
     )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,

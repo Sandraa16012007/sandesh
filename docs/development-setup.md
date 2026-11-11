@@ -86,6 +86,31 @@ docker compose logs worker -f
 docker compose exec backend python manage.py shell -c "from apps.core.tasks import test_celery_task; res = test_celery_task.delay(10, 20); print('Task ID:', res.id, 'Result:', res.get(timeout=5))"
 ```
 
+### CSV Import Jobs
+
+Audience CSV imports run through the `audience.process_import_job` Celery task and
+report progress on the `ImportJob` record. Relevant settings (`.env`, all
+optional):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `IMPORT_EXECUTION_MODE` | `celery` | `celery` dispatches to the worker; `sync` processes inside the request (useful for free hosting or tests) |
+| `IMPORT_SYNC_FALLBACK` | `True` | When the broker is unreachable in `celery` mode, process in-process instead of failing the upload |
+| `IMPORT_MAX_ROWS` | `10000` | Maximum data rows per file |
+| `IMPORT_MAX_FILE_MB` | `5` | Maximum file size |
+| `IMPORT_CHUNK_SIZE` | `500` | Rows per insert transaction |
+
+```bash
+# Watch import processing in the worker
+docker compose logs worker -f
+
+# Run the import test suite (includes a real 10,000-row acceptance import)
+docker compose exec backend pytest apps/audience/tests/test_imports.py -q
+
+# Show the 10,000-row acceptance timing
+docker compose exec backend pytest apps/audience/tests/test_imports.py -q -s -k ten_thousand
+```
+
 ---
 
 ## 5. Health Check & Monitoring

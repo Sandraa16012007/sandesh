@@ -87,7 +87,7 @@ export function AudienceFilters({
             type="search"
             value={value.search}
             onChange={(event) => onChange({ search: event.target.value })}
-            placeholder="Search by name, email or phone..."
+            placeholder="Search by name, email or phone"
             aria-label="Search audience"
             className={`${inputClasses(false)} pl-10`}
           />

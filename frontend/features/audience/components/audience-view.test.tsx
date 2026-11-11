@@ -43,7 +43,7 @@ const admin = {
   full_name: "Admin User",
   role: "ADMIN",
   status: "ACTIVE",
-  permissions: ["audience.view", "audience.write"],
+  permissions: ["audience.view", "audience.write", "audience.import"],
 };
 
 const ZERO_STATS: AudienceStats = {
@@ -141,9 +141,14 @@ describe("AudienceView", () => {
     expect(
       screen.getByRole("link", { name: /Add Audience/ })
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Import CSV/ })).toBeDisabled();
     expect(
-      screen.getByPlaceholderText("Search by name, email or phone...")
+      screen.getByRole("link", { name: /Import CSV/ })
+    ).toHaveAttribute("href", "/audience/import");
+    expect(
+      screen.getByRole("link", { name: /Import history/ })
+    ).toHaveAttribute("href", "/audience/imports");
+    expect(
+      screen.getByPlaceholderText("Search by name, email or phone")
     ).toBeInTheDocument();
 
     await screen.findByText(/Add a recipient or import a CSV to get started/);

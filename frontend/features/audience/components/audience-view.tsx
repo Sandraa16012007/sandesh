@@ -144,15 +144,21 @@ export function AudienceView() {
                 Add Audience
               </Link>
             </Can>
-            <button
-              type="button"
-              disabled
-              title="CSV import will be available in a later milestone."
-              className="inline-flex cursor-not-allowed items-center gap-2 rounded-xl border border-[#E3E1F1] bg-white px-4 py-2.5 text-sm font-semibold text-[#9EA2B8] opacity-70"
+            <Can permission="audience.import">
+              <Link
+                href="/audience/import"
+                className="inline-flex items-center gap-2 rounded-xl border border-[#E3E1F1] bg-white px-4 py-2.5 text-sm font-semibold text-[#0F1222] transition-colors hover:bg-[#F4F3FB]"
+              >
+                <DownloadIcon size={16} />
+                Import CSV
+              </Link>
+            </Can>
+            <Link
+              href="/audience/imports"
+              className="inline-flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold text-[#6D4FD3] transition-colors hover:bg-[#F4F3FB]"
             >
-              <DownloadIcon size={16} />
-              Import CSV
-            </button>
+              Import history
+            </Link>
           </div>
         </div>
 

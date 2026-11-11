@@ -140,7 +140,7 @@ describe("UserManagementView action menu across tabs", () => {
     await screen.findByText("Active Staff");
 
     fireEvent.click(screen.getByLabelText(/Actions for Active Staff/));
-    fireEvent.click(screen.getByRole("menuitem", { name: /Change role…/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Change role/ }));
 
     fireEvent.change(screen.getByLabelText(/New role/), { target: { value: "ADMIN" } });
     fireEvent.click(screen.getByRole("button", { name: /Change role/ }));
@@ -200,8 +200,8 @@ describe("UserManagementView action menu across tabs", () => {
     await screen.findByText("Admin User");
 
     fireEvent.click(screen.getByLabelText(/Actions for Admin User/));
-    expect(screen.queryByRole("menuitem", { name: /Deactivate account…/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: /Change role…/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /Deactivate account/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /Change role/ })).not.toBeInTheDocument();
     expect(screen.getByText(/You cannot deactivate your own account/)).toBeInTheDocument();
   });
 });

@@ -134,6 +134,12 @@ TIME_ZONE = config("DJANGO_TIME_ZONE", default="Asia/Kolkata")
 USE_I18N = True
 USE_TZ = True
 
+# The audience API is mounted at `api/v1/audience` without a trailing slash
+# (PRD 10.1), so its sub-routes start with `/`. That is intentional and
+# resolving/reversing correctly, but Django's style check W002 would otherwise
+# flag every audience sub-route on every manage.py command.
+SILENCED_SYSTEM_CHECKS = ["urls.W002"]
+
 # Static files (CSS, JavaScript, Images)
 STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
@@ -157,6 +163,13 @@ CELERY_RESULT_SERIALIZER = "json"
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_TASK_TRACK_STARTED = True
 CELERY_TASK_TIME_LIMIT = 30 * 60
+
+# CSV audience import (PRD Sections 8.3 and 13.5)
+IMPORT_EXECUTION_MODE = config("IMPORT_EXECUTION_MODE", default="celery")
+IMPORT_SYNC_FALLBACK = config("IMPORT_SYNC_FALLBACK", default=True, cast=bool)
+IMPORT_MAX_ROWS = config("IMPORT_MAX_ROWS", default=10000, cast=int)
+IMPORT_MAX_FILE_MB = config("IMPORT_MAX_FILE_MB", default=5, cast=int)
+IMPORT_CHUNK_SIZE = config("IMPORT_CHUNK_SIZE", default=500, cast=int)
 
 # Email (Mailpit in dev)
 EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
@@ -242,5 +255,9 @@ SPECTACULAR_SETTINGS = {
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
     "SCHEMA_PATH_PREFIX": r"/api/v1",
+    "ENUM_NAME_OVERRIDES": {
+        "UserStatusEnum": "apps.accounts.models.UserStatus.choices",
+        "ImportJobStatusEnum": "apps.audience.models.ImportJobStatus.choices",
+    },
 }
 

@@ -81,25 +81,25 @@ export function UserRowActions({
     !isSelf
   ) {
     items.push({
-      label: "Change role…",
+      label: "Change role",
       onSelect: () => onChangeRole(user),
     });
   }
 
   if (user.status === "ACTIVE") {
-    items.push({ label: "Send password reset…", onSelect: () => onResetPassword(user) });
+    items.push({ label: "Send password reset", onSelect: () => onResetPassword(user) });
   }
 
   if ((user.status === "ACTIVE" || user.status === "INVITED") && !isSelf) {
     items.push({
-      label: "Deactivate account…",
+      label: "Deactivate account",
       onSelect: () => onDeactivate(user),
       tone: "danger",
     });
   }
 
   if (user.status === "DEACTIVATED") {
-    items.push({ label: "Reactivate account…", onSelect: () => onReactivate(user) });
+    items.push({ label: "Reactivate account", onSelect: () => onReactivate(user) });
   }
 
   useEffect(() => {

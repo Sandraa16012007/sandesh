@@ -7,8 +7,10 @@ delete additionally requires the Admin role (`audience.delete`).
 """
 from __future__ import annotations
 
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
-from drf_spectacular.utils import OpenApiResponse, extend_schema
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.pagination import PageNumberPagination
@@ -16,18 +18,30 @@ from rest_framework.response import Response
 
 from apps.accounts.permissions import (
     HasAudienceDelete,
+    HasAudienceImport,
     HasAudienceView,
     HasAudienceWrite,
     IsAdminRole,
 )
 
 from .filters import apply_audience_filters, apply_audience_ordering, audience_stats
-from .models import AudienceMember
+from .import_service import (
+    build_error_csv,
+    build_template_csv,
+    enqueue_import_job,
+    error_csv_filename,
+    template_filename,
+    validate_import_file,
+)
+from .models import AudienceMember, ImportJob, ImportJobStatus
 from .serializers import (
     AudienceMemberDetailSerializer,
     AudienceMemberListSerializer,
     AudienceMemberWriteSerializer,
     BulkStatusSerializer,
+    ImportJobSerializer,
+    ImportRowErrorSerializer,
+    ImportUploadSerializer,
 )
 from .services import (
     bulk_set_audience_status,
@@ -37,6 +51,7 @@ from .services import (
     set_audience_status,
     update_audience_member,
 )
+
 
 
 class AudiencePagination(PageNumberPagination):
@@ -228,3 +243,176 @@ class AudienceViewSet(viewsets.GenericViewSet):
             request=request,
         )
         return Response({"updated": updated})
+
+
+class AudienceImportViewSet(viewsets.GenericViewSet):
+    """
+    CSV template, upload, history, progress, row errors and error report.
+
+    Uploads and error reports need ``audience.import``. History and job status
+    use ``audience.view`` because the PRD exposes import history to every role
+    that can read the audience. Row errors intentionally omit raw contact data
+    and the error CSV is import-only, keeping Communication Team reads masked.
+    """
+
+    queryset = ImportJob.objects.select_related("uploaded_by")
+    # Import endpoints do not use the global search/ordering backends.
+    filter_backends: list = []
+
+    PAGE_PARAMETERS = [
+        OpenApiParameter("page", OpenApiTypes.INT, description="Page number."),
+        OpenApiParameter(
+            "page_size",
+            OpenApiTypes.INT,
+            enum=[10, 20, 50, 100],
+            description="Page size (default 20).",
+        ),
+    ]
+
+    def get_permissions(self):
+        if self.action in {"create", "template", "errors", "errors_csv"}:
+            return [HasAudienceImport()]
+        return [HasAudienceView()]
+
+    def get_serializer_class(self):
+        if self.action == "create":
+            return ImportUploadSerializer
+        if self.action == "errors":
+            return ImportRowErrorSerializer
+        return ImportJobSerializer
+
+    @extend_schema(
+        summary="Download the audience CSV template",
+        description=(
+            "Returns a header-only UTF-8 CSV with the complete Appendix B column "
+            "list: full_name, email, phone, date_of_birth, gender, occupation, "
+            "preferred_language, state, district, city, department_code, "
+            "designation, organization_name, consent_given, consent_email, "
+            "consent_sms, consent_whatsapp, consent_push."
+        ),
+        responses={(200, "text/csv"): OpenApiTypes.BINARY},
+    )
+    def template(self, request):
+        response = HttpResponse(
+            build_template_csv().encode("utf-8"),
+            content_type="text/csv; charset=utf-8",
+        )
+        response["Content-Disposition"] = (
+            f'attachment; filename="{template_filename()}"'
+        )
+        return response
+
+    @extend_schema(
+        summary="Upload a CSV and queue an import",
+        request=ImportUploadSerializer,
+        responses={
+            202: ImportJobSerializer,
+            400: OpenApiResponse(
+                description="invalid_file or consent/field validation error."
+            ),
+        },
+    )
+    def create(self, request):
+        serializer = ImportUploadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        uploaded = serializer.validated_data["file"]
+        text, row_count = validate_import_file(uploaded)
+
+        job = ImportJob.objects.create(
+            file_name=str(uploaded.name)[:255],
+            file_content=text,
+            total_rows=row_count,
+            consent_confirmed=serializer.validated_data["consent_confirmed"],
+            consent_source=serializer.validated_data["consent_source"].strip(),
+            uploaded_by=request.user,
+        )
+        enqueue_import_job(job)
+        job.refresh_from_db()
+
+        return Response(
+            {"job": ImportJobSerializer(job).data},
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+    @extend_schema(
+        summary="List import history",
+        description="Newest first. Optional status filter. Paginated (default 20).",
+        parameters=[
+            OpenApiParameter(
+                "status",
+                OpenApiTypes.STR,
+                enum=list(ImportJobStatus.values),
+                description="Filter by job status.",
+            ),
+            *PAGE_PARAMETERS,
+        ],
+        responses={200: ImportJobSerializer(many=True)},
+    )
+    def list(self, request):
+        queryset = self.get_queryset()
+        status_filter = (request.query_params.get("status") or "").strip().upper()
+        if status_filter:
+            if status_filter not in ImportJobStatus.values:
+                return Response(
+                    {
+                        "error": {
+                            "code": "validation_error",
+                            "message": "One or more fields are invalid.",
+                            "details": {"status": ["Unknown import status."]},
+                        }
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            queryset = queryset.filter(status=status_filter)
+
+        paginator = AudiencePagination()
+        page = paginator.paginate_queryset(queryset, request)
+        serializer = ImportJobSerializer(page, many=True)
+        return paginator.get_paginated_response(serializer.data)
+
+    @extend_schema(
+        summary="Retrieve import status, progress and counts",
+        responses={200: ImportJobSerializer},
+    )
+    def retrieve(self, request, pk=None):
+        job = get_object_or_404(self.get_queryset(), pk=pk)
+        return Response(ImportJobSerializer(job).data)
+
+    @extend_schema(
+        summary="List row-level errors for an import",
+        description=(
+            "Paginated. Includes duplicate reports for visibility, but duplicates "
+            "are counted separately from invalid rows in the job counters."
+        ),
+        parameters=PAGE_PARAMETERS,
+        responses={200: ImportRowErrorSerializer(many=True)},
+    )
+    def errors(self, request, pk=None):
+        job = get_object_or_404(self.get_queryset(), pk=pk)
+        paginator = AudiencePagination()
+        page = paginator.paginate_queryset(
+            job.row_errors.all().order_by("row_number", "id"), request
+        )
+        serializer = ImportRowErrorSerializer(page, many=True)
+        return paginator.get_paginated_response(serializer.data)
+
+    @extend_schema(
+        summary="Download the import error CSV",
+        description=(
+            "UTF-8 (BOM) CSV with row_number, field, error_code, message and the "
+            "original row values. Cells beginning with =, +, - or @ are escaped "
+            "against spreadsheet formula injection."
+        ),
+        responses={(200, "text/csv"): OpenApiTypes.BINARY},
+    )
+    def errors_csv(self, request, pk=None):
+        job = get_object_or_404(self.get_queryset(), pk=pk)
+        response = HttpResponse(
+            build_error_csv(job), content_type="text/csv; charset=utf-8"
+        )
+        response["Content-Disposition"] = (
+            f'attachment; filename="{error_csv_filename(job)}"'
+        )
+        return response
+

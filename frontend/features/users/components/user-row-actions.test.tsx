@@ -100,18 +100,18 @@ describe("UserRowActions", () => {
       role: null,
     });
     openMenu();
-    expect(screen.getByRole("menuitem", { name: /Approve…/ })).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: /Reject…/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /Approve/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /Reject/ })).toBeInTheDocument();
     expect(
-      screen.queryByRole("menuitem", { name: /Change role…/ })
+      screen.queryByRole("menuitem", { name: /Change role/ })
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("menuitem", { name: /Deactivate account…/ })
+      screen.queryByRole("menuitem", { name: /Deactivate account/ })
     ).not.toBeInTheDocument();
 
-    clickMenuItem(/Approve…/);
+    clickMenuItem(/Approve/);
     expect(onApprove).toHaveBeenCalledTimes(1);
-    clickMenuItem(/Reject…/);
+    clickMenuItem(/Reject/);
     expect(onReject).toHaveBeenCalledTimes(1);
   });
 
@@ -121,17 +121,17 @@ describe("UserRowActions", () => {
       status: "ACTIVE",
     });
     openMenu();
-    expect(screen.getByRole("menuitem", { name: /Change role…/ })).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: /Send password reset…/ })).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: /Deactivate account…/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /Change role/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /Send password reset/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /Deactivate account/ })).toBeInTheDocument();
     expect(
-      screen.queryByRole("menuitem", { name: /Reactivate account…/ })
+      screen.queryByRole("menuitem", { name: /Reactivate account/ })
     ).not.toBeInTheDocument();
 
-    clickMenuItem(/Change role…/);
+    clickMenuItem(/Change role/);
     expect(onChangeRole).toHaveBeenCalledWith(baseUser);
 
-    clickMenuItem(/Deactivate account…/);
+    clickMenuItem(/Deactivate account/);
     expect(onDeactivate).toHaveBeenCalledTimes(1);
   });
 
@@ -139,10 +139,10 @@ describe("UserRowActions", () => {
     renderActions({ ...baseUser, status: "ACTIVE" }, 1);
     openMenu();
     expect(
-      screen.queryByRole("menuitem", { name: /Change role…/ })
+      screen.queryByRole("menuitem", { name: /Change role/ })
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("menuitem", { name: /Deactivate account…/ })
+      screen.queryByRole("menuitem", { name: /Deactivate account/ })
     ).not.toBeInTheDocument();
     expect(
       screen.getByText(/You cannot deactivate your own account/)
@@ -155,13 +155,13 @@ describe("UserRowActions", () => {
       status: "DEACTIVATED",
     });
     openMenu();
-    expect(screen.getByRole("menuitem", { name: /Change role…/ })).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: /Reactivate account…/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /Change role/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /Reactivate account/ })).toBeInTheDocument();
     expect(
-      screen.queryByRole("menuitem", { name: /Deactivate account…/ })
+      screen.queryByRole("menuitem", { name: /Deactivate account/ })
     ).not.toBeInTheDocument();
 
-    clickMenuItem(/Reactivate account…/);
+    clickMenuItem(/Reactivate account/);
     expect(onReactivate).toHaveBeenCalledTimes(1);
   });
 
@@ -171,11 +171,11 @@ describe("UserRowActions", () => {
       status: "INVITED",
     });
     openMenu();
-    expect(screen.getByRole("menuitem", { name: /Resend invitation…/ })).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: /Change role…/ })).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: /Deactivate account…/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /Resend invitation/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /Change role/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /Deactivate account/ })).toBeInTheDocument();
 
-    clickMenuItem(/Resend invitation…/);
+    clickMenuItem(/Resend invitation/);
     expect(onResendInvite).toHaveBeenCalledTimes(1);
   });
 });

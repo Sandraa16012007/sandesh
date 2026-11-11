@@ -4,6 +4,460 @@ info:
   version: 1.0.0
   description: SANDESH - Multi-channel targeted messaging platform API
 paths:
+  /api/v1/audience:
+    get:
+      operationId: audience_list
+      summary: List audience members
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      tags:
+      - audience
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedAudienceMemberListList'
+          description: ''
+    post:
+      operationId: audience_create
+      summary: Create an audience member
+      tags:
+      - audience
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AudienceMemberWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AudienceMemberWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AudienceMemberWriteRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AudienceMemberDetail'
+          description: ''
+        '400':
+          description: Validation or duplicate contact error.
+  /api/v1/audience/{id}:
+    get:
+      operationId: audience_retrieve
+      summary: Retrieve an audience member
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - audience
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AudienceMemberDetail'
+          description: ''
+    put:
+      operationId: audience_update
+      summary: Update an audience member
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - audience
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AudienceMemberWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AudienceMemberWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AudienceMemberWriteRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AudienceMemberDetail'
+          description: ''
+    patch:
+      operationId: audience_partial_update
+      summary: Partially update an audience member
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - audience
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedAudienceMemberWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedAudienceMemberWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedAudienceMemberWriteRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AudienceMemberDetail'
+          description: ''
+    delete:
+      operationId: audience_destroy
+      summary: Hard delete an audience member (Admin only)
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - audience
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: Deleted.
+  /api/v1/audience/{id}/activate:
+    post:
+      operationId: audience_activate_create
+      summary: Activate an audience member
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - audience
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AudienceMemberDetail'
+          description: ''
+  /api/v1/audience/{id}/deactivate:
+    post:
+      operationId: audience_deactivate_create
+      summary: Deactivate an audience member
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - audience
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AudienceMemberDetail'
+          description: ''
+  /api/v1/audience/{id}/opt-out:
+    post:
+      operationId: audience_opt_out_create
+      summary: Mark an audience member as globally opted out
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - audience
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AudienceMemberDetail'
+          description: ''
+  /api/v1/audience/bulk-status:
+    post:
+      operationId: audience_bulk_status_create
+      summary: Bulk activate/deactivate audience members
+      tags:
+      - audience
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulkStatusRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/BulkStatusRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/BulkStatusRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          description: '{updated} count.'
+  /api/v1/audience/import/template:
+    get:
+      operationId: audience_import_template_retrieve
+      description: 'Returns a header-only UTF-8 CSV with the complete Appendix B column
+        list: full_name, email, phone, date_of_birth, gender, occupation, preferred_language,
+        state, district, city, department_code, designation, organization_name, consent_given,
+        consent_email, consent_sms, consent_whatsapp, consent_push.'
+      summary: Download the audience CSV template
+      tags:
+      - audience
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+          description: ''
+  /api/v1/audience/imports:
+    get:
+      operationId: audience_imports_list
+      description: Newest first. Optional status filter. Paginated (default 20).
+      summary: List import history
+      parameters:
+      - in: query
+        name: page
+        schema:
+          type: integer
+        description: Page number.
+      - in: query
+        name: page_size
+        schema:
+          type: integer
+          enum:
+          - 10
+          - 100
+          - 20
+          - 50
+        description: Page size (default 20).
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - COMPLETED
+          - COMPLETED_WITH_ERRORS
+          - FAILED
+          - PROCESSING
+          - QUEUED
+        description: Filter by job status.
+      tags:
+      - audience
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedImportJobList'
+          description: ''
+    post:
+      operationId: audience_imports_create
+      description: |-
+        CSV template, upload, history, progress, row errors and error report.
+
+        Uploads and error reports need ``audience.import``. History and job status
+        use ``audience.view`` because the PRD exposes import history to every role
+        that can read the audience. Row errors intentionally omit raw contact data
+        and the error CSV is import-only, keeping Communication Team reads masked.
+      summary: Upload a CSV and queue an import
+      tags:
+      - audience
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ImportUploadRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ImportUploadRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ImportUploadRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '202':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportJob'
+          description: ''
+        '400':
+          description: invalid_file or consent/field validation error.
+  /api/v1/audience/imports/{id}:
+    get:
+      operationId: audience_imports_retrieve
+      description: |-
+        CSV template, upload, history, progress, row errors and error report.
+
+        Uploads and error reports need ``audience.import``. History and job status
+        use ``audience.view`` because the PRD exposes import history to every role
+        that can read the audience. Row errors intentionally omit raw contact data
+        and the error CSV is import-only, keeping Communication Team reads masked.
+      summary: Retrieve import status, progress and counts
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - audience
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportJob'
+          description: ''
+  /api/v1/audience/imports/{id}/errors:
+    get:
+      operationId: audience_imports_errors_list
+      description: Paginated. Includes duplicate reports for visibility, but duplicates
+        are counted separately from invalid rows in the job counters.
+      summary: List row-level errors for an import
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      - in: query
+        name: page
+        schema:
+          type: integer
+        description: Page number.
+      - in: query
+        name: page_size
+        schema:
+          type: integer
+          enum:
+          - 10
+          - 100
+          - 20
+          - 50
+        description: Page size (default 20).
+      tags:
+      - audience
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedImportRowErrorList'
+          description: ''
+  /api/v1/audience/imports/{id}/errors.csv:
+    get:
+      operationId: audience_imports_errors.csv_retrieve
+      description: UTF-8 (BOM) CSV with row_number, field, error_code, message and
+        the original row values. Cells beginning with =, +, - or @ are escaped against
+        spreadsheet formula injection.
+      summary: Download the import error CSV
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - audience
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+          description: ''
+  /api/v1/audience/stats:
+    get:
+      operationId: audience_stats_retrieve
+      description: 'Header counts: total, active, inactive, opted-out, no-consent,
+        by language and by state.'
+      summary: Audience summary counts
+      tags:
+      - audience
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AudienceMemberDetail'
+          description: ''
   /api/v1/audit-logs:
     get:
       operationId: audit_logs_list
@@ -305,6 +759,36 @@ paths:
           description: Unauthenticated
         '403':
           description: Permission denied
+  /api/v1/departments:
+    get:
+      operationId: departments_list
+      description: List active departments for audience form dropdowns.
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      tags:
+      - departments
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Department'
+          description: ''
   /api/v1/health/:
     get:
       operationId: health_retrieve
@@ -327,6 +811,131 @@ paths:
               schema:
                 $ref: '#/components/schemas/HealthCheckErrorResponse'
           description: One or more services unavailable
+  /api/v1/meta/districts:
+    get:
+      operationId: meta_districts_list
+      description: |-
+        GET /api/v1/meta/districts[?state=<id|code>]
+
+        Returns the districts of one state for the dependent State -> District
+        selector. An unknown state yields an empty list rather than an error so the
+        selector never breaks while a user is typing.
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      tags:
+      - meta
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/District'
+          description: ''
+  /api/v1/meta/languages:
+    get:
+      operationId: meta_languages_list
+      description: GET /api/v1/meta/languages - active languages.
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      tags:
+      - meta
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Language'
+          description: ''
+  /api/v1/meta/occupations:
+    get:
+      operationId: meta_occupations_list
+      description: GET /api/v1/meta/occupations - active occupations.
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      tags:
+      - meta
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Occupation'
+          description: ''
+  /api/v1/meta/states:
+    get:
+      operationId: meta_states_list
+      description: GET /api/v1/meta/states - all states and UTs.
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      tags:
+      - meta
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/State'
+          description: ''
   /api/v1/users:
     get:
       operationId: users_list
@@ -637,6 +1246,310 @@ paths:
           description: Password reset email sent
 components:
   schemas:
+    AudienceMemberDetail:
+      type: object
+      description: Full representation used by create/retrieve/update and status actions.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        full_name:
+          type: string
+          maxLength: 150
+        email:
+          type: string
+          format: email
+          nullable: true
+          maxLength: 254
+        phone:
+          type: string
+          nullable: true
+          maxLength: 16
+        age:
+          type: integer
+          readOnly: true
+          nullable: true
+        gender:
+          oneOf:
+          - $ref: '#/components/schemas/GenderEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        preferred_language:
+          allOf:
+          - $ref: '#/components/schemas/LanguageReference'
+          readOnly: true
+        state:
+          allOf:
+          - $ref: '#/components/schemas/StateReference'
+          readOnly: true
+        district:
+          allOf:
+          - $ref: '#/components/schemas/DistrictReference'
+          readOnly: true
+        city:
+          type: string
+          maxLength: 100
+        occupation:
+          allOf:
+          - $ref: '#/components/schemas/OccupationReference'
+          readOnly: true
+        department:
+          allOf:
+          - $ref: '#/components/schemas/DepartmentReference'
+          readOnly: true
+        designation:
+          type: string
+          maxLength: 100
+        organization_name:
+          type: string
+          maxLength: 200
+        is_active:
+          type: boolean
+        is_unsubscribed:
+          type: boolean
+          title: Is opted out
+        consent_given:
+          type: boolean
+        consent_email:
+          type: boolean
+          title: Email consent
+        consent_sms:
+          type: boolean
+          title: SMS consent
+        consent_whatsapp:
+          type: boolean
+          title: WhatsApp consent
+        consent_push:
+          type: boolean
+          title: Push consent
+        source:
+          $ref: '#/components/schemas/SourceEnum'
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        date_of_birth:
+          type: string
+          format: date
+          nullable: true
+        consent_source:
+          type: string
+          maxLength: 200
+        consent_recorded_at:
+          type: string
+          format: date-time
+          nullable: true
+        deactivated_at:
+          type: string
+          format: date-time
+          nullable: true
+        unsubscribed_at:
+          type: string
+          format: date-time
+          nullable: true
+          title: Opted out at
+        engagement_score:
+          type: integer
+          maximum: 32767
+          minimum: -32768
+          nullable: true
+        last_engaged_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_by:
+          type: integer
+          nullable: true
+      required:
+      - age
+      - created_at
+      - department
+      - district
+      - full_name
+      - id
+      - occupation
+      - preferred_language
+      - state
+      - updated_at
+    AudienceMemberList:
+      type: object
+      description: Compact representation used by GET /audience.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        full_name:
+          type: string
+          maxLength: 150
+        email:
+          type: string
+          format: email
+          nullable: true
+          maxLength: 254
+        phone:
+          type: string
+          nullable: true
+          maxLength: 16
+        age:
+          type: integer
+          readOnly: true
+          nullable: true
+        gender:
+          oneOf:
+          - $ref: '#/components/schemas/GenderEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        preferred_language:
+          allOf:
+          - $ref: '#/components/schemas/LanguageReference'
+          readOnly: true
+        state:
+          allOf:
+          - $ref: '#/components/schemas/StateReference'
+          readOnly: true
+        district:
+          allOf:
+          - $ref: '#/components/schemas/DistrictReference'
+          readOnly: true
+        city:
+          type: string
+          maxLength: 100
+        occupation:
+          allOf:
+          - $ref: '#/components/schemas/OccupationReference'
+          readOnly: true
+        department:
+          allOf:
+          - $ref: '#/components/schemas/DepartmentReference'
+          readOnly: true
+        designation:
+          type: string
+          maxLength: 100
+        organization_name:
+          type: string
+          maxLength: 200
+        is_active:
+          type: boolean
+        is_unsubscribed:
+          type: boolean
+          title: Is opted out
+        consent_given:
+          type: boolean
+        consent_email:
+          type: boolean
+          title: Email consent
+        consent_sms:
+          type: boolean
+          title: SMS consent
+        consent_whatsapp:
+          type: boolean
+          title: WhatsApp consent
+        consent_push:
+          type: boolean
+          title: Push consent
+        source:
+          $ref: '#/components/schemas/SourceEnum'
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - age
+      - created_at
+      - department
+      - district
+      - full_name
+      - id
+      - occupation
+      - preferred_language
+      - state
+      - updated_at
+    AudienceMemberWriteRequest:
+      type: object
+      description: |-
+        Create/update payload for audience members.
+
+        Duplicate detection is explicit (lower-cased email OR normalized phone)
+        so the response names the conflicting field. The database partial unique
+        indexes remain the concurrency backstop.
+      properties:
+        full_name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        email:
+          type: string
+          format: email
+          nullable: true
+          maxLength: 254
+        phone:
+          type: string
+          nullable: true
+          maxLength: 32
+        date_of_birth:
+          type: string
+          format: date
+          nullable: true
+        gender:
+          oneOf:
+          - $ref: '#/components/schemas/GenderEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        occupation:
+          type: integer
+          nullable: true
+        preferred_language:
+          type: string
+          minLength: 1
+        state:
+          type: integer
+        district:
+          type: integer
+          nullable: true
+        city:
+          type: string
+          maxLength: 100
+        department:
+          type: integer
+          nullable: true
+        designation:
+          type: string
+          maxLength: 100
+        organization_name:
+          type: string
+          maxLength: 200
+        is_active:
+          type: boolean
+        consent_given:
+          type: boolean
+        consent_email:
+          type: boolean
+          title: Email consent
+        consent_sms:
+          type: boolean
+          title: SMS consent
+        consent_whatsapp:
+          type: boolean
+          title: WhatsApp consent
+        consent_push:
+          type: boolean
+          title: Push consent
+        consent_source:
+          type: string
+          maxLength: 200
+        consent_recorded_at:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+      - full_name
+      - preferred_language
+      - state
     AuditActor:
       type: object
       properties:
@@ -714,6 +1627,21 @@ components:
     BlankEnum:
       enum:
       - ''
+    BulkStatusRequest:
+      type: object
+      description: POST /audience/bulk-status body (PRD 10.7, max 500 ids).
+      properties:
+        ids:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+          maxItems: 500
+        is_active:
+          type: boolean
+      required:
+      - ids
+      - is_active
     ChangePasswordRequest:
       type: object
       description: Serializer for authenticated user password change (POST /api/v1/auth/change-password).
@@ -734,6 +1662,94 @@ components:
       - current_password
       - new_password
       - new_password_confirm
+    Department:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 200
+        code:
+          type: string
+          maxLength: 50
+        organization_id:
+          type: integer
+          readOnly: true
+        parent_id:
+          type: integer
+          nullable: true
+          title: Parent department
+          readOnly: true
+        is_active:
+          type: boolean
+      required:
+      - code
+      - id
+      - name
+      - organization_id
+      - parent_id
+    DepartmentReference:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 200
+        code:
+          type: string
+          maxLength: 50
+      required:
+      - code
+      - id
+      - name
+    District:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        state_id:
+          type: integer
+          readOnly: true
+        state_code:
+          type: string
+          readOnly: true
+        state_name:
+          type: string
+          readOnly: true
+        name:
+          type: string
+          maxLength: 100
+        lgd_code:
+          type: string
+          nullable: true
+          maxLength: 10
+      required:
+      - id
+      - name
+      - state_code
+      - state_id
+      - state_name
+    DistrictReference:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 100
+        state_id:
+          type: integer
+          readOnly: true
+      required:
+      - id
+      - name
+      - state_id
     ForgotPasswordRequest:
       type: object
       description: Serializer for public forgot password request (POST /api/v1/auth/forgot-password).
@@ -745,6 +1761,18 @@ components:
           maxLength: 254
       required:
       - email
+    GenderEnum:
+      enum:
+      - MALE
+      - FEMALE
+      - OTHER
+      - PREFER_NOT_TO_SAY
+      type: string
+      description: |-
+        * `MALE` - Male
+        * `FEMALE` - Female
+        * `OTHER` - Other
+        * `PREFER_NOT_TO_SAY` - Prefer not to say
     HealthCheckErrorResponse:
       type: object
       properties:
@@ -779,6 +1807,198 @@ components:
         version:
           type: string
           default: 1.0.0
+    ImportJob:
+      type: object
+      description: Status, progress and counts for an import job (PRD 9.6 / 10.7).
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        file_name:
+          type: string
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/ImportJobStatusEnum'
+          readOnly: true
+        status_display:
+          type: string
+          readOnly: true
+        consent_confirmed:
+          type: boolean
+          readOnly: true
+        consent_source:
+          type: string
+          readOnly: true
+        total_rows:
+          type: integer
+          readOnly: true
+        processed_rows:
+          type: integer
+          readOnly: true
+        created_count:
+          type: integer
+          readOnly: true
+        duplicate_count:
+          type: integer
+          readOnly: true
+        error_count:
+          type: integer
+          readOnly: true
+        progress_percent:
+          type: integer
+          readOnly: true
+        failure_message:
+          type: string
+          readOnly: true
+        uploaded_by:
+          type: integer
+          readOnly: true
+          nullable: true
+        uploaded_by_name:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        started_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        finished_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+      required:
+      - consent_confirmed
+      - consent_source
+      - created_at
+      - created_count
+      - duplicate_count
+      - error_count
+      - failure_message
+      - file_name
+      - finished_at
+      - id
+      - processed_rows
+      - progress_percent
+      - started_at
+      - status
+      - status_display
+      - total_rows
+      - uploaded_by
+      - uploaded_by_name
+    ImportJobStatusEnum:
+      enum:
+      - QUEUED
+      - PROCESSING
+      - COMPLETED
+      - COMPLETED_WITH_ERRORS
+      - FAILED
+      type: string
+      description: |-
+        * `QUEUED` - Queued
+        * `PROCESSING` - Processing
+        * `COMPLETED` - Completed
+        * `COMPLETED_WITH_ERRORS` - Completed with errors
+        * `FAILED` - Failed
+    ImportRowError:
+      type: object
+      description: |-
+        Row-level report without raw cell data.
+
+        Original row values are deliberately omitted here; they are only available
+        to holders of ``audience.import`` through the error CSV, so read-only roles
+        such as the Communication Team cannot see unmasked contacts.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        row_number:
+          type: integer
+          readOnly: true
+          description: 1 = first data row
+        field:
+          type: string
+          readOnly: true
+        error_code:
+          type: string
+          readOnly: true
+        message:
+          type: string
+          readOnly: true
+      required:
+      - error_code
+      - field
+      - id
+      - message
+      - row_number
+    ImportUploadRequest:
+      type: object
+      description: Multipart body for POST /audience/imports.
+      properties:
+        file:
+          type: string
+          format: binary
+        consent_confirmed:
+          type: boolean
+        consent_source:
+          type: string
+          minLength: 1
+          maxLength: 200
+      required:
+      - consent_confirmed
+      - consent_source
+      - file
+    Language:
+      type: object
+      properties:
+        code:
+          type: string
+          maxLength: 8
+        name:
+          type: string
+          maxLength: 100
+        native_name:
+          type: string
+          maxLength: 100
+        script:
+          type: string
+          maxLength: 50
+        is_rtl:
+          type: boolean
+        is_active:
+          type: boolean
+        sort_order:
+          type: integer
+          maximum: 32767
+          minimum: 0
+      required:
+      - code
+      - name
+      - native_name
+      - script
+    LanguageReference:
+      type: object
+      properties:
+        code:
+          type: string
+          maxLength: 8
+        name:
+          type: string
+          maxLength: 100
+        native_name:
+          type: string
+          maxLength: 100
+        is_rtl:
+          type: boolean
+      required:
+      - code
+      - name
+      - native_name
     LoginRequest:
       type: object
       description: Serializer for user login request.
@@ -798,6 +2018,181 @@ components:
     NullEnum:
       enum:
       - null
+    Occupation:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 100
+        sort_order:
+          type: integer
+          maximum: 32767
+          minimum: 0
+        is_active:
+          type: boolean
+      required:
+      - id
+      - name
+    OccupationReference:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 100
+      required:
+      - id
+      - name
+    PaginatedAudienceMemberListList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/AudienceMemberList'
+    PaginatedImportJobList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ImportJob'
+    PaginatedImportRowErrorList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ImportRowError'
+    PatchedAudienceMemberWriteRequest:
+      type: object
+      description: |-
+        Create/update payload for audience members.
+
+        Duplicate detection is explicit (lower-cased email OR normalized phone)
+        so the response names the conflicting field. The database partial unique
+        indexes remain the concurrency backstop.
+      properties:
+        full_name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        email:
+          type: string
+          format: email
+          nullable: true
+          maxLength: 254
+        phone:
+          type: string
+          nullable: true
+          maxLength: 32
+        date_of_birth:
+          type: string
+          format: date
+          nullable: true
+        gender:
+          oneOf:
+          - $ref: '#/components/schemas/GenderEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        occupation:
+          type: integer
+          nullable: true
+        preferred_language:
+          type: string
+          minLength: 1
+        state:
+          type: integer
+        district:
+          type: integer
+          nullable: true
+        city:
+          type: string
+          maxLength: 100
+        department:
+          type: integer
+          nullable: true
+        designation:
+          type: string
+          maxLength: 100
+        organization_name:
+          type: string
+          maxLength: 200
+        is_active:
+          type: boolean
+        consent_given:
+          type: boolean
+        consent_email:
+          type: boolean
+          title: Email consent
+        consent_sms:
+          type: boolean
+          title: SMS consent
+        consent_whatsapp:
+          type: boolean
+          title: WhatsApp consent
+        consent_push:
+          type: boolean
+          title: Push consent
+        consent_source:
+          type: string
+          maxLength: 200
+        consent_recorded_at:
+          type: string
+          format: date-time
+          nullable: true
     PatchedUserProfileRequest:
       type: object
       description: |-
@@ -903,18 +2298,58 @@ components:
       - password_confirm
       - token
       - uid
-    StatusEnum:
+    SourceEnum:
       enum:
-      - PENDING
-      - INVITED
-      - ACTIVE
-      - DEACTIVATED
+      - MANUAL
+      - CSV_IMPORT
       type: string
       description: |-
-        * `PENDING` - Pending
-        * `INVITED` - Invited
-        * `ACTIVE` - Active
-        * `DEACTIVATED` - Deactivated
+        * `MANUAL` - Manual
+        * `CSV_IMPORT` - CSV import
+    State:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        code:
+          type: string
+          title: ISO 3166-2:IN code
+          maxLength: 5
+        name:
+          type: string
+          maxLength: 100
+        type:
+          $ref: '#/components/schemas/TypeEnum'
+      required:
+      - code
+      - id
+      - name
+    StateReference:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        code:
+          type: string
+          title: ISO 3166-2:IN code
+          maxLength: 5
+        name:
+          type: string
+          maxLength: 100
+      required:
+      - code
+      - id
+      - name
+    TypeEnum:
+      enum:
+      - STATE
+      - UT
+      type: string
+      description: |-
+        * `STATE` - State
+        * `UT` - Union Territory
     UserActivateRequest:
       type: object
       description: Serializer for reactivating an account (POST /api/v1/users/{id}/activate).
@@ -974,7 +2409,7 @@ components:
           nullable: true
           readOnly: true
         status:
-          $ref: '#/components/schemas/StatusEnum'
+          $ref: '#/components/schemas/UserStatusEnum'
         deactivation_reason:
           type: string
         invited_by:
@@ -1081,7 +2516,7 @@ components:
           nullable: true
           readOnly: true
         status:
-          $ref: '#/components/schemas/StatusEnum'
+          $ref: '#/components/schemas/UserStatusEnum'
         created_at:
           type: string
           format: date-time
@@ -1131,7 +2566,7 @@ components:
           readOnly: true
         status:
           allOf:
-          - $ref: '#/components/schemas/StatusEnum'
+          - $ref: '#/components/schemas/UserStatusEnum'
           readOnly: true
         permissions:
           type: array
@@ -1173,6 +2608,18 @@ components:
       - email
       - full_name
       - id
+    UserStatusEnum:
+      enum:
+      - PENDING
+      - INVITED
+      - ACTIVE
+      - DEACTIVATED
+      type: string
+      description: |-
+        * `PENDING` - Pending
+        * `INVITED` - Invited
+        * `ACTIVE` - Active
+        * `DEACTIVATED` - Deactivated
   securitySchemes:
     jwtAuth:
       type: http

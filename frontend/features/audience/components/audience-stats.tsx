@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { UserCheckIcon, UserMinusIcon, UserXIcon, UsersIcon, type IconProps } from "@/components/icons";
 import type { AudienceStats } from "@/types/audience";
 
 const CARDS: Array<{
@@ -8,30 +9,35 @@ const CARDS: Array<{
   label: string;
   accent: string;
   valueClass: string;
+  icon: React.FC<IconProps>;
 }> = [
   {
     key: "total",
     label: "Total Audience",
     accent: "bg-[#F4F0FD] text-[#6D4FD3]",
     valueClass: "text-[#0F1222]",
+    icon: UsersIcon,
   },
   {
     key: "active",
     label: "Active",
     accent: "bg-emerald-50 text-emerald-600",
     valueClass: "text-emerald-700",
+    icon: UserCheckIcon,
   },
   {
     key: "inactive",
     label: "Inactive",
     accent: "bg-slate-100 text-slate-500",
     valueClass: "text-slate-700",
+    icon: UserMinusIcon,
   },
   {
     key: "opted_out",
     label: "Opted Out",
     accent: "bg-rose-50 text-rose-600",
     valueClass: "text-rose-700",
+    icon: UserXIcon,
   },
 ];
 
@@ -51,10 +57,10 @@ export function AudienceStatsCards({
         >
           <div className="flex items-center gap-2">
             <span
-              className={`flex h-8 w-8 items-center justify-center rounded-lg text-xs font-bold ${card.accent}`}
+              className={`flex h-8 w-8 items-center justify-center rounded-lg ${card.accent}`}
               aria-hidden="true"
             >
-              {card.label.slice(0, 1)}
+              <card.icon size={16} strokeWidth={2.2} />
             </span>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-[#5B607A] sm:text-xs">
               {card.label}

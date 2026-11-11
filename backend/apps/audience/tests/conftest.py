@@ -10,47 +10,75 @@ from apps.organizations.models import Department, Organization
 
 @pytest.fixture
 def language(db):
-    return Language.objects.create(
-        code="hi", name="Hindi", native_name="हिन्दी", script="Devanagari", sort_order=1
+    language, _ = Language.objects.get_or_create(
+        code="hi",
+        defaults={
+            "name": "Hindi",
+            "native_name": "हिन्दी",
+            "script": "Devanagari",
+            "sort_order": 1,
+        },
     )
+    return language
 
 
 @pytest.fixture
 def language_en(db):
-    return Language.objects.create(
-        code="en", name="English", native_name="English", script="Latin", sort_order=2
+    language, _ = Language.objects.get_or_create(
+        code="en",
+        defaults={
+            "name": "English",
+            "native_name": "English",
+            "script": "Latin",
+            "sort_order": 2,
+        },
     )
+    return language
 
 
 @pytest.fixture
 def state(db):
-    return State.objects.create(code="MH", name="Maharashtra")
+    state, _ = State.objects.get_or_create(code="MH", defaults={"name": "Maharashtra"})
+    return state
 
 
 @pytest.fixture
 def other_state(db):
-    return State.objects.create(code="KA", name="Karnataka")
+    state, _ = State.objects.get_or_create(code="KA", defaults={"name": "Karnataka"})
+    return state
 
 
 @pytest.fixture
 def district(db, state):
-    return District.objects.create(state=state, name="Pune", lgd_code="MH001")
+    district, _ = District.objects.get_or_create(
+        state=state, name="Pune", defaults={"lgd_code": "MH001"}
+    )
+    return district
 
 
 @pytest.fixture
 def other_district(db, other_state):
-    return District.objects.create(state=other_state, name="Bengaluru", lgd_code="KA001")
+    district, _ = District.objects.get_or_create(
+        state=other_state, name="Bengaluru", defaults={"lgd_code": "KA001"}
+    )
+    return district
 
 
 @pytest.fixture
 def occupation(db):
-    return Occupation.objects.create(name="Teacher", sort_order=1)
+    occupation, _ = Occupation.objects.get_or_create(
+        name="Teacher", defaults={"sort_order": 1}
+    )
+    return occupation
 
 
 @pytest.fixture
 def department(db):
-    org = Organization.objects.create(name="SANDESH")
-    return Department.objects.create(organization=org, name="Communications", code="COMM")
+    org, _ = Organization.objects.get_or_create(name="SANDESH")
+    department, _ = Department.objects.get_or_create(
+        organization=org, code="COMM", defaults={"name": "Communications"}
+    )
+    return department
 
 
 def _user(email, role):

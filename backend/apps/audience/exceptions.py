@@ -24,3 +24,26 @@ class DuplicateContactError(APIException):
             }
         }
         super().__init__(detail)
+
+
+class InvalidImportFile(APIException):
+    """
+    File-level CSV rejection (PRD Section 8.3).
+
+    Returned with HTTP 400 and ``error.code = "invalid_file"`` before any job
+    is created. ``details`` holds one or more human-readable reasons.
+    """
+
+    status_code = 400
+    default_code = "invalid_file"
+
+    def __init__(self, message: str, details: dict | None = None):
+        detail = {
+            "error": {
+                "code": "invalid_file",
+                "message": message,
+                "details": details or {},
+            }
+        }
+        super().__init__(detail)
+

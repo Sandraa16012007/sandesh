@@ -16,7 +16,7 @@ from apps.masters.models import District, Language, Occupation, State
 from apps.organizations.models import Department
 
 from .exceptions import DuplicateContactError
-from .models import AudienceMember, Gender
+from .models import AudienceMember, Gender, ImportJob, ImportRowError
 from .utils import calculate_age, normalize_phone
 
 MAX_AGE = 120
@@ -336,3 +336,76 @@ class BulkStatusSerializer(serializers.Serializer):
     def validate_ids(self, value):
         # Preserve order while removing duplicates.
         return list(dict.fromkeys(value))
+
+
+# ---------------------------------------------------------------------------
+# CSV import
+# ---------------------------------------------------------------------------
+class ImportJobSerializer(serializers.ModelSerializer):
+    """Status, progress and counts for an import job (PRD 9.6 / 10.7)."""
+
+    status_display = serializers.CharField(
+        source="get_status_display", read_only=True
+    )
+    progress_percent = serializers.IntegerField(read_only=True)
+    uploaded_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ImportJob
+        fields = [
+            "id",
+            "file_name",
+            "status",
+            "status_display",
+            "consent_confirmed",
+            "consent_source",
+            "total_rows",
+            "processed_rows",
+            "created_count",
+            "duplicate_count",
+            "error_count",
+            "progress_percent",
+            "failure_message",
+            "uploaded_by",
+            "uploaded_by_name",
+            "created_at",
+            "started_at",
+            "finished_at",
+        ]
+        read_only_fields = fields
+
+    def get_uploaded_by_name(self, obj: ImportJob) -> str:
+        return obj.uploaded_by.full_name if obj.uploaded_by else ""
+
+
+class ImportRowErrorSerializer(serializers.ModelSerializer):
+    """
+    Row-level report without raw cell data.
+
+    Original row values are deliberately omitted here; they are only available
+    to holders of ``audience.import`` through the error CSV, so read-only roles
+    such as the Communication Team cannot see unmasked contacts.
+    """
+
+    class Meta:
+        model = ImportRowError
+        fields = ["id", "row_number", "field", "error_code", "message"]
+        read_only_fields = fields
+
+
+class ImportUploadSerializer(serializers.Serializer):
+    """Multipart body for POST /audience/imports."""
+
+    file = serializers.FileField()
+    consent_confirmed = serializers.BooleanField()
+    consent_source = serializers.CharField(
+        max_length=200, allow_blank=False, trim_whitespace=True
+    )
+
+    def validate_consent_confirmed(self, value: bool) -> bool:
+        if not value:
+            raise serializers.ValidationError(
+                "You must confirm these recipients have consented to be contacted."
+            )
+        return value
+
