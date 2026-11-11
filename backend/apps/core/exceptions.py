@@ -52,9 +52,19 @@ def custom_exception_handler(exc: Exception, context: Dict[str, Any]) -> Respons
     data = response.data
     if isinstance(data, dict):
         if "detail" in data:
-            message = str(data["detail"])
-            if hasattr(data["detail"], "code") and data["detail"].code:
-                code = str(data["detail"].code)
+            detail_value = data["detail"]
+            # DRF wraps a dict detail in a list of ErrorDetail, e.g.
+            # ValidationError({"detail": "..."}) -> {"detail": [ErrorDetail]}.
+            # Flatten it so clients receive a human-readable message.
+            if isinstance(detail_value, (list, tuple)):
+                message = "; ".join(str(item) for item in detail_value)
+            else:
+                message = str(detail_value)
+            detail_code = getattr(detail_value, "code", None)
+            # Keep the standardized validation_error code for 400s; other
+            # statuses carry meaningful domain codes (e.g. account_deactivated).
+            if detail_code and response.status_code != status.HTTP_400_BAD_REQUEST:
+                code = str(detail_code)
             extra_details = {k: v for k, v in data.items() if k != "detail"}
             if extra_details:
                 details = extra_details

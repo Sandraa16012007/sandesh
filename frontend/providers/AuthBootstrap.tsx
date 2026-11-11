@@ -1,82 +1,49 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect } from "react";
 import { useAppDispatch, useAppSelector } from "@/lib/store";
-import {
-  setAccessToken,
-  setUser,
-  clearAuth,
-  setBootstrapped,
-} from "@/features/auth/authSlice";
-import { refreshApi, getMeApi } from "@/api/auth";
+import { clearAuth, setUser } from "@/features/auth/authSlice";
+import { getMeApi } from "@/api/auth";
+import { bootstrapSession } from "@/features/auth/session-bootstrap";
 
+/**
+ * Restores the session on first load (and after a full page reload).
+ *
+ * The actual work lives in a module-level singleton (`bootstrapSession`) so
+ * that React StrictMode's double effect invocation, route transitions and the
+ * axios 401 interceptor all share a single refresh request. This component
+ * never cancels an in-flight bootstrap on unmount — a StrictMode cleanup must
+ * not be able to strand the app on the loading screen.
+ */
 export function AuthBootstrap({ children }: { children: React.ReactNode }) {
   const dispatch = useAppDispatch();
   const isBootstrapped = useAppSelector((state) => state.auth.isBootstrapped);
   const isAuthenticated = useAppSelector((state) => state.auth.isAuthenticated);
   const user = useAppSelector((state) => state.auth.user);
-  const isFetchingRef = useRef(false);
 
   useEffect(() => {
-    let isMounted = true;
-
-    async function bootstrapSession() {
-      if (isFetchingRef.current) return;
-      isFetchingRef.current = true;
-
-      try {
-        const refreshRes = await refreshApi();
-        if (refreshRes.access && isMounted) {
-          dispatch(setAccessToken(refreshRes.access));
-          try {
-            // Fetch profile and complete permissions array from /api/v1/auth/me/
-            const profile = await getMeApi();
-            if (isMounted) {
-              dispatch(setUser(profile));
-              dispatch(setBootstrapped(true));
-            }
-          } catch {
-            // Deactivated, pending, or revoked user rejected by /auth/me/
-            if (isMounted) {
-              dispatch(clearAuth());
-            }
-          }
-        } else if (isMounted) {
-          dispatch(clearAuth());
-        }
-      } catch {
-        // No refresh cookie or invalid session
-        if (isMounted) {
-          dispatch(clearAuth());
-        }
-      } finally {
-        isFetchingRef.current = false;
-      }
+    if (!isBootstrapped) {
+      void bootstrapSession(dispatch);
+      return;
     }
 
-    if (!isBootstrapped) {
-      bootstrapSession();
-    } else if (isAuthenticated && !user && !isFetchingRef.current) {
-      isFetchingRef.current = true;
+    // Authenticated without a profile (e.g. only a token was restored):
+    // hydrate the profile exactly once.
+    if (isAuthenticated && !user) {
+      let cancelled = false;
+
       getMeApi()
         .then((profile) => {
-          if (isMounted) {
-            dispatch(setUser(profile));
-          }
+          if (!cancelled) dispatch(setUser(profile));
         })
         .catch(() => {
-          if (isMounted) {
-            dispatch(clearAuth());
-          }
-        })
-        .finally(() => {
-          isFetchingRef.current = false;
+          if (!cancelled) dispatch(clearAuth());
         });
-    }
 
-    return () => {
-      isMounted = false;
-    };
+      return () => {
+        cancelled = true;
+      };
+    }
   }, [dispatch, isBootstrapped, isAuthenticated, user]);
 
   return <>{children}</>;

@@ -24,8 +24,10 @@ export interface UserTableProps {
   onRetry: () => void;
   onClearFilters: () => void;
   onInvite: () => void;
+  onViewDetails: (user: UserListItem) => void;
   onApprove: (user: UserListItem) => void;
   onReject: (user: UserListItem) => void;
+  onChangeRole: (user: UserListItem) => void;
   onDeactivate: (user: UserListItem) => void;
   onReactivate: (user: UserListItem) => void;
   onResendInvite: (user: UserListItem) => void;
@@ -42,8 +44,10 @@ export function UserTable({
   onRetry,
   onClearFilters,
   onInvite,
+  onViewDetails,
   onApprove,
   onReject,
+  onChangeRole,
   onDeactivate,
   onReactivate,
   onResendInvite,
@@ -178,8 +182,10 @@ export function UserTable({
                   <UserRowActions
                     user={user}
                     currentUserId={currentUserId}
+                    onViewDetails={onViewDetails}
                     onApprove={onApprove}
                     onReject={onReject}
+                    onChangeRole={onChangeRole}
                     onDeactivate={onDeactivate}
                     onReactivate={onReactivate}
                     onResendInvite={onResendInvite}

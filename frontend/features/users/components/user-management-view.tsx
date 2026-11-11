@@ -12,19 +12,20 @@ import type {
   UserRole,
   UserStatus,
 } from "@/types/users";
-import { USER_TABS } from "../constants";
+import { USER_TABS, getRoleLabel } from "../constants";
 import { useUsers } from "../hooks/useUsers";
 import { UserFilters } from "./user-filters";
 import { UserTable } from "./user-table";
-import { RegistrationRequests } from "./registration-requests";
 import { Pagination } from "./pagination";
 import { InviteUserDialog } from "./invite-user-dialog";
 import { ApproveUserDialog } from "./approve-user-dialog";
 import { RejectUserDialog } from "./reject-user-dialog";
+import { EditUserRoleDialog } from "./edit-user-role-dialog";
 import { DeactivateUserDialog } from "./deactivate-user-dialog";
 import { ReactivateUserDialog } from "./reactivate-user-dialog";
 import { ResendInviteDialog } from "./resend-invite-dialog";
 import { ResetPasswordDialog } from "./reset-password-dialog";
+import { UserDetailsDialog } from "./user-details-dialog";
 import { InlineAlert } from "./inline-alert";
 
 export interface UserManagementViewProps {
@@ -46,8 +47,12 @@ export function UserManagementView({
   const [pageSize, setPageSize] = useState(10);
 
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [viewTarget, setViewTarget] = useState<UserListItem | null>(null);
   const [approveTarget, setApproveTarget] = useState<UserListItem | null>(null);
   const [rejectTarget, setRejectTarget] = useState<UserListItem | null>(null);
+  const [changeRoleTarget, setChangeRoleTarget] = useState<UserListItem | null>(
+    null
+  );
   const [deactivateTarget, setDeactivateTarget] = useState<UserListItem | null>(
     null
   );
@@ -73,7 +78,6 @@ export function UserManagementView({
   const count = data?.count ?? 0;
 
   const hasFilters = Boolean(searchInput.trim() || role || status);
-  const pendingHasFilters = Boolean(searchInput.trim() || role);
 
   const handleStatusFilter = (value: UserStatus | "") => {
     setStatus(value);
@@ -192,59 +196,40 @@ export function UserManagementView({
           />
         </div>
 
-        {/* Content */}
-        {status === "PENDING" ? (
-          <RegistrationRequests
+        {/* Content — every tab (including Pending approvals) uses the same
+            table and three-dot action menu so actions never depend on the tab. */}
+        <div className="overflow-hidden rounded-2xl border border-[#E3E1F1] bg-white shadow-xs">
+          <UserTable
             users={users}
-            count={count}
             isLoading={isLoading}
             isRefreshing={isRefreshing}
             error={error}
+            currentUserId={currentUser?.id}
+            hasFilters={hasFilters}
+            onRetry={refresh}
+            onClearFilters={handleClearFilters}
+            onInvite={() => setInviteOpen(true)}
+            onViewDetails={setViewTarget}
+            onApprove={setApproveTarget}
+            onReject={setRejectTarget}
+            onChangeRole={setChangeRoleTarget}
+            onDeactivate={setDeactivateTarget}
+            onReactivate={setReactivateTarget}
+            onResendInvite={setResendTarget}
+            onResetPassword={setResetTarget}
+          />
+          <Pagination
             page={page}
             pageSize={pageSize}
-            hasFilters={pendingHasFilters}
+            count={count}
             onPageChange={setPage}
             onPageSizeChange={(size) => {
               setPageSize(size);
               setPage(1);
             }}
-            onRetry={refresh}
-            onClearFilters={handleClearFilters}
-            onApprove={setApproveTarget}
-            onReject={setRejectTarget}
+            disabled={isLoading}
           />
-        ) : (
-          <div className="overflow-hidden rounded-2xl border border-[#E3E1F1] bg-white shadow-xs">
-            <UserTable
-              users={users}
-              isLoading={isLoading}
-              isRefreshing={isRefreshing}
-              error={error}
-              currentUserId={currentUser?.id}
-              hasFilters={hasFilters}
-              onRetry={refresh}
-              onClearFilters={handleClearFilters}
-              onInvite={() => setInviteOpen(true)}
-              onApprove={setApproveTarget}
-              onReject={setRejectTarget}
-              onDeactivate={setDeactivateTarget}
-              onReactivate={setReactivateTarget}
-              onResendInvite={setResendTarget}
-              onResetPassword={setResetTarget}
-            />
-            <Pagination
-              page={page}
-              pageSize={pageSize}
-              count={count}
-              onPageChange={setPage}
-              onPageSizeChange={(size) => {
-                setPageSize(size);
-                setPage(1);
-              }}
-              disabled={isLoading}
-            />
-          </div>
-        )}
+        </div>
       </div>
 
       {/* Dialogs */}
@@ -253,6 +238,13 @@ export function UserManagementView({
         onClose={() => setInviteOpen(false)}
         onInvited={() => refresh()}
       />
+
+      {viewTarget && (
+        <UserDetailsDialog
+          user={viewTarget}
+          onClose={() => setViewTarget(null)}
+        />
+      )}
 
       {approveTarget && (
         <ApproveUserDialog
@@ -264,6 +256,20 @@ export function UserManagementView({
             handleOperationSuccess(
               "Registration approved",
               `${name} can now sign in to the workspace with the assigned role.`
+            );
+          }}
+        />
+      )}
+
+      {changeRoleTarget && (
+        <EditUserRoleDialog
+          user={changeRoleTarget}
+          onClose={() => setChangeRoleTarget(null)}
+          onRoleChanged={(user) => {
+            setChangeRoleTarget(null);
+            handleOperationSuccess(
+              "Role updated",
+              `${user.full_name} now has the ${getRoleLabel(user.role)} role.`
             );
           }}
         />

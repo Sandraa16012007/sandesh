@@ -41,6 +41,44 @@ const processQueue = (error: unknown, token: string | null = null) => {
   failedQueue = [];
 };
 
+/**
+ * Single-flight refresh of the access token.
+ *
+ * Uses raw axios (never `apiClient`) so the refresh call can never be
+ * intercepted by the 401 handler and recurse. Every caller — the response
+ * interceptor and the session bootstrap — shares the same in-flight promise,
+ * which guarantees the single-use refresh cookie is rotated exactly once.
+ */
+let refreshPromise: Promise<string> | null = null;
+
+export function refreshAccessToken(): Promise<string> {
+  if (!refreshPromise) {
+    refreshPromise = axios
+      .post<{ access: string }>(
+        "/api/v1/auth/refresh",
+        {},
+        { withCredentials: true }
+      )
+      .then((response) => {
+        const token = response.data.access;
+        store.dispatch(setAccessToken(token));
+        return token;
+      })
+      .finally(() => {
+        refreshPromise = null;
+      });
+  }
+
+  return refreshPromise;
+}
+
+/** Test-only helper: forget any in-flight refresh so tests start clean. */
+export function __resetRefreshState(): void {
+  refreshPromise = null;
+  isRefreshing = false;
+  failedQueue = [];
+}
+
 // Response interceptor: on 401 with code token_not_valid, perform single in-flight refresh
 apiClient.interceptors.response.use(
   (response) => response,
@@ -72,14 +110,7 @@ apiClient.interceptors.response.use(
       isRefreshing = true;
 
       try {
-        const refreshResponse = await axios.post<{ access: string }>(
-          "/api/v1/auth/refresh",
-          {},
-          { withCredentials: true }
-        );
-
-        const newAccessToken = refreshResponse.data.access;
-        store.dispatch(setAccessToken(newAccessToken));
+        const newAccessToken = await refreshAccessToken();
         processQueue(null, newAccessToken);
 
         originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;

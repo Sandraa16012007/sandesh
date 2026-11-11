@@ -46,6 +46,22 @@ export function ConfirmActionDialog({
   const [validationError, setValidationError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // Field-level validation details from the backend envelope, e.g.
+  // { role: ["Cannot demote the last active Administrator."] }
+  const detailMessages = serverError
+    ? Array.from(
+        new Set(
+          Object.values(serverError.details)
+            .flat()
+            .map((message) => message.trim())
+            .filter(
+              (message) =>
+                message.length > 0 && message !== serverError.message
+            )
+        )
+      )
+    : [];
+
   const handleConfirm = async () => {
     if (validate) {
       const message = validate();
@@ -102,6 +118,13 @@ export function ConfirmActionDialog({
         {serverError && (
           <InlineAlert tone="error" title={errorTitle}>
             {serverError.message}
+            {detailMessages.length > 0 && (
+              <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                {detailMessages.map((message) => (
+                  <li key={message}>{message}</li>
+                ))}
+              </ul>
+            )}
           </InlineAlert>
         )}
 

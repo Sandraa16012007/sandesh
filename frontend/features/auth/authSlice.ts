@@ -2,9 +2,13 @@ import { createSlice, createAsyncThunk, PayloadAction } from "@reduxjs/toolkit";
 import { UserProfile, UserSummary } from "@/types/auth";
 import { getMeApi } from "@/api/auth";
 
+export type AuthStatus = "initializing" | "authenticated" | "unauthenticated";
+
 export interface AuthState {
   accessToken: string | null;
   user: UserProfile | null;
+  /** Explicit session lifecycle status. */
+  status: AuthStatus;
   isAuthenticated: boolean;
   isBootstrapped: boolean;
   isLoading: boolean;
@@ -15,6 +19,7 @@ export interface AuthState {
 const initialState: AuthState = {
   accessToken: null,
   user: null,
+  status: "initializing",
   isAuthenticated: false,
   isBootstrapped: false,
   isLoading: false,
@@ -60,6 +65,7 @@ export const authSlice = createSlice({
         };
       }
       state.isAuthenticated = true;
+      state.status = "authenticated";
       state.isBootstrapped = true;
       state.isLoading = false;
       state.error = null;
@@ -67,6 +73,7 @@ export const authSlice = createSlice({
     setAccessToken(state, action: PayloadAction<string>) {
       state.accessToken = action.payload;
       state.isAuthenticated = true;
+      state.status = "authenticated";
       state.isLoading = false;
       state.error = null;
     },
@@ -76,6 +83,7 @@ export const authSlice = createSlice({
         permissions: action.payload.permissions || [],
       };
       state.isAuthenticated = true;
+      state.status = "authenticated";
       state.isLoadingProfile = false;
     },
     setUserPermissions(state, action: PayloadAction<string[]>) {
@@ -86,6 +94,7 @@ export const authSlice = createSlice({
     clearAuth(state) {
       state.accessToken = null;
       state.user = null;
+      state.status = "unauthenticated";
       state.isAuthenticated = false;
       state.isBootstrapped = true;
       state.isLoading = false;
@@ -117,6 +126,7 @@ export const authSlice = createSlice({
         state.user = action.payload;
         state.isLoadingProfile = false;
         state.isAuthenticated = true;
+        state.status = "authenticated";
         state.isBootstrapped = true;
         state.error = null;
       })
@@ -126,6 +136,7 @@ export const authSlice = createSlice({
         // Invalidate auth session if profile cannot be verified
         state.accessToken = null;
         state.user = null;
+        state.status = "unauthenticated";
         state.isAuthenticated = false;
         state.error = action.payload || "Session expired or rejected";
       });

@@ -210,6 +210,7 @@ class UserRejectView(APIView):
         rejected_user = reject_pending_user(
             user=user,
             reason=serializer.validated_data.get("reason", ""),
+            actor=request.user,
         )
         return Response(UserDetailSerializer(rejected_user).data, status=status.HTTP_200_OK)
 
@@ -276,11 +277,12 @@ class UserResendInviteView(APIView):
 
     @extend_schema(
         summary="Resend invitation email",
+        request=None,
         responses={200: OpenApiResponse(description="Invitation resent successfully")},
     )
     def post(self, request, pk):
         user = get_object_or_404(User, pk=pk)
-        invite_link = resend_user_invitation(user)
+        invite_link = resend_user_invitation(user, actor=request.user)
 
         data = {"message": "Invitation resent successfully."}
         if settings.DEBUG:
@@ -299,11 +301,12 @@ class UserResetPasswordView(APIView):
 
     @extend_schema(
         summary="Send password reset email to user",
+        request=None,
         responses={200: OpenApiResponse(description="Password reset email sent")},
     )
     def post(self, request, pk):
         user = get_object_or_404(User, pk=pk)
-        reset_link = trigger_user_password_reset(user)
+        reset_link = trigger_user_password_reset(user, actor=request.user)
 
         data = {"message": "Password reset email sent successfully."}
         if settings.DEBUG:

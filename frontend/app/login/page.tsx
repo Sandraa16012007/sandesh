@@ -14,6 +14,11 @@ import { loginApi } from "@/api/auth";
 import { useAppDispatch, useAppSelector } from "@/lib/store";
 import { setAuthTokens } from "@/features/auth/authSlice";
 import { ApiErrorResponse } from "@/types/auth";
+import {
+  ClockIcon,
+  LockIcon,
+  AlertTriangleIcon,
+} from "@/components/icons";
 
 function LoginForm() {
   const router = useRouter();
@@ -99,12 +104,14 @@ function LoginForm() {
           }`}
         >
           <div className="flex items-start gap-2.5">
-            <span className="shrink-0 text-base">
-              {serverError.code === "account_pending"
-                ? "⏳"
-                : serverError.code === "account_locked"
-                ? "🔒"
-                : "⚠️"}
+            <span className="shrink-0 mt-0.5">
+              {serverError.code === "account_pending" ? (
+                <ClockIcon size={18} className="text-amber-700" />
+              ) : serverError.code === "account_locked" ? (
+                <LockIcon size={18} className="text-rose-700" />
+              ) : (
+                <AlertTriangleIcon size={18} className="text-red-700" />
+              )}
             </span>
             <div className="flex-1">
               <p className="font-semibold">

@@ -4,6 +4,7 @@ import React from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { CampaignsIcon, GlobeIcon, UsersIcon } from "@/components/icons";
 
 interface AuthLayoutProps {
   children: React.ReactNode;
@@ -212,7 +213,7 @@ export function AuthLayout({ children, activeTab }: AuthLayoutProps) {
           <div className="space-y-3.5 pt-2">
             <div className="flex items-start gap-3.5 p-3 rounded-xl bg-white/5 border border-white/10 backdrop-blur-xs">
               <div className="h-8 w-8 rounded-lg bg-[#6D4FD3]/40 border border-[#8F72E8]/40 flex items-center justify-center shrink-0 text-[#70D8FB] font-bold text-sm">
-                👥
+                <UsersIcon size={16} strokeWidth={2.2} />
               </div>
               <div>
                 <h2 className="text-sm font-semibold text-white">
@@ -226,7 +227,7 @@ export function AuthLayout({ children, activeTab }: AuthLayoutProps) {
 
             <div className="flex items-start gap-3.5 p-3 rounded-xl bg-white/5 border border-white/10 backdrop-blur-xs">
               <div className="h-8 w-8 rounded-lg bg-[#6D4FD3]/40 border border-[#8F72E8]/40 flex items-center justify-center shrink-0 text-[#70D8FB] font-bold text-sm">
-                📢
+                <CampaignsIcon size={16} strokeWidth={2.2} />
               </div>
               <div>
                 <h2 className="text-sm font-semibold text-white">
@@ -240,7 +241,7 @@ export function AuthLayout({ children, activeTab }: AuthLayoutProps) {
 
             <div className="flex items-start gap-3.5 p-3 rounded-xl bg-white/5 border border-white/10 backdrop-blur-xs">
               <div className="h-8 w-8 rounded-lg bg-[#6D4FD3]/40 border border-[#8F72E8]/40 flex items-center justify-center shrink-0 text-[#70D8FB] font-bold text-sm">
-                🌐
+                <GlobeIcon size={16} strokeWidth={2.2} />
               </div>
               <div>
                 <h2 className="text-sm font-semibold text-white">

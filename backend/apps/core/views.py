@@ -11,7 +11,7 @@ from rest_framework import permissions, serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.permissions import HasDashboardView
+from apps.accounts.permissions import HasDashboardView, PermissionCode, user_has_permission
 
 logger = logging.getLogger(__name__)
 
@@ -123,6 +123,9 @@ class DashboardSummaryView(APIView):
         },
     )
     def get(self, request, *args, **kwargs) -> Response:
+        # Pending approvals are administrator-only information (PRD §6.4/6.5).
+        can_manage_users = user_has_permission(request.user, PermissionCode.USERS_MANAGE)
+
         payload = {
             "audience": {"total": 0, "active": 0, "eligible": 0},
             "campaigns": {
@@ -140,8 +143,9 @@ class DashboardSummaryView(APIView):
             "audience_by_state": [],
             "audience_growth": [],
             "recent_campaigns": [],
-            "awaiting_approval": [],
         }
+        if can_manage_users:
+            payload["awaiting_approval"] = []
         return Response(payload, status=status.HTTP_200_OK)
 
 

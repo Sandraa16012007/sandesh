@@ -7,6 +7,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 
 import { AuthLayout } from "@/components/auth/AuthLayout";
 import { Button } from "@/components/ui/button";
+import { MailIcon } from "@/components/icons";
 import {
   forgotPasswordSchema,
   ForgotPasswordFormData,
@@ -61,7 +62,9 @@ export default function ForgotPasswordPage() {
               className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs sm:text-sm animate-in fade-in duration-200"
             >
               <div className="flex items-start gap-2.5">
-                <span className="shrink-0 text-lg">📩</span>
+                <span className="shrink-0 mt-0.5 text-emerald-700">
+                  <MailIcon size={20} />
+                </span>
                 <div>
                   <p className="font-bold">Instructions dispatched</p>
                   <p className="mt-0.5 leading-relaxed">

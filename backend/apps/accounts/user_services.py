@@ -19,6 +19,8 @@ from rest_framework_simplejwt.token_blacklist.models import (
 
 from .models import User, UserRole, UserStatus
 from .tokens import invitation_token_generator, password_reset_token_generator
+from apps.audit_logs.constants import AuditAction
+from apps.audit_logs.services import record_audit_event
 
 
 def generate_invitation_tokens(user: User) -> Tuple[str, str]:
@@ -174,6 +176,17 @@ def invite_user(
     _, _, invite_link = build_set_password_link(user)
     send_invitation_email(user, invite_link)
 
+    record_audit_event(
+        action=AuditAction.USER_INVITE,
+        actor=invited_by,
+        entity_type="user",
+        entity_id=str(user.pk),
+        changes={
+            "role": role,
+            "email_domain": normalized_email.split("@")[1] if "@" in normalized_email else "",
+        },
+    )
+
     return user, invite_link
 
 
@@ -203,6 +216,15 @@ def approve_pending_user(
     user.save()
 
     send_approval_notification_email(user)
+
+    record_audit_event(
+        action=AuditAction.USER_APPROVE,
+        actor=approved_by,
+        entity_type="user",
+        entity_id=str(user.pk),
+        changes={"role": role},
+    )
+
     return user
 
 
@@ -211,6 +233,7 @@ def reject_pending_user(
     *,
     user: User,
     reason: Optional[str] = "",
+    actor: Optional[User] = None,
 ) -> User:
     """
     Reject a pending registration (PRD 6.2, 10.4).
@@ -224,6 +247,15 @@ def reject_pending_user(
     user.status = UserStatus.DEACTIVATED
     user.deactivation_reason = reason or "Registration rejected by administrator."
     user.save()
+
+    record_audit_event(
+        action=AuditAction.USER_REJECT,
+        actor=actor,
+        entity_type="user",
+        entity_id=str(user.pk),
+        changes={"reason": (reason or "Registration rejected by administrator.")[:100]},
+    )
+
     return user
 
 
@@ -266,6 +298,14 @@ def deactivate_user(
     # Invalidate all outstanding refresh sessions immediately
     invalidate_user_refresh_tokens(user)
 
+    record_audit_event(
+        action=AuditAction.USER_DEACTIVATE,
+        actor=actor,
+        entity_type="user",
+        entity_id=str(user.pk),
+        changes={"reason": reason.strip()[:100]},
+    )
+
     return user
 
 
@@ -300,6 +340,15 @@ def reactivate_user(
     user.failed_login_count = 0
     user.locked_until = None
     user.save()
+
+    record_audit_event(
+        action=AuditAction.USER_ACTIVATE,
+        actor=actor,
+        entity_type="user",
+        entity_id=str(user.pk),
+        changes={"role": assigned_role},
+    )
+
     return user
 
 
@@ -317,6 +366,8 @@ def update_user_details(
     - Last active Administrator cannot be demoted.
     - Active users must have a role assigned.
     """
+    old_role = user.role
+    role_changed = False
     new_role = data.get("role")
     if new_role is not None and new_role != user.role:
         # Guard 1: Self-role change prevention
@@ -337,6 +388,7 @@ def update_user_details(
             raise ValidationError({"role": [f"Invalid role '{new_role}'. Must be one of {UserRole.values}."]})
 
         user.role = new_role
+        role_changed = True
 
     if "full_name" in data:
         full_name = data["full_name"]
@@ -351,10 +403,28 @@ def update_user_details(
         user.designation = data["designation"].strip() if data["designation"] else ""
 
     user.save()
+
+    if role_changed:
+        record_audit_event(
+            action=AuditAction.USER_ROLE_CHANGE,
+            actor=actor,
+            entity_type="user",
+            entity_id=str(user.pk),
+            changes={"old_role": old_role, "new_role": new_role},
+        )
+    else:
+        record_audit_event(
+            action=AuditAction.USER_UPDATE,
+            actor=actor,
+            entity_type="user",
+            entity_id=str(user.pk),
+            changes={"updated_fields": list(data.keys())},
+        )
+
     return user
 
 
-def resend_user_invitation(user: User) -> str:
+def resend_user_invitation(user: User, actor: Optional[User] = None) -> str:
     """
     Resend invitation email with a fresh secure token (PRD 10.4).
     Only valid for users in INVITED status.
@@ -366,16 +436,32 @@ def resend_user_invitation(user: User) -> str:
 
     _, _, invite_link = build_set_password_link(user)
     send_invitation_email(user, invite_link)
+
+    record_audit_event(
+        action=AuditAction.USER_RESEND_INVITE,
+        actor=actor,
+        entity_type="user",
+        entity_id=str(user.pk),
+    )
+
     return invite_link
 
 
-def trigger_user_password_reset(user: User) -> str:
+def trigger_user_password_reset(user: User, actor: Optional[User] = None) -> str:
     """
     Trigger password reset email with a fresh secure token (PRD 10.4).
     Valid for 1 day (PRD Section 12.1).
     """
     _, _, reset_link = build_password_reset_link(user)
     send_password_reset_email(user, reset_link)
+
+    record_audit_event(
+        action=AuditAction.AUTH_PASSWORD_RESET,
+        actor=actor,
+        entity_type="user",
+        entity_id=str(user.pk),
+    )
+
     return reset_link
 
 
@@ -446,6 +532,13 @@ def complete_set_password(
     user.failed_login_count = 0
     user.locked_until = None
     user.save()
+
+    record_audit_event(
+        action=AuditAction.AUTH_SET_PASSWORD,
+        actor=user,
+        entity_type="user",
+        entity_id=str(user.pk),
+    )
 
     return user
 

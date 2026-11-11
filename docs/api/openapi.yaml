@@ -1,0 +1,1180 @@
+openapi: 3.0.3
+info:
+  title: SANDESH API
+  version: 1.0.0
+  description: SANDESH - Multi-channel targeted messaging platform API
+paths:
+  /api/v1/audit-logs:
+    get:
+      operationId: audit_logs_list
+      description: List audit log entries with filters for actor, action, entity type,
+        and timestamp range.
+      summary: List audit logs
+      parameters:
+      - in: query
+        name: action
+        schema:
+          type: string
+        description: Filter by action code, e.g. auth.login, user.deactivate
+      - in: query
+        name: actor
+        schema:
+          type: string
+        description: Filter by actor ID or actor email substring
+      - in: query
+        name: created_from
+        schema:
+          type: string
+        description: ISO-8601 timestamp for start date range
+      - in: query
+        name: created_to
+        schema:
+          type: string
+        description: ISO-8601 timestamp for end date range
+      - in: query
+        name: entity_type
+        schema:
+          type: string
+        description: Filter by entity type, e.g. user
+      tags:
+      - audit-logs
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AuditLog'
+          description: ''
+  /api/v1/auth/change-password/:
+    post:
+      operationId: auth_change_password_create
+      description: |-
+        Authenticated user password change endpoint.
+        POST /api/v1/auth/change-password
+        Requires current password; enforces password validators; invalidates other sessions.
+        PRD Sections 8.2 D2-08, 10.3.
+      summary: Change user password
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          description: Password changed successfully.
+        '400':
+          description: Validation error or wrong current password.
+        '401':
+          description: Unauthenticated.
+  /api/v1/auth/forgot-password/:
+    post:
+      operationId: auth_forgot_password_create
+      description: |-
+        Public forgot password endpoint.
+        POST /api/v1/auth/forgot-password
+        Sends one-time reset link with 1-day expiry.
+        Returns uniform 202 response to prevent account enumeration.
+        PRD Sections 10.3, 12.1.
+      summary: Request password reset link
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ForgotPasswordRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ForgotPasswordRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ForgotPasswordRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - {}
+      responses:
+        '202':
+          description: Uniform response indicating email sent if account exists.
+        '400':
+          description: Validation error.
+  /api/v1/auth/login/:
+    post:
+      operationId: auth_login_create
+      description: |-
+        Login endpoint. Returns access token (15 min) in body
+        and sets refresh token (7 days) in httpOnly cookie.
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - {}
+      responses:
+        '200':
+          description: Login successful with access token and user payload.
+        '401':
+          description: Invalid credentials.
+        '403':
+          description: Account pending, deactivated, or locked.
+  /api/v1/auth/logout/:
+    post:
+      operationId: auth_logout_create
+      description: Logout endpoint. Blacklists the refresh token and clears the cookie.
+      tags:
+      - auth
+      security:
+      - jwtAuth: []
+      - {}
+      responses:
+        '204':
+          description: Logout successful.
+  /api/v1/auth/me/:
+    get:
+      operationId: auth_me_retrieve
+      description: |-
+        Current user profile and permissions endpoint.
+        GET /api/v1/auth/me/: returns current profile and complete permissions array.
+        PATCH /api/v1/auth/me/: updates full_name, phone, designation.
+        Accessible to every active authenticated user for their own profile.
+        PRD Sections 6.4, 10.3.
+      summary: Get current user profile and permissions
+      tags:
+      - auth
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+          description: Current user profile and effective permissions list.
+        '401':
+          description: Unauthenticated or token expired.
+        '403':
+          description: Account deactivated or pending.
+    patch:
+      operationId: auth_me_partial_update
+      description: |-
+        Current user profile and permissions endpoint.
+        GET /api/v1/auth/me/: returns current profile and complete permissions array.
+        PATCH /api/v1/auth/me/: updates full_name, phone, designation.
+        Accessible to every active authenticated user for their own profile.
+        PRD Sections 6.4, 10.3.
+      summary: Update current user profile
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedUserProfileRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedUserProfileRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedUserProfileRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+          description: Updated user profile.
+        '400':
+          description: Validation error.
+        '401':
+          description: Unauthenticated or token expired.
+        '403':
+          description: Account deactivated or pending.
+  /api/v1/auth/refresh/:
+    post:
+      operationId: auth_refresh_create
+      description: |-
+        Rotate refresh token and obtain a new access token.
+        Uses httpOnly cookie for refresh token.
+      tags:
+      - auth
+      security:
+      - jwtAuth: []
+      - {}
+      responses:
+        '200':
+          description: Refreshed access token.
+        '401':
+          description: Token is invalid or expired.
+  /api/v1/auth/register/:
+    post:
+      operationId: auth_register_create
+      description: |-
+        Public registration endpoint. Creates users with PENDING status.
+        Tokens are never issued on registration.
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - {}
+      responses:
+        '201':
+          description: Registration successful and pending approval.
+        '400':
+          description: Validation error.
+  /api/v1/auth/set-password/:
+    post:
+      operationId: auth_set_password_create
+      description: |-
+        POST /api/v1/auth/set-password - Public endpoint for setting password from invitation or reset link.
+        Transitions INVITED -> ACTIVE.
+      summary: Set password from invitation or reset token
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetPasswordRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/SetPasswordRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SetPasswordRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - {}
+      responses:
+        '200':
+          description: Password successfully set
+  /api/v1/dashboard/summary/:
+    get:
+      operationId: dashboard_summary_retrieve
+      description: Returns top-level KPIs, breakdowns and pending items. Requires
+        dashboard.view.
+      summary: Dashboard summary
+      tags:
+      - dashboard
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          description: Dashboard metrics summary
+        '401':
+          description: Unauthenticated
+        '403':
+          description: Permission denied
+  /api/v1/health/:
+    get:
+      operationId: health_retrieve
+      description: Public health check for application, database, and Redis.
+      summary: System health check
+      tags:
+      - health
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthCheckSuccessResponse'
+          description: All services operational
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthCheckErrorResponse'
+          description: One or more services unavailable
+  /api/v1/users:
+    get:
+      operationId: users_list
+      description: List users with pagination, search (name/email), role and status
+        filters.
+      summary: List users
+      tags:
+      - users
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/UserList'
+          description: ''
+    post:
+      operationId: users_create
+      description: Invite user with email, name, and role. Sends invitation email.
+      summary: Invite user
+      tags:
+      - users
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserInviteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/UserInviteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/UserInviteRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserDetail'
+          description: ''
+  /api/v1/users{id}/:
+    get:
+      operationId: users_retrieve
+      description: |-
+        GET /api/v1/users/{id} - Retrieve user details.
+        PATCH /api/v1/users/{id} - Update user profile & role.
+        Protected by permission 'users.manage'.
+      summary: Get user details
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^\d+$
+        required: true
+      tags:
+      - users
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserDetail'
+          description: ''
+        '404':
+          description: User not found
+    patch:
+      operationId: users_partial_update
+      description: |-
+        GET /api/v1/users/{id} - Retrieve user details.
+        PATCH /api/v1/users/{id} - Update user profile & role.
+        Protected by permission 'users.manage'.
+      summary: Update user details and role
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^\d+$
+        required: true
+      tags:
+      - users
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedUserUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedUserUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedUserUpdateRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserDetail'
+          description: ''
+        '400':
+          description: Validation error
+  /api/v1/users{id}/activate/:
+    post:
+      operationId: users_activate_create
+      description: |-
+        POST /api/v1/users/{id}/activate - Reactivate a deactivated account.
+        Protected by permission 'users.manage'.
+      summary: Reactivate deactivated user account
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^\d+$
+        required: true
+      tags:
+      - users
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserActivateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/UserActivateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/UserActivateRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserDetail'
+          description: ''
+        '400':
+          description: Invalid transition or missing role
+  /api/v1/users{id}/approve/:
+    post:
+      operationId: users_approve_create
+      description: |-
+        POST /api/v1/users/{id}/approve - Approve pending registration and assign a role.
+        Protected by permission 'users.manage'.
+      summary: Approve pending user registration
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^\d+$
+        required: true
+      tags:
+      - users
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserApproveRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/UserApproveRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/UserApproveRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserDetail'
+          description: ''
+        '400':
+          description: Invalid transition or role
+  /api/v1/users{id}/deactivate/:
+    post:
+      operationId: users_deactivate_create
+      description: |-
+        POST /api/v1/users/{id}/deactivate - Deactivate user and invalidate refresh sessions.
+        Protected by permission 'users.manage'.
+      summary: Deactivate user account
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^\d+$
+        required: true
+      tags:
+      - users
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserDeactivateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/UserDeactivateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/UserDeactivateRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserDetail'
+          description: ''
+        '400':
+          description: Invalid action or guard failure
+  /api/v1/users{id}/reject/:
+    post:
+      operationId: users_reject_create
+      description: |-
+        POST /api/v1/users/{id}/reject - Reject pending registration (PENDING -> DEACTIVATED).
+        Protected by permission 'users.manage'.
+      summary: Reject pending user registration
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^\d+$
+        required: true
+      tags:
+      - users
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserRejectRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/UserRejectRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/UserRejectRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserDetail'
+          description: ''
+        '400':
+          description: Invalid transition
+  /api/v1/users{id}/resend-invite/:
+    post:
+      operationId: users_resend_invite_create
+      description: |-
+        POST /api/v1/users/{id}/resend-invite - Resend invitation email.
+        Protected by permission 'users.manage'.
+      summary: Resend invitation email
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^\d+$
+        required: true
+      tags:
+      - users
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          description: Invitation resent successfully
+  /api/v1/users{id}/reset-password/:
+    post:
+      operationId: users_reset_password_create
+      description: |-
+        POST /api/v1/users/{id}/reset-password - Send password reset email.
+        Protected by permission 'users.manage'.
+      summary: Send password reset email to user
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^\d+$
+        required: true
+      tags:
+      - users
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          description: Password reset email sent
+components:
+  schemas:
+    AuditActor:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        full_name:
+          type: string
+          readOnly: true
+        email:
+          type: string
+          format: email
+          readOnly: true
+      required:
+      - email
+      - full_name
+      - id
+    AuditLog:
+      type: object
+      description: |-
+        Serializer for viewing audit log entries.
+        Read-only presentation.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        actor:
+          allOf:
+          - $ref: '#/components/schemas/AuditActor'
+          readOnly: true
+        actor_email:
+          type: string
+          readOnly: true
+          description: Denormalized email of the actor so records survive user deletion/changes.
+        action:
+          type: string
+          readOnly: true
+          description: Event code, e.g. auth.login, user.approve, user.deactivate
+        entity_type:
+          type: string
+          readOnly: true
+          description: Type of entity affected, e.g. user, organization, campaign
+        entity_id:
+          type: string
+          readOnly: true
+          description: Primary identifier of the affected entity as a string.
+        changes:
+          readOnly: true
+          title: Changes / metadata
+          description: Structured non-sensitive changes. Never stores passwords, tokens,
+            or PII.
+        ip_address:
+          type: string
+          readOnly: true
+          nullable: true
+          description: Client IP address resolved behind trusted reverse proxies.
+        user_agent:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - action
+      - actor
+      - actor_email
+      - changes
+      - created_at
+      - entity_id
+      - entity_type
+      - id
+      - ip_address
+      - user_agent
+    BlankEnum:
+      enum:
+      - ''
+    ChangePasswordRequest:
+      type: object
+      description: Serializer for authenticated user password change (POST /api/v1/auth/change-password).
+      properties:
+        current_password:
+          type: string
+          writeOnly: true
+          minLength: 1
+        new_password:
+          type: string
+          writeOnly: true
+          minLength: 1
+        new_password_confirm:
+          type: string
+          writeOnly: true
+          minLength: 1
+      required:
+      - current_password
+      - new_password
+      - new_password_confirm
+    ForgotPasswordRequest:
+      type: object
+      description: Serializer for public forgot password request (POST /api/v1/auth/forgot-password).
+      properties:
+        email:
+          type: string
+          format: email
+          minLength: 1
+          maxLength: 254
+      required:
+      - email
+    HealthCheckErrorResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          default: error
+        database:
+          type: string
+        redis:
+          type: string
+        version:
+          type: string
+          default: 1.0.0
+        errors:
+          type: object
+          additionalProperties: {}
+      required:
+      - database
+      - redis
+    HealthCheckSuccessResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          default: ok
+        database:
+          type: string
+          default: ok
+        redis:
+          type: string
+          default: ok
+        version:
+          type: string
+          default: 1.0.0
+    LoginRequest:
+      type: object
+      description: Serializer for user login request.
+      properties:
+        email:
+          type: string
+          format: email
+          writeOnly: true
+          minLength: 1
+        password:
+          type: string
+          writeOnly: true
+          minLength: 1
+      required:
+      - email
+      - password
+    NullEnum:
+      enum:
+      - null
+    PatchedUserProfileRequest:
+      type: object
+      description: |-
+        Profile serializer for GET / PATCH /api/v1/auth/me/.
+        Returns user details along with the complete permissions array.
+        Allows updating full_name, phone, and designation.
+      properties:
+        full_name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        phone:
+          type: string
+          nullable: true
+          title: Phone number
+          maxLength: 16
+        designation:
+          type: string
+          maxLength: 100
+    PatchedUserUpdateRequest:
+      type: object
+      description: Serializer for updating user profile & role (PATCH /api/v1/users/{id}).
+      properties:
+        full_name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        phone:
+          type: string
+          nullable: true
+          maxLength: 16
+        designation:
+          type: string
+          maxLength: 100
+        role:
+          $ref: '#/components/schemas/RoleEnum'
+        department:
+          type: integer
+          nullable: true
+    RegisterRequest:
+      type: object
+      description: |-
+        Public registration serializer.
+        Creates a user with PENDING status and never issues tokens.
+      properties:
+        email:
+          type: string
+          format: email
+          minLength: 1
+          maxLength: 254
+        full_name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        phone:
+          type: string
+          nullable: true
+          maxLength: 16
+        password:
+          type: string
+          writeOnly: true
+          minLength: 1
+        password_confirm:
+          type: string
+          writeOnly: true
+          minLength: 1
+      required:
+      - email
+      - full_name
+      - password
+      - password_confirm
+    RoleEnum:
+      enum:
+      - ADMIN
+      - CAMPAIGN_MANAGER
+      - COMMUNICATION_TEAM
+      type: string
+      description: |-
+        * `ADMIN` - Administrator
+        * `CAMPAIGN_MANAGER` - Campaign Manager
+        * `COMMUNICATION_TEAM` - Communication Team
+    SetPasswordRequest:
+      type: object
+      description: Serializer for public set-password / invitation activation (POST
+        /api/v1/auth/set-password).
+      properties:
+        uid:
+          type: string
+          minLength: 1
+        token:
+          type: string
+          minLength: 1
+        password:
+          type: string
+          writeOnly: true
+          minLength: 1
+        password_confirm:
+          type: string
+          writeOnly: true
+          minLength: 1
+      required:
+      - password
+      - password_confirm
+      - token
+      - uid
+    StatusEnum:
+      enum:
+      - PENDING
+      - INVITED
+      - ACTIVE
+      - DEACTIVATED
+      type: string
+      description: |-
+        * `PENDING` - Pending
+        * `INVITED` - Invited
+        * `ACTIVE` - Active
+        * `DEACTIVATED` - Deactivated
+    UserActivateRequest:
+      type: object
+      description: Serializer for reactivating an account (POST /api/v1/users/{id}/activate).
+      properties:
+        role:
+          $ref: '#/components/schemas/RoleEnum'
+    UserApproveRequest:
+      type: object
+      description: Serializer for approving a pending registration (POST /api/v1/users/{id}/approve).
+      properties:
+        role:
+          $ref: '#/components/schemas/RoleEnum'
+      required:
+      - role
+    UserDeactivateRequest:
+      type: object
+      description: Serializer for deactivating an account (POST /api/v1/users/{id}/deactivate).
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+      required:
+      - reason
+    UserDetail:
+      type: object
+      description: Serializer for user detail view (GET /api/v1/users/{id}).
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        email:
+          type: string
+          format: email
+          title: Email address
+          maxLength: 254
+        full_name:
+          type: string
+          maxLength: 150
+        phone:
+          type: string
+          nullable: true
+          title: Phone number
+          maxLength: 16
+        designation:
+          type: string
+          maxLength: 100
+        role:
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/RoleEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        department:
+          type: object
+          additionalProperties: {}
+          nullable: true
+          readOnly: true
+        status:
+          $ref: '#/components/schemas/StatusEnum'
+        deactivation_reason:
+          type: string
+        invited_by:
+          allOf:
+          - $ref: '#/components/schemas/UserSimpleRef'
+          readOnly: true
+        approved_by:
+          allOf:
+          - $ref: '#/components/schemas/UserSimpleRef'
+          readOnly: true
+        approved_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        last_login:
+          type: string
+          format: date-time
+          nullable: true
+        permissions:
+          type: array
+          items:
+            type: string
+          readOnly: true
+      required:
+      - approved_by
+      - created_at
+      - department
+      - email
+      - full_name
+      - id
+      - invited_by
+      - permissions
+      - updated_at
+    UserInviteRequest:
+      type: object
+      description: Serializer for user invitation (POST /api/v1/users).
+      properties:
+        email:
+          type: string
+          format: email
+          minLength: 1
+          maxLength: 254
+        full_name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        role:
+          $ref: '#/components/schemas/RoleEnum'
+        phone:
+          type: string
+          nullable: true
+          maxLength: 16
+        designation:
+          type: string
+          default: ''
+          maxLength: 100
+        department:
+          type: integer
+          nullable: true
+      required:
+      - email
+      - full_name
+      - role
+    UserList:
+      type: object
+      description: Serializer for paginated user list (GET /api/v1/users).
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        email:
+          type: string
+          format: email
+          title: Email address
+          maxLength: 254
+        full_name:
+          type: string
+          maxLength: 150
+        phone:
+          type: string
+          nullable: true
+          title: Phone number
+          maxLength: 16
+        designation:
+          type: string
+          maxLength: 100
+        role:
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/RoleEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        department:
+          type: object
+          additionalProperties: {}
+          nullable: true
+          readOnly: true
+        status:
+          $ref: '#/components/schemas/StatusEnum'
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - department
+      - email
+      - full_name
+      - id
+    UserProfile:
+      type: object
+      description: |-
+        Profile serializer for GET / PATCH /api/v1/auth/me/.
+        Returns user details along with the complete permissions array.
+        Allows updating full_name, phone, and designation.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        email:
+          type: string
+          format: email
+          readOnly: true
+          title: Email address
+        full_name:
+          type: string
+          maxLength: 150
+        phone:
+          type: string
+          nullable: true
+          title: Phone number
+          maxLength: 16
+        designation:
+          type: string
+          maxLength: 100
+        role:
+          readOnly: true
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/RoleEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        department:
+          type: object
+          additionalProperties: {}
+          nullable: true
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/StatusEnum'
+          readOnly: true
+        permissions:
+          type: array
+          items:
+            type: string
+          readOnly: true
+      required:
+      - department
+      - email
+      - full_name
+      - id
+      - permissions
+      - role
+      - status
+    UserRejectRequest:
+      type: object
+      description: Serializer for rejecting a pending registration (POST /api/v1/users/{id}/reject).
+      properties:
+        reason:
+          type: string
+          default: ''
+          maxLength: 500
+    UserSimpleRef:
+      type: object
+      description: Minimal reference for invited_by and approved_by relations.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        full_name:
+          type: string
+          maxLength: 150
+        email:
+          type: string
+          format: email
+          title: Email address
+          maxLength: 254
+      required:
+      - email
+      - full_name
+      - id
+  securitySchemes:
+    jwtAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

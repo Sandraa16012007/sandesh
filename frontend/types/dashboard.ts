@@ -59,6 +59,44 @@ export interface PendingApproval {
 
 export type SystemStatusType = "Online" | "Connected" | "Healthy" | "Degraded" | "Offline";
 
+/**
+ * Shape of GET /api/v1/dashboard/summary (backend contract, snake_case).
+ * Values are real counts from the API — zero/empty in Milestone 1 until
+ * audience, campaigns and templates exist.
+ */
+export interface DashboardSummaryByStatus {
+  DRAFT: number;
+  PENDING_APPROVAL: number;
+  APPROVED: number;
+  CANCELLED: number;
+}
+
+export interface DashboardSummaryResponse {
+  audience: {
+    total: number;
+    active: number;
+    eligible: number;
+  };
+  campaigns: {
+    total: number;
+    by_status: DashboardSummaryByStatus;
+  };
+  templates: {
+    total: number;
+    active: number;
+  };
+  languages_covered: number;
+  audience_by_language: AudienceLanguageData[];
+  audience_by_state: AudienceStateData[];
+  audience_growth: AudienceGrowthData[];
+  recent_campaigns: RecentCampaign[];
+  /**
+   * Pending approvals — administrator-only information. Absent from responses
+   * to users without the users.manage permission.
+   */
+  awaiting_approval?: PendingApproval[];
+}
+
 export interface SystemStatus {
   service: string;
   status: SystemStatusType;
@@ -81,6 +119,10 @@ export interface DashboardSummary {
   states: AudienceStateData[];
   campaignOverview: CampaignOverviewData;
   recentCampaigns: RecentCampaign[];
-  pendingApprovals: PendingApproval[];
+  /**
+   * Pending approvals (administrator-only). Only present in API responses for
+   * users with the users.manage permission; absent for other roles.
+   */
+  pendingApprovals?: PendingApproval[];
   systemStatuses: SystemStatus[];
 }

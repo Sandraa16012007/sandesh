@@ -31,6 +31,8 @@ from .throttles import (
     RegisterRateThrottle,
 )
 from .user_services import change_user_password, request_password_reset
+from apps.audit_logs.constants import AuditAction
+from apps.audit_logs.services import record_audit_event
 
 
 class RegisterView(APIView):
@@ -94,8 +96,30 @@ class LoginView(APIView):
         email = serializer.validated_data["email"]
         password = serializer.validated_data["password"]
 
-        user = authenticate_user(email=email, password=password)
+        from .exceptions import (
+            AccountDeactivated, AccountInvited, AccountLocked,
+            AccountPending, InvalidCredentials,
+        )
+        try:
+            user = authenticate_user(email=email, password=password)
+        except (InvalidCredentials, AccountLocked, AccountPending, AccountDeactivated, AccountInvited) as exc:
+            record_audit_event(
+                action=AuditAction.AUTH_LOGIN_FAILED,
+                actor_email=email.lower().strip() if email else "",
+                entity_type="user",
+                changes={"reason": type(exc).__name__},
+                request=request,
+            )
+            raise
         access_token, refresh_token = generate_tokens_for_user(user)
+
+        record_audit_event(
+            action=AuditAction.AUTH_LOGIN,
+            actor=user,
+            entity_type="user",
+            entity_id=str(user.pk),
+            request=request,
+        )
 
         response = Response(
             {
@@ -158,6 +182,16 @@ class LogoutView(APIView):
             refresh_token_str = request.data.get("refresh")
 
         blacklist_refresh_token(refresh_token_str)
+
+        # Audit logout — actor may be unauthenticated if token already expired
+        actor = request.user if getattr(request.user, "is_authenticated", False) else None
+        record_audit_event(
+            action=AuditAction.AUTH_LOGOUT,
+            actor=actor,
+            entity_type="user",
+            entity_id=str(actor.pk) if actor else "",
+            request=request,
+        )
 
         response = Response(status=status.HTTP_204_NO_CONTENT)
         clear_refresh_cookie(response)
@@ -243,6 +277,14 @@ class ChangePasswordView(APIView):
             current_password=serializer.validated_data["current_password"],
             new_password=serializer.validated_data["new_password"],
             new_password_confirm=serializer.validated_data["new_password_confirm"],
+        )
+
+        record_audit_event(
+            action=AuditAction.AUTH_PASSWORD_CHANGE,
+            actor=request.user,
+            entity_type="user",
+            entity_id=str(request.user.pk),
+            request=request,
         )
 
         response = Response(

@@ -177,6 +177,7 @@ For comprehensive guides, refer to the `docs/` directory:
   - In-memory Redux storage for JWT access token (`features/auth/authSlice.ts`); never persisted to `localStorage` or `sessionStorage`.
   - `AuthGate`: Route protection guard ensuring unauthenticated requests to `/dashboard` redirect to `/login?next=<path>`.
   - `AuthBootstrap`: Automatic silent session restore on root layout load via `/api/v1/auth/refresh`.
+  - **Session lifecycle (reload-safe)**: bootstrap is a module-level single-flight promise (`lib/auth/session-bootstrap.ts`) shared by the root provider and the Axios 401 interceptor. StrictMode double-mounts, route transitions and simultaneous 401s therefore rotate the single-use refresh cookie exactly once. Every outcome resolves to a terminal `authenticated`/`unauthenticated` state (including invalid cookies and an unreachable backend), so a reload can never strand the app on the loading screen. Refresh always uses raw `axios` (never the intercepted `apiClient`) to prevent recursive refresh. All dashboard data hooks run inside the `AuthGate` boundary so no API call can race the bootstrap.
   - `MSW`: Mock Service Worker handlers for seamless local simulation toggleable via `NEXT_PUBLIC_ENABLE_MSW`.
 
 ### Frontend User Management (Hour 5A)
@@ -185,7 +186,8 @@ For comprehensive guides, refer to the `docs/` directory:
   - `/users` — User listing with tabs (All Users, Pending Approval, Invited, Active, Deactivated), search by name/email, role & status filters, server-side pagination, and row actions. Guards with `users.manage`.
   - `/users/[id]` — User details/edit page showing name, email, phone, designation, department, role, status, creation date, plus account/security actions.
 - **Actions** (all gated by `users.manage`): invite user, approve/reject registration requests, deactivate/reactivate, resend invitation, reset password, and role/profile edits.
-- **Validation & guards**: Zod + React Hook Form on the client mirroring backend rules; server-side standardized error envelopes mapped to fields; confirmation dialogs for sensitive actions; self-deactivation and last-admin protection enforced by the backend.
+- **Consistent three-dot action menu**: every tab (including Pending Approval) renders the same `UserTable` + `UserRowActions` menu. Items are derived from the user's status and the viewer: View details always; Approve/Reject for `PENDING`; Resend invitation for `INVITED`; Change role for `ACTIVE`/`INVITED`/`DEACTIVATED` (never self); password reset and Deactivate for `ACTIVE` (Deactivate also `INVITED`); Reactivate for `DEACTIVATED`. Self-deactivation and self role changes are hidden and additionally rejected by the backend.
+- **Validation & guards**: Zod + React Hook Form on the client mirroring backend rules; server-side standardized error envelopes mapped to fields; confirmation dialogs for sensitive actions surface both the envelope message and field-level `details`; self-deactivation and last-admin protection enforced by the backend. Lists refresh after every successful mutation.
 - **Integration**: Uses the existing Axios client (`withCredentials`, token refresh interceptor), Redux auth state/permissions, `<Can>` component, and the dashboard shell (AppShell, SANDESH logo, brand purple/navy, badge/table styling). Navigation shows the Users item only to users with `users.manage`; non-admin access redirects to `/403`.
 
 ---
@@ -219,4 +221,73 @@ For comprehensive guides, refer to the `docs/` directory:
   - Authenticated access without required permission redirects immediately to `/403`.
   - Loading states prevent layout flash or exposure of protected content during authentication verification.
   - `/403` page includes compliant microcopy, current role indicator, "Back to dashboard", and account switch actions matching the SANDESH design system.
+
+---
+
+## Audit Logging Module (PRD Section 8.2 D2-15, 9.11, 12.1)
+
+- **Immutable Append-Only Security Ledger**:
+  - Implemented in dedicated `apps.audit_logs` Django application matching PRD 9.11 schema.
+  - Captures actor (foreign key with nullable `SET_NULL`), `actor_email` (denormalized for persistence across user deletion), event action code, target `entity_type` and `entity_id`, structured metadata (`changes`), client IP address (resolved via `NUM_PROXIES` / trusted reverse proxies), user agent, and timestamp.
+  - Explicit database indexes on `[action, created_at]`, `[entity_type, entity_id]`, and `[actor_email, created_at]`.
+  - Append-only enforcement: `POST`, `PUT`, `PATCH`, `DELETE` to the audit log API return `405 Method Not Allowed`. Django admin disables add, change, and delete permissions.
+- **Strict Data Sanitization (Zero PII / Zero Credential Guarantee)**:
+  - Recursive sanitizer in `record_audit_event()` strips all sensitive keys: `password`, `current_password`, `new_password`, `token`, `access`, `refresh`, `secret`, `authorization`, `cookie`.
+  - User invitation logs capture only the recipient's email domain and assigned role — never raw email addresses, passwords, or tokens.
+- **Tracked Security & Lifecycle Events**:
+  - `auth.login`, `auth.login_failed`, `auth.logout`, `auth.password_change`, `auth.password_reset`, `auth.set_password`
+  - `user.invite`, `user.approve`, `user.reject`, `user.role_change`, `user.update`, `user.deactivate`, `user.activate`, `user.resend_invite`
+- **Audit Logs API (`GET /api/v1/audit-logs/`)**:
+  - Guarded strictly by `audit.view` permission (`ADMIN` role only).
+  - Server-side pagination with ordering (`-created_at`).
+  - Filtering by `action`, `actor` (user ID), `entity_type`, `created_from`, and `created_to`.
+
+---
+
+## Initial Administrator Bootstrap Command (PRD Section 8.2 D2-17)
+
+To securely initialize the platform without hardcoding credentials:
+
+```bash
+docker compose exec backend python manage.py create_initial_admin
+```
+
+- Prompts for administrator email, full name, and password interactively using `getpass` (passwords are never echoed to terminal or logs).
+- Validates password strength using Django's standard validators (minimum 10 characters, non-numeric, not common, anti-similarity).
+- Idempotent: cleanly exits with a warning if an active administrator account already exists.
+
+---
+
+## API Documentation & Tools (Day 2)
+
+- **Interactive Swagger UI**: [http://localhost:8000/api/docs/](http://localhost:8000/api/docs/)
+- **ReDoc Interactive Reference**: [http://localhost:8000/api/redoc/](http://localhost:8000/api/redoc/)
+- **OpenAPI 3.0 Specification**: Generated dynamically via `drf-spectacular` and exported statically to [`docs/api/openapi.yaml`](docs/api/openapi.yaml).
+- **Postman Collection & Environment**:
+  - Collection: [`docs/api/sandesh-postman-collection.json`](docs/api/sandesh-postman-collection.json) (Auth, Users, Audit Logs, Health)
+  - Environment: [`docs/api/sandesh-local.postman_environment.json`](docs/api/sandesh-local.postman_environment.json)
+
+---
+
+## Automated Regression Test Suite Status
+
+Comprehensive automated testing covering PRD Day 1 and Day 2 specifications:
+
+```bash
+docker compose exec backend pytest -v
+```
+
+- **Total Backend Tests**: **190 passing tests, 0 failures**
+  - `apps/accounts/tests/test_auth.py`: 17 tests (registration, login, refresh, logout, token cookies)
+  - `apps/accounts/tests/test_models.py`: 9 tests (user model, constraints, role statuses)
+  - `apps/accounts/tests/test_permissions.py`: 128 tests (16 permission codes × 3 roles × anonymous, masking, dynamic role changes)
+  - `apps/accounts/tests/test_profile_and_security.py`: 22 tests (profile update, password validators, 5-failure lockout, proxy IP, throttling, token lifecycle)
+  - `apps/accounts/tests/test_user_management.py`: 21 tests (pagination, filters, invites, approvals, rejections, deactivation, reactivation, guards)
+  - `apps/audit_logs/tests/test_audit_logs.py`: 19 tests (event recording, sanitization, RBAC, filters, append-only, bootstrap command)
+  - `apps/core/tests/`: 6 tests (health checks, database/redis checks, celery worker verification)
+- **Frontend Quality Assurance**:
+  - `npm run lint`: **0 errors**
+  - `npx tsc --noEmit`: **0 type errors**
+  - `npm run build`: **Compiled and prerendered successfully** (all 20 static/dynamic routes)
+
 

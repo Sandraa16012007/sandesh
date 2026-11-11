@@ -1,0 +1,25 @@
+"""
+Audit action constants for SANDESH platform.
+Adheres to PRD Section 8.2 D2-15 and 9.11.
+"""
+
+
+class AuditAction:
+    # Authentication events
+    AUTH_LOGIN = "auth.login"
+    AUTH_LOGIN_FAILED = "auth.login_failed"
+    AUTH_LOGOUT = "auth.logout"
+    AUTH_PASSWORD_CHANGE = "auth.password_change"
+    AUTH_PASSWORD_RESET = "auth.password_reset"
+    AUTH_SET_PASSWORD = "auth.set_password"
+
+    # User lifecycle events
+    USER_INVITE = "user.invite"
+    USER_APPROVE = "user.approve"
+    USER_REJECT = "user.reject"
+    USER_ROLE_CHANGE = "user.role_change"
+    USER_UPDATE = "user.update"
+    USER_DEACTIVATE = "user.deactivate"
+    USER_ACTIVATE = "user.activate"
+    USER_RESEND_INVITE = "user.resend_invite"
+
