@@ -1,6 +1,7 @@
 import { http, HttpResponse } from "msw";
 import { UserProfile } from "@/types/auth";
 import { audienceHandlers } from "@/api/mocks/audience";
+import { segmentsHandlers } from "@/api/mocks/segments";
 
 export const MOCK_ADMIN_USER: UserProfile = {
   id: 1,
@@ -308,4 +309,7 @@ export const handlers = [
 
   // Audience, masters and departments
   ...audienceHandlers,
+
+  // Segments
+  ...segmentsHandlers,
 ];

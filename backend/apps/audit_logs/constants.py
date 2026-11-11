@@ -33,3 +33,11 @@ class AuditAction:
     AUDIENCE_BULK_STATUS = "audience.bulk_status"
     AUDIENCE_DELETE = "audience.delete"
 
+    # Segment lifecycle events
+    SEGMENT_CREATE = "segment.create"
+    SEGMENT_UPDATE = "segment.update"
+    SEGMENT_ARCHIVE = "segment.archive"
+    SEGMENT_DELETE = "segment.delete"
+    SEGMENT_DUPLICATE = "segment.duplicate"
+    SEGMENT_RECOUNT = "segment.recount"
+

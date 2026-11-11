@@ -356,6 +356,55 @@ docker compose exec backend python manage.py create_initial_admin
 
 ---
 
+## Audience Segmentation Module (Day 4)
+
+- **Data model (`apps.segments`)**:
+  - `Segment` stores name, description, JSON filter rules (schema version 1),
+    `rules_version`, `is_active` (archived when `false`), cached `last_count`,
+    `last_count_at`, creator/updater, and timestamps. Case-insensitive unique
+    name. No reference to the (not-yet-built) campaign app — the
+    campaign↔segment relationship is deferred to Milestone 2.
+- **Rule schema (PRD 9.7.1)** — every filter key optional, absent/empty matches
+  all eligible members; OR within a list, AND across keys:
+  - `age_min`/`age_max` (derived from `date_of_birth`, inclusive birthday
+    boundary, leap-year safe via `shift_years`)
+  - `genders`, `languages` (codes), `state_ids`, `district_ids`, `cities`
+    (case-insensitive exact), `occupation_ids`, `department_ids`
+  - `include_sub_departments` — includes nested sub-departments
+  - `engagement` — placeholder evaluated but yields no results until Milestone 3
+- **Mandatory eligibility (PRD 8.4)**: `is_active=true`,
+  `consent_given=true`, `is_unsubscribed=false` is always applied independently
+  of caller rules and can never be overridden via JSON. Channel reach reported
+  via `consent_email`/`consent_sms`/`consent_whatsapp`.
+- **Endpoints (mounted at `/api/v1/segments` without a trailing slash)**:
+  - `GET /api/v1/segments` — paginated list, filters `is_active`/`search`
+  - `POST /api/v1/segments` — `{name, description, rules}`, response includes
+    fresh `last_count`; duplicate case-insensitive name rejected
+  - `GET/PATCH/PUT/DELETE /api/v1/segments/{id}` — detail with human-readable
+    `rules_summary`; DELETE returns `409 in_use` if referenced by a campaign
+  - `POST /api/v1/segments/{id}/duplicate` — `"Copy of <name>"`
+  - `POST /api/v1/segments/{id}/recount` — recompute and cache `last_count`
+  - `POST /api/v1/segments/preview` — `{rules}` → count, by-language,
+    by-state, and reach-by-channel breakdowns without saving
+  - `GET /api/v1/segments/{id}/members` — paginated sample, contact masking
+    applies for `COMMUNICATION_TEAM`
+- **Permissions**: `segments.view` for reads (all roles); `segments.write` for
+  create/update/archive/delete/duplicate (ADMIN + CAMPAIGN_MANAGER);
+  `COMMUNICATION_TEAM` is read-only and sees masked contact data.
+- **Frontend routes**:
+  - `/segments` — paginated segment list with name, description, last count,
+    updated date, archive/delete/duplicate actions; `is_active` and `search`
+    filters; empty/loading/error states.
+  - `/segments/new` — segment builder: filter groups (demographics, location,
+    language, occupation, department, engagement-disabled) beside a sticky live
+    preview panel with count, language/state breakdowns and channel reach;
+    400 ms debounced live count with stale-response cancellation; save with
+    Zod + React Hook Form validation.
+  - `/segments/[id]` — detail, rules summary, sample members (masked for
+    Communication Team), archive/restore, delete, duplicate, recount.
+
+---
+
 ## API Documentation & Tools (Day 2)
 
 - **Interactive Swagger UI**: [http://localhost:8000/api/docs/](http://localhost:8000/api/docs/)
@@ -375,7 +424,7 @@ Comprehensive automated testing covering PRD Day 1 and Day 2 specifications:
 docker compose exec backend pytest -v
 ```
 
-- **Total Backend Tests**: **273 passing tests, 0 failures**
+- **Total Backend Tests**: **320 passing tests, 0 failures**
   - `apps/accounts/tests/test_auth.py`: 17 tests (registration, login, refresh, logout, token cookies)
   - `apps/accounts/tests/test_models.py`: 9 tests (user model, constraints, role statuses)
   - `apps/accounts/tests/test_permissions.py`: 96 tests (permission codes × roles × anonymous, masking, dynamic role changes)
@@ -386,10 +435,11 @@ docker compose exec backend pytest -v
   - `apps/audience/tests/test_imports.py`: 40 tests (file-level rejection, header/row validation, lookups, duplicates, consent defaults, chunking, progress, failure/cleanup, permissions, error CSV escaping, history, and a real 10,000-row acceptance run)
     - The acceptance test imports 10,000 rows (9,700 created, 100 duplicates, 200 errors) and measured **8.98s** in the local Docker stack — well under the 60s PRD target.
   - `apps/core/tests/`: 9 tests (health checks, database/redis checks, celery worker verification, dashboard summary)
+  - `apps/segments/tests/test_segments.py`: 47 tests (rules validator, query builder, AND/OR semantics, empty rules, age/leap-year boundaries, sub-departments, mandatory eligibility, channel reach, preview, CRUD, archive, duplicate, roles, masking)
 - **Frontend Quality Assurance**:
   - `npm run lint`: **0 errors**
   - `npx tsc --noEmit`: **0 type errors**
   - `npm run build`: **Compiled and prerendered successfully** (all routes, including `/audience/import`, `/audience/imports`, `/audience/imports/[id]`)
-  - `npm test`: **65 tests across 14 files** — audience list microcopy/empty state, server-side search, role-aware detail actions, form schema validation, the import wizard flow, and permission-aware import links.
+  - `npm test`: **68 tests across 15 files** — audience list microcopy/empty state, server-side search, role-aware detail actions, form schema validation, the import wizard flow, permission-aware import links, and the segment builder live-preview panel.
 
 

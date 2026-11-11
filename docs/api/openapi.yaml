@@ -936,6 +936,320 @@ paths:
                 items:
                   $ref: '#/components/schemas/State'
           description: ''
+  /api/v1/segments:
+    get:
+      operationId: segments_list
+      description: 'Filters: `is_active`, `search`. Paginated.'
+      summary: List segments
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      tags:
+      - segments
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedSegmentListList'
+          description: ''
+    post:
+      operationId: segments_create
+      description: '`{name, description, rules}`; response includes fresh `last_count`.'
+      summary: Create a segment
+      tags:
+      - segments
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SegmentWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/SegmentWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SegmentWriteRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SegmentDetail'
+          description: ''
+        '400':
+          description: Validation error (invalid rules or duplicate name).
+  /api/v1/segments/{id}:
+    get:
+      operationId: segments_retrieve
+      description: Detail with a human-readable `rules_summary`.
+      summary: Retrieve a segment
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - segments
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SegmentDetail'
+          description: ''
+    put:
+      operationId: segments_update
+      summary: Update a segment
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - segments
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SegmentWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/SegmentWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SegmentWriteRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SegmentDetail'
+          description: ''
+    patch:
+      operationId: segments_partial_update
+      summary: Partially update a segment
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - segments
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedSegmentWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedSegmentWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedSegmentWriteRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SegmentDetail'
+          description: ''
+    delete:
+      operationId: segments_destroy
+      description: 409 `in_use` if any campaign references the segment.
+      summary: Delete a segment
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - segments
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: Deleted.
+  /api/v1/segments/{id}/duplicate:
+    post:
+      operationId: segments_duplicate_create
+      description: Creates "Copy of <name>" with the same rules.
+      summary: Duplicate a segment
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - segments
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SegmentDetailRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/SegmentDetailRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SegmentDetailRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SegmentDetail'
+          description: ''
+  /api/v1/segments/{id}/members:
+    get:
+      operationId: segments_members_list
+      description: Paginated sample of matching members (contact masking applies).
+      summary: List members matching a segment
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      tags:
+      - segments
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedSegmentListList'
+          description: ''
+  /api/v1/segments/{id}/recount:
+    post:
+      operationId: segments_recount_create
+      description: Recompute and cache `last_count`.
+      summary: Recount a segment
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - segments
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SegmentDetailRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/SegmentDetailRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SegmentDetailRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SegmentDetail'
+          description: ''
+  /api/v1/segments/preview:
+    post:
+      operationId: segments_preview_create
+      description: '`{rules}` → count and breakdowns; does not save.'
+      summary: Preview rules without saving
+      tags:
+      - segments
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SegmentPreviewRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/SegmentPreviewRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SegmentPreviewRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SegmentPreviewResponse'
+          description: ''
   /api/v1/users:
     get:
       operationId: users_list
@@ -1353,8 +1667,9 @@ components:
           title: Opted out at
         engagement_score:
           type: integer
-          maximum: 32767
-          minimum: -32768
+          maximum: 9223372036854775807
+          minimum: -9223372036854775808
+          format: int64
           nullable: true
         last_engaged_at:
           type: string
@@ -1974,8 +2289,9 @@ components:
           type: boolean
         sort_order:
           type: integer
-          maximum: 32767
+          maximum: 9223372036854775807
           minimum: 0
+          format: int64
       required:
       - code
       - name
@@ -2029,8 +2345,9 @@ components:
           maxLength: 100
         sort_order:
           type: integer
-          maximum: 32767
+          maximum: 9223372036854775807
           minimum: 0
+          format: int64
         is_active:
           type: boolean
       required:
@@ -2117,6 +2434,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ImportRowError'
+    PaginatedSegmentListList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/SegmentList'
     PatchedAudienceMemberWriteRequest:
       type: object
       description: |-
@@ -2193,6 +2533,22 @@ components:
           type: string
           format: date-time
           nullable: true
+    PatchedSegmentWriteRequest:
+      type: object
+      description: Create/update payload for a segment.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        description:
+          type: string
+          default: ''
+        rules:
+          $ref: '#/components/schemas/SegmentRulesRequest'
+        is_active:
+          type: boolean
+          default: true
     PatchedUserProfileRequest:
       type: object
       description: |-
@@ -2274,6 +2630,220 @@ components:
         * `ADMIN` - Administrator
         * `CAMPAIGN_MANAGER` - Campaign Manager
         * `COMMUNICATION_TEAM` - Communication Team
+    SegmentDetail:
+      type: object
+      description: Full representation used by retrieve/update, with a human-readable
+        rules summary.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 150
+        description:
+          type: string
+        rules_version:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+        is_active:
+          type: boolean
+        last_count:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: -9223372036854775808
+          format: int64
+          nullable: true
+          title: Last counted size
+        last_count_at:
+          type: string
+          format: date-time
+          nullable: true
+          title: Last counted at
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        created_by:
+          type: integer
+          nullable: true
+        created_by_name:
+          type: string
+          readOnly: true
+        rules:
+          title: Filter rules
+        rules_summary:
+          type: string
+          readOnly: true
+      required:
+      - created_at
+      - created_by_name
+      - id
+      - name
+      - rules_summary
+      - updated_at
+    SegmentDetailRequest:
+      type: object
+      description: Full representation used by retrieve/update, with a human-readable
+        rules summary.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        description:
+          type: string
+        rules_version:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+        is_active:
+          type: boolean
+        last_count:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: -9223372036854775808
+          format: int64
+          nullable: true
+          title: Last counted size
+        last_count_at:
+          type: string
+          format: date-time
+          nullable: true
+          title: Last counted at
+        created_by:
+          type: integer
+          nullable: true
+        rules:
+          title: Filter rules
+      required:
+      - name
+    SegmentList:
+      type: object
+      description: Compact representation used by GET /segments.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 150
+        description:
+          type: string
+        rules_version:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+        is_active:
+          type: boolean
+        last_count:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: -9223372036854775808
+          format: int64
+          nullable: true
+          title: Last counted size
+        last_count_at:
+          type: string
+          format: date-time
+          nullable: true
+          title: Last counted at
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        created_by:
+          type: integer
+          nullable: true
+        created_by_name:
+          type: string
+          readOnly: true
+      required:
+      - created_at
+      - created_by_name
+      - id
+      - name
+      - updated_at
+    SegmentPreviewRequest:
+      type: object
+      description: Input for POST /segments/preview.
+      properties:
+        rules:
+          $ref: '#/components/schemas/SegmentRulesRequest'
+      required:
+      - rules
+    SegmentPreviewResponse:
+      type: object
+      description: Output for POST /segments/preview.
+      properties:
+        count:
+          type: integer
+        by_language:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+        by_state:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+        reach_by_channel:
+          type: object
+          additionalProperties: {}
+      required:
+      - by_language
+      - by_state
+      - count
+      - reach_by_channel
+    SegmentRulesRequest:
+      type: object
+      description: |-
+        Strict validator for segment rules (schema version 1, PRD 9.7.1).
+
+        Every filter key is optional; absent or empty filters are ignored and match
+        all eligible members. Unknown keys, dangling ids and inverted age bounds
+        are rejected.
+      properties:
+        version:
+          type: integer
+          maximum: 1
+          minimum: 1
+          default: 1
+        filters:
+          type: object
+          additionalProperties: {}
+    SegmentWriteRequest:
+      type: object
+      description: Create/update payload for a segment.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        description:
+          type: string
+          default: ''
+        rules:
+          $ref: '#/components/schemas/SegmentRulesRequest'
+        is_active:
+          type: boolean
+          default: true
+      required:
+      - name
+      - rules
     SetPasswordRequest:
       type: object
       description: Serializer for public set-password / invitation activation (POST
