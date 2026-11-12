@@ -141,7 +141,28 @@ The sidebar contains a **SYSTEM STATUS** widget that automatically polls the hea
 
 ---
 
-## 6. Frontend Commands & Quality Checks
+## 6. API Modes: Real Backend vs Mock Development
+
+SANDESH supports two API consumption modes:
+
+### Real Backend Mode (Default for Integration and Production)
+- Next.js rewrites all client requests to `/api/v1/:path*` to `http://localhost:8000/api/v1/:path*` via `next.config.ts`.
+- The frontend shares the Django session via in-memory access tokens, Authorization Bearer headers, and `httpOnly` secure refresh cookies.
+- Real database records, live segment evaluations, and campaign approval snapshots are used across all pages.
+- MSW is automatically disabled, and any leftover Service Worker registrations in the browser are cleanly unregistered by `MSWProvider`.
+
+### Mock Development Mode (Explicit Option)
+- To run the frontend independently without a running backend, enable MSW:
+  ```bash
+  # frontend/.env.local
+  NEXT_PUBLIC_ENABLE_MSW=true
+  ```
+- Mock Service Worker will intercept browser requests to `/api/v1/*` with in-memory fixture handlers in `frontend/api/mocks/`.
+- To return to real backend integration, remove or set `NEXT_PUBLIC_ENABLE_MSW=false` and refresh the browser.
+
+---
+
+## 7. Frontend Commands & Quality Checks
 
 ```bash
 cd frontend

@@ -1,6 +1,6 @@
 # SANDESH Project Structure
 
-This document details the file and directory organization across the SANDESH modular monolith platform.
+This document details the file and directory organization across the SANDESH modular monolith platform as of Milestone 1.
 
 ---
 
@@ -12,11 +12,18 @@ sandesh/
 ├── .gitignore                # Global ignore rules for secrets, builds, and venvs
 ├── docker-compose.yaml       # Multi-service orchestrator (Postgres, Redis, Mailpit, Django, Celery)
 ├── README.md                 # Primary project documentation & quickstart
+├── .github/
+│   └── workflows/
+│       └── ci.yml            # CI: Backend pytest + Ruff, Frontend lint + tsc + test + build
 ├── docs/                     # Product requirements and technical reference docs
 │   ├── PRD.md                # Product Requirements Document
-│   ├── installation.md       # Installation guide
+│   ├── installation.md       # Installation guide & troubleshooting
 │   ├── development-setup.md  # Day-to-day developer workflows & operations
-│   └── project-structure.md  # Annotated architecture tree (this document)
+│   ├── project-structure.md  # Annotated architecture tree (this document)
+│   ├── architecture.md       # Architectural deep-dive & integration flows
+│   ├── known-limitations.md  # Master data, external service limits, Milestone 2+ scope
+│   ├── demo-script.md        # Step-by-step reproducible Milestone 1 demonstration
+│   └── api/                  # OpenAPI spec, Postman collection & endpoint docs
 ├── backend/                  # Django REST Framework modular monolith
 └── frontend/                 # Next.js 16 (App Router) frontend application
 ```
@@ -32,28 +39,49 @@ backend/
 ├── manage.py                 # Django management CLI
 ├── pytest.ini                # Pytest configuration
 ├── apps/                     # Modular monolith functional applications
-│   ├── __init__.py
-│   └── core/                 # Health checks, system status, exception envelopes, tasks
-│       ├── apps.py           # Django AppConfig
-│       ├── exceptions.py     # RFC 7807 compliant DRF custom exception handler
-│       ├── tasks.py          # Celery background tasks
-│       ├── urls.py           # Core route endpoints (/api/v1/health/)
-│       ├── views.py          # HealthCheckView (probes DB and Redis connectivity)
-│       └── tests/            # Automated test suite
-│           ├── test_health.py # Health endpoint unit & integration tests
-│           └── test_tasks.py  # Celery task execution tests
+│   ├── accounts/             # Authentication, User management, RBAC, profile, password reset
+│   │   ├── models.py         # User, UserRole, UserStatus, PasswordHistory
+│   │   ├── permissions.py    # Fine-grained permission classes & code definitions
+│   │   ├── services.py       # Auth workflows, invite tokens, lockout, password validation
+│   │   ├── serializers.py    # JWT, profile, invite, approval serializers
+│   │   ├── views.py          # Auth endpoints & User admin ViewSet
+│   │   └── tests/            # Auth, model, permission, profile & user management tests
+│   ├── audit_logs/           # Append-only immutable security audit log
+│   │   ├── models.py         # AuditLog model with client IP, UA, actor, JSON changes
+│   │   ├── services.py       # record_audit_event() service
+│   │   └── views.py          # Paginated, filterable audit log reader
+│   ├── core/                 # Health checks, system status, exception envelopes, tasks
+│   │   ├── exceptions.py     # RFC 7807 compliant DRF custom exception handler
+│   │   ├── views.py          # HealthCheckView & live DashboardSummaryView
+│   │   └── tests/            # Health, tasks, and dashboard metrics tests
+│   ├── masters/              # Reference master data (13 languages, states, districts, occupations)
+│   │   ├── models.py         # Language, State, District, Occupation
+│   │   └── management/       # populate_masters seed command
+│   ├── organizations/        # Organization and Department hierarchy
+│   │   └── models.py         # Organization, Department (nested self-FK)
+│   ├── audience/             # Audience members, multi-channel consent, CSV bulk import
+│   │   ├── models.py         # AudienceMember, AudienceImport, ImportErrorLog
+│   │   ├── services.py       # Chunked CSV processor, E.164 phone & age validators
+│   │   ├── tasks.py          # Celery async CSV import worker
+│   │   └── views.py          # Audience CRUD, search, filters & import wizard APIs
+│   ├── segments/             # Dynamic audience segment rule engine
+│   │   ├── models.py         # Segment model with JSON rules and cached last_count
+│   │   ├── services.py       # Rule evaluation engine, demographic & location query builder
+│   │   └── views.py          # Segment CRUD, preview, members sampling, recount
+│   ├── campaigns/            # Multi-channel campaigns with approval state machine
+│   │   ├── models.py         # Campaign, CampaignStatusLog, CampaignTemplate linkage
+│   │   ├── services.py       # Atomic state transitions, submission guards, snapshots
+│   │   └── views.py          # Campaign CRUD, submit, approve, reject, revert, template link
+│   └── templates/            # Multilingual message templates & placeholder engine
+│       ├── models.py         # MessageTemplate (category, language, channel hint, subject, content)
+│       ├── services.py       # Deterministic placeholder parser (10 placeholders), preview resolver
+│       └── views.py          # Template CRUD, duplicate, activate/deactivate, preview
 ├── config/                   # Root Django configuration
-│   ├── asgi.py               # ASGI application definition
-│   ├── celery.py             # Celery broker & autodiscovery initialization
+│   ├── asgi.py / wsgi.py     # ASGI/WSGI entrypoints
+│   ├── celery.py             # Celery broker & autodiscovery
 │   ├── urls.py               # Root URL router (/api/v1/, Swagger UI, Admin)
-│   ├── wsgi.py               # WSGI application definition
-│   └── settings/             # Environment-split settings
-│       ├── base.py           # Shared settings (DB, apps, middleware, JWT)
-│       ├── dev.py            # Local development settings (browsable API, debug mode)
-│       └── prod.py           # Production hardened settings (SSL, secure cookies)
-└── requirements/             # Split Python dependency files
-    ├── base.txt              # Production core dependencies
-    └── dev.txt               # Testing, linting, and development tools
+│   └── settings/             # base.py, dev.py, prod.py, local.py
+└── requirements/             # base.txt, dev.txt, local.txt
 ```
 
 ---
@@ -62,68 +90,55 @@ backend/
 
 ```text
 frontend/
-├── .env.local                # Local environment (BACKEND_INTERNAL_URL, NEXT_PUBLIC_*)
-├── next.config.ts            # Next.js configuration + API rewrites to Django backend
-├── package.json              # Next.js, React 19, Redux Toolkit, Axios, Tailwind CSS
-├── tsconfig.json             # TypeScript compiler settings & alias mappings (@/* -> ./*)
-├── eslint.config.mjs         # ESLint 9 configuration with Next.js core web vitals
-├── app/                      # Next.js App Router root
-│   ├── favicon.ico
-│   ├── globals.css           # Tailwind v4 theme definitions and brand color tokens
-│   ├── layout.tsx            # Root HTML layout with StoreProvider & system fonts
-│   ├── not-found.tsx         # Branded 404 error page matching SANDESH design
-│   ├── page.tsx              # Root home page (renders dashboard)
-│   └── dashboard/
-│       └── page.tsx          # Main dashboard view with KPI cards, charts, recent activity
-├── api/                      # Reusable API communication layer
-│   ├── client.ts             # Axios instance configured with baseURL /api/v1 and credentials
-│   ├── health.ts             # System health check service calling GET /api/v1/health/
-│   └── index.ts              # API barrel exports
-├── components/               # Shared, reusable UI components
-│   ├── icons/
-│   │   └── index.tsx         # 22 handcrafted SVG icon components matching design
-│   ├── layout/
-│   │   ├── app-shell.tsx     # Shell uniting responsive sidebar, topbar, and main content
-│   │   └── index.ts
-│   ├── navigation/
-│   │   ├── sidebar.tsx       # Collapsible left navigation with live SystemStatus & user profile
-│   │   ├── topbar.tsx        # Top navigation with ⌘K search, 13-language switcher, notification menu
-│   │   └── index.ts
-│   └── ui/
-│       ├── badge.tsx         # Status badges (Approved, Pending, In Review, Draft, Action needed)
-│       ├── button.tsx        # Primary, secondary, outline, ghost buttons with active/hover states
-│       ├── card.tsx          # Crisp 1px border card containers
-│       └── index.ts
-├── features/                 # Domain-specific feature modules
-│   └── dashboard/
-│       └── components/
-│           ├── audience-growth-chart.tsx     # SVG cubic bezier area curve with gradient
-│           ├── audience-language-chart.tsx   # Multi-colored donut chart with center count & legend
-│           ├── audience-state-chart.tsx      # Top-5 state volume distribution progress bars
-│           ├── campaign-overview-chart.tsx   # Workflow status vertical bar chart
-│           ├── kpi-cards.tsx                 # 5 primary KPI summary cards
-│           ├── pending-approvals-card.tsx    # Interactive official approval/rejection actions
-│           ├── recent-campaigns-table.tsx    # Category-badged initiatives table with CSV export
-│           ├── system-status.tsx             # Live API health status widget in sidebar
-│           └── index.ts
-├── hooks/                    # Reusable React hooks
-│   ├── useHealthStatus.ts    # Polling hook that fetches /api/v1/health/ and syncs with Redux
-│   └── index.ts
-├── lib/                      # Core libraries, store, and mock data
-│   ├── mock-data.ts          # Realistic fallback and visualization data
-│   └── store/                # Redux Toolkit store setup
-│       ├── index.ts          # Root store, AppDispatch, RootState, typed hooks
-│       └── slices/
-│           ├── healthSlice.ts # Redux state for live system status
-│           └── uiSlice.ts     # UI state (sidebar drawer toggle, toasts)
-├── providers/                # Client-side context providers
-│   ├── StoreProvider.tsx     # Redux Provider wrapper component
-│   └── index.ts
-├── public/                   # Static assets served at root
-│   └── logo.png              # SANDESH official insignia
-├── assets/
-│   └── logo.png              # Original logo source file
-└── types/                    # Shared TypeScript interfaces
-    └── dashboard.ts          # Domain types for KPIs, charts, campaigns, and statuses
+├── next.config.ts            # Next.js 16 configuration with /api/v1 backend rewrites
+├── package.json              # Next.js 16, React 19, Redux Toolkit, Axios, Tailwind CSS v4
+├── tsconfig.json             # TypeScript configuration
+├── eslint.config.mjs         # ESLint configuration
+├── app/                      # App Router routes
+│   ├── layout.tsx            # Root layout with StoreProvider, MSWProvider, AuthBootstrap
+│   ├── page.tsx              # Root landing redirect
+│   ├── login/                # Authentication login page
+│   ├── register/             # User self-registration
+│   ├── forgot-password/      # Password reset request
+│   ├── set-password/         # Token-based password set/reset
+│   ├── pending-approval/     # Awaiting admin approval holding screen
+│   ├── 403/                  # Forbidden access page
+│   ├── dashboard/            # Executive & operational dashboard
+│   ├── users/                # User management table & invite modal (Admin only)
+│   ├── audience/             # Audience directory & contact management
+│   │   ├── import/           # CSV import wizard (upload, column mapping, dry run)
+│   │   └── imports/          # Import history and error report download
+│   ├── segments/             # Audience segment library (Active & Archived tabs)
+│   │   ├── new/              # Segment builder with live preview
+│   │   └── [id]/             # Segment details, recount, sample members
+│   │       └── edit/         # Segment editor with rule loader
+│   ├── campaigns/            # Campaigns library (Status filters & search)
+│   │   ├── create/           # Multi-step campaign creation wizard
+│   │   └── [id]/             # Campaign detail: Overview & Templates tabs
+│   │       └── edit/         # Draft-only campaign editor
+│   ├── templates/            # Multilingual message template library
+│   │   ├── new/              # Two-column template creator with live preview
+│   │   └── [id]/             # Template editor with placeholder insertion palette
+│   └── audit-logs/           # Security audit event explorer
+├── api/                      # Strongly-typed API client services
+│   ├── client.ts             # Axios instance with auth headers, refresh interceptor, credentials
+│   ├── auth.ts / users.ts    # Authentication & user admin APIs
+│   ├── audience.ts           # Audience CRUD, masters & import APIs
+│   ├── segments.ts           # Segment CRUD, preview & recount APIs
+│   ├── campaigns.ts          # Campaign CRUD, transitions & template linking APIs
+│   ├── templates.ts          # Message template CRUD, duplicate & preview APIs
+│   └── dashboard.ts          # Dashboard summary metrics API
+├── components/               # Shared design system components
+│   ├── auth/                 # AuthGate (route gate) and Can (permission-based render)
+│   ├── icons/                # Handcrafted SVG icons matching SANDESH design palette
+│   ├── layout/               # AppShell, Topbar, Sidebar with live system health indicators
+│   └── ui/                   # Button, Badge, Card, Modal, Input controls
+├── features/                 # Domain-specific modules with state, hooks, and sub-components
+│   ├── auth/                 # authSlice, token management, session bootstrap
+│   ├── users/                # User tables, row actions, confirm dialogs
+│   ├── audience/             # Audience list, filters, CSV upload stepper
+│   ├── segments/             # RuleEditor, SegmentPreviewPanel, MultiSelect
+│   ├── campaigns/            # CampaignForm, CampaignTemplatesTab, StatusBadge
+│   └── templates/            # TemplateList, TemplateEditor, live preview panel
+└── types/                    # Domain TypeScript definitions (auth, audience, segments, campaigns, templates)
 ```
-

@@ -7,7 +7,12 @@ export const segmentFormSchema = z
       .trim()
       .min(1, "Name is required.")
       .max(150, "Name cannot exceed 150 characters."),
-    description: z.string().trim().max(1000, "Description cannot exceed 1,000 characters."),
+    description: z
+      .string()
+      .trim()
+      .max(1000, "Description cannot exceed 1,000 characters.")
+      .optional()
+      .default(""),
     rules: z
       .object({
         version: z.number().default(1),

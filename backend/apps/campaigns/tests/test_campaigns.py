@@ -32,6 +32,7 @@ from apps.campaigns.models import (
     CampaignTemplate,
 )
 from apps.masters.models import Language
+from apps.templates.models import MessageTemplate
 
 
 def get_en_language():
@@ -42,9 +43,36 @@ def get_en_language():
     return lang
 
 
-def link_template(campaign, template_id=100):
+_tmpl_counter = 0
+
+
+def make_template(suffix=""):
+    """Create a minimal active MessageTemplate for testing."""
+    global _tmpl_counter
+    _tmpl_counter += 1
+    lang = get_en_language()
+    tmpl, _ = MessageTemplate.objects.get_or_create(
+        name=f"Test Template {_tmpl_counter}{suffix}",
+        language=lang,
+        defaults={
+            "category": "GENERAL_AWARENESS",
+            "channel_hint": "ANY",
+            "content": "Hello {{recipient_name}}",
+            "is_active": True,
+        },
+    )
+    return tmpl
+
+
+def link_template(campaign, template_id=None):
+    tmpl = make_template()
     return CampaignTemplate.objects.create(
-        campaign=campaign, template_id=template_id, language=get_en_language(), is_default=True
+        campaign=campaign,
+        template=tmpl,
+        template_name=tmpl.name,
+        channel_hint_snapshot=tmpl.channel_hint,
+        language=get_en_language(),
+        is_default=True,
     )
 
 
@@ -551,9 +579,10 @@ class TestStatusTransitions:
             start_at=start, end_at=end, status="APPROVED", created_by=manager_user,
             audience_count_snapshot=50,
         )
+        tmpl = make_template()
         CampaignTemplate.objects.create(
             campaign=campaign,
-            template_id=102,
+            template=tmpl,
             language=get_en_language(),
             is_default=True,
             subject_snapshot="S",
@@ -867,16 +896,38 @@ class TestCampaignFiltersAndSnapshots:
         resp = client.post(approve_url(campaign.pk), {}, format="json")
         assert resp.status_code == status.HTTP_200_OK, resp.data
         assert resp.data["audience_count_snapshot"] == detail_before["segment_live_count"]
-        assert resp.data["template_snapshot_status"] == "deferred_day_5"
+        assert resp.data["template_snapshot_status"] == "captured"
 
     def test_template_link_and_default_api(self, manager_user, active_segment, language, language_en):
         client = APIClient()
         authenticate(client, manager_user)
         campaign = self._campaign(manager_user, active_segment, code="CMP-2026-70006")
 
+        tmpl_en_1 = MessageTemplate.objects.create(
+            name="Tmpl EN 1",
+            language=language_en,
+            category="GENERAL_AWARENESS",
+            content="Hello",
+            is_active=True,
+        )
+        tmpl_hi = MessageTemplate.objects.create(
+            name="Tmpl HI",
+            language=language,
+            category="GENERAL_AWARENESS",
+            content="Namaste",
+            is_active=True,
+        )
+        tmpl_en_2 = MessageTemplate.objects.create(
+            name="Tmpl EN 2",
+            language=language_en,
+            category="GENERAL_AWARENESS",
+            content="Hello again",
+            is_active=True,
+        )
+
         resp = client.post(
             templates_url(campaign.pk),
-            {"template_id": 501, "language": "en"},
+            {"template_id": tmpl_en_1.pk, "language": "en"},
             format="json",
         )
         assert resp.status_code == status.HTTP_201_CREATED, resp.data
@@ -884,7 +935,7 @@ class TestCampaignFiltersAndSnapshots:
 
         resp = client.post(
             templates_url(campaign.pk),
-            {"template_id": 502, "language": "hi"},
+            {"template_id": tmpl_hi.pk, "language": "hi"},
             format="json",
         )
         assert resp.status_code == status.HTTP_201_CREATED, resp.data
@@ -892,26 +943,26 @@ class TestCampaignFiltersAndSnapshots:
         # One template per language.
         resp = client.post(
             templates_url(campaign.pk),
-            {"template_id": 503, "language": "en"},
+            {"template_id": tmpl_en_2.pk, "language": "en"},
             format="json",
         )
         assert resp.status_code == status.HTTP_409_CONFLICT
 
         resp = client.patch(
-            template_detail_url(campaign.pk, 501),
+            template_detail_url(campaign.pk, tmpl_en_1.pk),
             {"is_default": True},
             format="json",
         )
         assert resp.status_code == status.HTTP_200_OK, resp.data
         assert resp.data["is_default"] is True
-        ct = CampaignTemplate.objects.get(campaign=campaign, template_id=501)
+        ct = CampaignTemplate.objects.get(campaign=campaign, template_id=tmpl_en_1.pk)
         assert ct.is_default is True
 
         # Draft only.
         campaign.status = CampaignStatus.PENDING_APPROVAL
         campaign.save(update_fields=["status"])
         resp = client.patch(
-            template_detail_url(campaign.pk, 502),
+            template_detail_url(campaign.pk, tmpl_hi.pk),
             {"is_default": True},
             format="json",
         )

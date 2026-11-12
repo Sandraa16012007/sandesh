@@ -496,6 +496,478 @@
           }
         }
       ]
+    },
+    {
+      "name": "Dashboard",
+      "item": [
+        {
+          "name": "Get Dashboard Summary",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Has audience, campaigns, and templates metrics\", function () {",
+                  "    var json = pm.response.json();",
+                  "    pm.expect(json).to.have.property('audience');",
+                  "    pm.expect(json).to.have.property('campaigns');",
+                  "    pm.expect(json).to.have.property('templates');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/dashboard/summary/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "dashboard", "summary", ""]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Communication Templates",
+      "item": [
+        {
+          "name": "List Templates",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/templates",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "templates"]
+            }
+          }
+        },
+        {
+          "name": "Create Template",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Public Health Awareness - Hindi\",\n  \"category\": \"PUBLIC_HEALTH\",\n  \"language\": 1,\n  \"channel_hint\": \"EMAIL\",\n  \"subject\": \"महत्वपूर्ण स्वास्थ्य सूचना: {{campaign_title}}\",\n  \"content\": \"नमस्ते {{recipient_name}}, आपके जिले {{district}} में विशेष अभियान चल रहा है।\",\n  \"is_active\": true\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/templates",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "templates"]
+            }
+          }
+        },
+        {
+          "name": "Get Template Detail",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/templates/1",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "templates", "1"]
+            }
+          }
+        },
+        {
+          "name": "Update Template",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": \"अद्यतन: नमस्ते {{recipient_name}}, कृपया अपने क्षेत्र {{city}} में नजदीकी केंद्र से संपर्क करें: {{contact_info}}\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/templates/1",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "templates", "1"]
+            }
+          }
+        },
+        {
+          "name": "Duplicate Template",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/templates/1/duplicate",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "templates", "1", "duplicate"]
+            }
+          }
+        },
+        {
+          "name": "Preview Template",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": \"नमस्ते {{recipient_name}}, {{state}} में आपका स्वागत है।\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/templates/1/preview",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "templates", "1", "preview"]
+            }
+          }
+        },
+        {
+          "name": "Deactivate Template",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/templates/1/deactivate",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "templates", "1", "deactivate"]
+            }
+          }
+        },
+        {
+          "name": "Activate Template",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/templates/1/activate",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "templates", "1", "activate"]
+            }
+          }
+        },
+        {
+          "name": "Delete Template",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/templates/1",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "templates", "1"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Campaign Management",
+      "item": [
+        {
+          "name": "List Campaigns",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/campaigns",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "campaigns"]
+            }
+          }
+        },
+        {
+          "name": "Create Campaign",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Monsoon Health Awareness 2026\",\n  \"category\": \"PUBLIC_HEALTH\",\n  \"objectives\": \"Educate citizens on seasonal health precautions\",\n  \"segment\": 1,\n  \"start_at\": \"2026-06-01T09:00:00Z\",\n  \"end_at\": \"2026-06-15T18:00:00Z\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/campaigns",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "campaigns"]
+            }
+          }
+        },
+        {
+          "name": "Link Template to Campaign",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"template_id\": 1\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/campaigns/1/templates",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "campaigns", "1", "templates"]
+            }
+          }
+        },
+        {
+          "name": "Preview Campaign Message",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"template_id\": 1\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/campaigns/1/preview",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "campaigns", "1", "preview"]
+            }
+          }
+        },
+        {
+          "name": "Submit Campaign for Approval",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/campaigns/1/submit",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "campaigns", "1", "submit"]
+            }
+          }
+        },
+        {
+          "name": "Approve Campaign",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/campaigns/1/approve",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "campaigns", "1", "approve"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Audience Segments",
+      "item": [
+        {
+          "name": "List Active Segments",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/segments",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "segments"]
+            }
+          }
+        },
+        {
+          "name": "List Archived Segments",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/segments?is_active=false",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "segments"],
+              "query": [
+                {
+                  "key": "is_active",
+                  "value": "false"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Create Segment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Maharashtra Senior Citizens\",\n  \"description\": \"Senior citizen residents of Maharashtra\",\n  \"rules\": {\n    \"version\": 1,\n    \"filters\": {\n      \"age_min\": 60,\n      \"state_ids\": [1]\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/segments",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "segments"]
+            }
+          }
+        },
+        {
+          "name": "Preview Segment Rules",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rules\": {\n    \"version\": 1,\n    \"filters\": {\n      \"age_min\": 18,\n      \"genders\": [\"FEMALE\"]\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/segments/preview",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "segments", "preview"]
+            }
+          }
+        },
+        {
+          "name": "Restore Segment",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"is_active\": true\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/segments/1",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "segments", "1"]
+            }
+          }
+        }
+      ]
     }
   ]
 }

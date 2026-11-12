@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 
 import { AppShell } from "@/components/layout/app-shell";
@@ -19,7 +20,6 @@ import { listSegmentMembersApi } from "@/api/segments";
 import type { PaginatedAudience } from "@/types/audience";
 import { ConfirmActionDialog } from "@/features/users/components/confirm-action-dialog";
 import { InlineAlert } from "@/features/users/components/inline-alert";
-import { Modal } from "@/features/users/components/modal";
 import { Pagination } from "@/features/users/components/pagination";
 import { useSegment } from "@/features/segments/hooks";
 import { ELIGIBILITY_NOTE } from "@/features/segments/constants";
@@ -32,7 +32,6 @@ export default function SegmentDetailPage() {
   const { id } = useParams();
   const router = useRouter();
   const segmentId = id ? Number(id) : NaN;
-  const user = useAppSelector((state) => state.auth.user);
   const isReadOnly = useIsReadOnly("segments");
 
   const { segment, isLoading, error, refresh } = useSegment(
@@ -176,6 +175,14 @@ export default function SegmentDetailPage() {
               </div>
 
               <div className="flex shrink-0 flex-wrap items-center gap-2 self-start sm:self-auto">
+                <Can permission="segments.write">
+                  <Link
+                    href={`/segments/${segment.id}/edit`}
+                    className="inline-flex items-center gap-2 rounded-md bg-[#6D4FD3] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#5B3FBD]"
+                  >
+                    Edit segment
+                  </Link>
+                </Can>
                 <Can permission="segments.write">
                   <button
                     type="button"
@@ -324,7 +331,7 @@ export default function SegmentDetailPage() {
                 <button
                   type="button"
                   onClick={() => setOpenArchive(true)}
-                  disabled={isReadOnly || !segment.is_active}
+                  disabled={isReadOnly}
                   className="inline-flex items-center gap-2 rounded-md border border-[#E3E1F1] bg-white px-4 py-2.5 text-sm font-semibold text-[#0F1222] transition-colors hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
                 >
                   <XCircleIcon size={16} />

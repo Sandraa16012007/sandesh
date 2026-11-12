@@ -602,6 +602,62 @@ class TestSegmentViews:
         list_resp = self.client.get(list_url() + "?is_active=false")
         assert list_resp.json()["count"] == 1
 
+    def test_restore_segment(self, admin_user):
+        self.client.force_authenticate(admin_user)
+        create = self.client.post(list_url(), {"name": "ToRestore", "rules": {}}, format="json")
+        pk = create.json()["id"]
+        # Archive
+        self.client.patch(detail_url(pk), {"is_active": False}, format="json")
+        # Restore
+        response = self.client.patch(detail_url(pk), {"is_active": True}, format="json")
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["is_active"] is True
+
+        # Now appears in default active list
+        list_resp = self.client.get(list_url())
+        assert list_resp.json()["count"] == 1
+        assert list_resp.json()["results"][0]["id"] == pk
+
+    def test_archived_segment_cannot_be_selected_by_campaign(self, admin_user):
+        from apps.campaigns.models import Campaign
+        from django.utils import timezone
+        self.client.force_authenticate(admin_user)
+        create = self.client.post(list_url(), {"name": "CampaignArchivedSeg", "rules": {}}, format="json")
+        pk = create.json()["id"]
+        # Archive it
+        self.client.patch(detail_url(pk), {"is_active": False}, format="json")
+
+        # Attempt to create campaign with archived segment
+        camp_resp = self.client.post(
+            "/api/v1/campaigns",
+            {
+                "title": "Campaign with Archived Seg",
+                "category": "PUBLIC_HEALTH",
+                "objectives": "Testing",
+                "segment": pk,
+                "start_at": (timezone.now() + timezone.timedelta(days=1)).isoformat(),
+                "end_at": (timezone.now() + timezone.timedelta(days=2)).isoformat(),
+            },
+            format="json",
+        )
+        assert camp_resp.status_code == status.HTTP_400_BAD_REQUEST
+
+        # Restore segment
+        self.client.patch(detail_url(pk), {"is_active": True}, format="json")
+        camp_resp_ok = self.client.post(
+            "/api/v1/campaigns",
+            {
+                "title": "Campaign with Restored Seg",
+                "category": "PUBLIC_HEALTH",
+                "objectives": "Testing",
+                "segment": pk,
+                "start_at": (timezone.now() + timezone.timedelta(days=1)).isoformat(),
+                "end_at": (timezone.now() + timezone.timedelta(days=2)).isoformat(),
+            },
+            format="json",
+        )
+        assert camp_resp_ok.status_code == status.HTTP_201_CREATED
+
     def test_duplicate_segment(self, admin_user):
         self.client.force_authenticate(admin_user)
         create = self.client.post(

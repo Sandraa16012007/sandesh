@@ -24,6 +24,12 @@ export function MSWProvider({ children }: MSWProviderProps) {
           console.error("Failed to start Mock Service Worker:", err);
           setIsReady(true);
         });
+    } else if (!enableMsw && typeof window !== "undefined" && "serviceWorker" in navigator) {
+      navigator.serviceWorker.getRegistrations().then((registrations) => {
+        for (const registration of registrations) {
+          registration.unregister();
+        }
+      });
     }
   }, []);
 

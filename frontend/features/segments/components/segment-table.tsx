@@ -8,9 +8,8 @@ import { AppShell } from "@/components/layout/app-shell";
 import { Can } from "@/components/auth";
 import {
   LoaderIcon,
-  MoreVerticalIcon,
   PlusIcon,
-  XCircleIcon,
+  SearchIcon,
 } from "@/components/icons";
 import { parseApiError, type ParsedApiError } from "@/lib/api-error";
 import type { Segment } from "@/types/segments";
@@ -35,6 +34,10 @@ interface SegmentTableProps {
   onRefresh: () => void;
   isReadOnly: boolean;
   canWrite: boolean;
+  tab: "active" | "archived";
+  onTabChange: (tab: "active" | "archived") => void;
+  search: string;
+  onSearchChange: (search: string) => void;
 }
 
 function formatDate(value: string | null): string {
@@ -49,7 +52,7 @@ function formatDate(value: string | null): string {
 function countBadge(count: number | null) {
   return (
     <span className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold border-[#E3E1F1] bg-[#FAF9FD] text-[#5B607A]">
-      {count === null ? "–" : count}
+      {count === null ? "–" : count.toLocaleString()}
     </span>
   );
 }
@@ -67,10 +70,15 @@ export function SegmentTable({
   onRefresh,
   isReadOnly,
   canWrite,
+  tab,
+  onTabChange,
+  search,
+  onSearchChange,
 }: SegmentTableProps) {
   const router = useRouter();
   const [openDeleteId, setOpenDeleteId] = useState<number | null>(null);
   const [openArchiveId, setOpenArchiveId] = useState<number | null>(null);
+  const [openRestoreId, setOpenRestoreId] = useState<number | null>(null);
   const [serverError, setServerError] = useState<ParsedApiError | null>(null);
 
   const debouncedError = useDebouncedValue(error, 400);
@@ -82,6 +90,20 @@ export function SegmentTable({
       try {
         await updateSegmentApi(id, { is_active: false });
         setOpenArchiveId(null);
+        onRefresh();
+      } catch (err) {
+        setServerError(parseApiError(err));
+      }
+    },
+    [onRefresh]
+  );
+
+  const handleRestore = useCallback(
+    async (id: number) => {
+      setServerError(null);
+      try {
+        await updateSegmentApi(id, { is_active: true });
+        setOpenRestoreId(null);
         onRefresh();
       } catch (err) {
         setServerError(parseApiError(err));
@@ -109,6 +131,7 @@ export function SegmentTable({
     <>
       <AppShell title="Segments" breadcrumb="Workspace / Segments">
         <div className="space-y-6 pb-12">
+          {/* Header */}
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h1 className="text-2xl font-bold tracking-tight text-[#0F1222]">
@@ -151,6 +174,49 @@ export function SegmentTable({
             </InlineAlert>
           )}
 
+          {/* Tabs and Search Controls */}
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex border-b border-[#E3E1F1]">
+              <button
+                type="button"
+                onClick={() => onTabChange("active")}
+                className={`px-4 py-2 text-sm font-semibold border-b-2 transition-colors ${
+                  tab === "active"
+                    ? "border-[#6D4FD3] text-[#6D4FD3]"
+                    : "border-transparent text-[#5B607A] hover:text-[#0F1222]"
+                }`}
+              >
+                Active Segments
+              </button>
+              <button
+                type="button"
+                onClick={() => onTabChange("archived")}
+                className={`px-4 py-2 text-sm font-semibold border-b-2 transition-colors ${
+                  tab === "archived"
+                    ? "border-[#6D4FD3] text-[#6D4FD3]"
+                    : "border-transparent text-[#5B607A] hover:text-[#0F1222]"
+                }`}
+              >
+                Archived Segments
+              </button>
+            </div>
+
+            <div className="relative w-full sm:w-72">
+              <SearchIcon
+                size={16}
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9EA2B8]"
+              />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => onSearchChange(e.target.value)}
+                placeholder="Search segments by name…"
+                className="w-full rounded-md border border-[#E3E1F1] bg-white py-2 pl-9 pr-3 text-sm text-[#0F1222] placeholder:text-[#9EA2B8] focus:border-[#6D4FD3] focus:outline-none focus:ring-1 focus:ring-[#6D4FD3]"
+              />
+            </div>
+          </div>
+
+          {/* Table Container */}
           <div className="overflow-hidden rounded-lg border border-[#E3E1F1] bg-white shadow-xs">
             <table className="w-full text-sm border-b border-[#E3E1F1]/60">
               <thead>
@@ -187,13 +253,14 @@ export function SegmentTable({
                     <td colSpan={5} className="px-4 sm:px-6 py-12 text-center">
                       <div className="flex flex-col items-center gap-2">
                         <p className="text-sm font-semibold text-[#0F1222]">
-                          No segments yet
+                          {tab === "archived" ? "No archived segments" : "No segments yet"}
                         </p>
                         <p className="text-xs text-[#5B607A] mt-1">
-                          Build your first dynamic audience from combined
-                          filters.
+                          {tab === "archived"
+                            ? "Archived segments will appear here when archived."
+                            : "Build your first dynamic audience from combined filters."}
                         </p>
-                        {canManage && (
+                        {tab === "active" && canManage && (
                           <Link
                             href="/segments/new"
                             className="mt-2 inline-flex items-center gap-2 rounded-md border border-[#E3E1F1] bg-white px-4 py-2.5 text-sm font-semibold text-[#6D4FD3] transition-colors hover:bg-[#F4F3FB]"
@@ -231,34 +298,54 @@ export function SegmentTable({
                         {formatDate(segment.updated_at)}
                       </td>
                       <td className="px-4 sm:px-6 py-4 text-right">
-                        <div className="flex items-center justify-end gap-2">
-                          <Can permission="segments.view">
-                            <Link
-                              href={`/segments/${segment.id}`}
-                              className="p-1.5 text-[#5B607A] hover:text-[#0F1222] hover:bg-[#F4F3FB] rounded-lg transition-colors"
-                              title="View details"
-                            >
-                              <MoreVerticalIcon size={16} />
-                            </Link>
-                          </Can>
+                        <div className="flex items-center justify-end gap-3 text-xs">
+                          <Link
+                            href={`/segments/${segment.id}`}
+                            className="font-semibold text-[#6D4FD3] hover:underline"
+                            title="View segment details"
+                          >
+                            View
+                          </Link>
+
                           {canManage && (
                             <>
+                              {segment.is_active ? (
+                                <>
+                                  <Link
+                                    href={`/segments/${segment.id}/edit`}
+                                    className="font-medium text-[#5B607A] hover:text-[#0F1222]"
+                                    title="Edit segment"
+                                  >
+                                    Edit
+                                  </Link>
+                                  <button
+                                    type="button"
+                                    onClick={() => setOpenArchiveId(segment.id)}
+                                    className="font-medium text-[#5B607A] hover:text-[#0F1222]"
+                                    title="Archive segment"
+                                  >
+                                    Archive
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setOpenRestoreId(segment.id)}
+                                  className="font-medium text-[#6D4FD3] hover:underline"
+                                  title="Restore segment"
+                                >
+                                  Restore
+                                </button>
+                              )}
+
                               <button
                                 type="button"
-                                onClick={() => setOpenArchiveId(segment.id)}
-                                disabled={!segment.is_active}
-                                className="p-1.5 text-[#5B607A] hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                                title={!segment.is_active ? "Already archived" : "Archive segment"}
+                                onClick={() => setOpenDeleteId(segment.id)}
+                                className="font-medium text-[#DC2626] hover:underline"
+                                title="Delete segment"
                               >
-                                <XCircleIcon size={16} />
+                                Delete
                               </button>
-                              <Link
-                                href={`/segments/${segment.id}`}
-                                className="p-1.5 text-[#5B607A] hover:text-[#0F1222] hover:bg-[#F4F3FB] rounded-lg transition-colors"
-                                title="Edit"
-                              >
-                                <MoreVerticalIcon size={16} />
-                              </Link>
                             </>
                           )}
                         </div>
@@ -285,12 +372,11 @@ export function SegmentTable({
             {ELIGIBILITY_NOTE}
           </p>
 
+          {/* Confirm Dialogs */}
           {openArchiveId != null && (
             <ConfirmActionDialog
               title="Archive segment?"
-              description={
-                "Archived segments are hidden from the default list and cannot be selected for new campaigns."
-              }
+              description="Archived segments are hidden from the default list and cannot be selected for new campaigns."
               confirmLabel="Archive"
               cancelLabel="Cancel"
               variant="primary"
@@ -299,12 +385,24 @@ export function SegmentTable({
               onSuccess={() => {}}
             />
           )}
+
+          {openRestoreId != null && (
+            <ConfirmActionDialog
+              title="Restore segment?"
+              description="Restoring this segment will make it active and selectable for new campaigns again."
+              confirmLabel="Restore"
+              cancelLabel="Cancel"
+              variant="primary"
+              onClose={() => setOpenRestoreId(null)}
+              onConfirm={() => handleRestore(openRestoreId!)}
+              onSuccess={() => {}}
+            />
+          )}
+
           {openDeleteId != null && (
             <ConfirmActionDialog
               title="Delete segment?"
-              description={
-                "This cannot be undone. The segment will be removed and can no longer be used by campaigns."
-              }
+              description="This cannot be undone. The segment will be removed and can no longer be used by campaigns."
               confirmLabel="Delete"
               cancelLabel="Cancel"
               variant="danger"

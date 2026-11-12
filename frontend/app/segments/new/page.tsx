@@ -88,13 +88,22 @@ export default function NewSegmentPage() {
   const onSubmit = async (data: SegmentFormData) => {
     setServerError(null);
     try {
+      const rawFilters = (data.rules?.filters ?? {}) as Record<string, unknown>;
+      const cleanedFilters: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(rawFilters)) {
+        if (v !== undefined && v !== null && v !== "") {
+          if (Array.isArray(v) && v.length === 0) continue;
+          cleanedFilters[k] = v;
+        }
+      }
+
       const created = await createSegmentApi({
         name: data.name.trim(),
-        description: data.description.trim(),
-        rules: (data.rules ?? {
+        description: (data.description || "").trim(),
+        rules: {
           version: 1,
-          filters: {},
-        }) as SegmentRules,
+          filters: cleanedFilters,
+        } as SegmentRules,
         is_active: true,
       });
       router.push(`/segments/${created.id}`);

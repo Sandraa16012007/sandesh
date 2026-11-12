@@ -89,9 +89,12 @@ http://localhost:3000/dashboard
 ## Detailed Documentation
 
 For comprehensive guides, refer to the `docs/` directory:
-- [Installation Guide](docs/installation.md) — Prerequisites, environment setup, and verification.
-- [Development Setup & Operations](docs/development-setup.md) — Workflows, migrations, Celery, and troubleshooting.
-- [Project Structure](docs/project-structure.md) — Annotated directory tree of the frontend and backend.
+- [Installation Guide](docs/installation.md) — Prerequisites, environment setup, database migrations, and verification.
+- [Development Setup & Operations](docs/development-setup.md) — Workflows, real vs mock API modes, Celery, and troubleshooting.
+- [System Architecture](docs/architecture.md) — Architecture diagrams, authentication lifecycle, CSV import, and campaign approval flows.
+- [Project Structure](docs/project-structure.md) — Annotated directory tree of the frontend and backend applications.
+- [Milestone 1 Demo Script](docs/demo-script.md) — Reproducible end-to-end demonstration script with synthetic data.
+- [Known Limitations](docs/known-limitations.md) — Incomplete master data, host OS considerations, and features reserved for later milestones.
 - [Product Requirements Document](docs/PRD.md) — Full product specification and architecture.
 
 ---
@@ -477,9 +480,69 @@ docker compose exec backend python manage.py create_initial_admin
   - `/campaigns/[id]/edit` — draft-only edit form.
   - All date/time values are stored in UTC and rendered in IST; the UI follows
     the SANDESH purple/navy design system and is responsive down to 360 px.
-- **Known dependency**: template creation/selection remains a Day 5 deliverable.
-  The campaign UI and API expose the link endpoints and clearly surface the
-  deferred snapshot state until then.
+- **Template integration**: Fully implemented in Day 5. Campaigns support linking multiple language templates (with one default), enforcing submission guards, live preview with audience data, and taking atomic immutable snapshots on approval.
+
+---
+
+## Communication Templates Module (Day 5, Hours 1–4; PRD Sections 1, 6, 8.5, 8.6, 12, 13, 15)
+
+The Communication Templates module enables creating, localizing, and managing reusable communication templates across multiple channels and Indian languages, with strict placeholder validation and campaign lifecycle snapshotting.
+
+### Architecture & Capabilities
+
+- **MessageTemplate Model (`apps.templates.models.MessageTemplate`)**:
+  - Fields: `name`, `category` (5 PRD categories), `language` (FK to `masters.Language`), `channel_hint` (`ANY`, `EMAIL`, `SMS`, `WHATSAPP`), `subject` (max 200 chars, required for `EMAIL`), `content` (max 5,000 chars, required), `is_active`, `created_by`, `updated_by`, timestamps.
+  - Unique constraint: `(name, language)`.
+  - Inactive templates cannot be newly linked to campaigns.
+  - Templates linked to any campaign are protected against deletion (`409 Conflict`), but can be deactivated.
+
+- **Deterministic Placeholder Engine (`apps.templates.services`)**:
+  - Supported placeholders (strictly enforced): `{{recipient_name}}`, `{{email}}`, `{{city}}`, `{{district}}`, `{{state}}`, `{{preferred_language}}`, `{{department}}`, `{{organization_name}}`, `{{campaign_title}}`, `{{contact_info}}`.
+  - Whitespace tolerance: supports variations like `{{ city }}` and `{{recipient_name}}`.
+  - Validation: rejects unknown placeholders on save with explicit identification of invalid placeholder names.
+  - Missing-value warnings: missing recipient or campaign fields render as empty strings and surface as warnings in the preview API.
+  - Shared preview resolution: resolves values from sample preview data or a specific audience member, campaign, and organization settings.
+
+- **Campaign-Template Integration (`apps.campaigns`)**:
+  - `CampaignTemplate` FK linked to `templates.MessageTemplate` with `on_delete=models.PROTECT`.
+  - Multiple templates per campaign; at most one template per language; exactly one default template.
+  - Submission guard: campaign cannot be submitted for approval without at least one linked template and an active default template.
+  - Immutable approval snapshots: on approval, atomically captures snapshots of `subject_snapshot`, `content_snapshot`, `template_name`, `channel_hint_snapshot`, `snapshot_at`, and `audience_count_snapshot`. Subsequent template edits or deactivation do not affect approved campaigns.
+  - Reverting to draft clears snapshots and resets snapshot status.
+  - Campaign preview API (`POST /api/v1/campaigns/{id}/preview/`): personalized preview using campaign's eligible segment audience members.
+
+### Template REST API Endpoints
+
+| Method | Endpoint | Description | Permission |
+|---|---|---|---|
+| `GET` | `/api/v1/templates/` | List templates with search, category, language, channel, status filters & pagination | `templates.view` |
+| `POST` | `/api/v1/templates/` | Create message template with placeholder and EMAIL subject validation | `templates.write` |
+| `GET` | `/api/v1/templates/{id}/` | Retrieve template details | `templates.view` |
+| `PUT` / `PATCH` | `/api/v1/templates/{id}/` | Update template content, metadata, or channel hint | `templates.write` |
+| `DELETE` | `/api/v1/templates/{id}/` | Delete template (rejected with 409 if linked to any campaign) | `templates.manage` |
+| `POST` | `/api/v1/templates/{id}/duplicate/` | Duplicate template with unique "(Copy)" naming | `templates.write` |
+| `POST` | `/api/v1/templates/{id}/activate/` | Activate template | `templates.manage` |
+| `POST` | `/api/v1/templates/{id}/deactivate/` | Deactivate template | `templates.manage` |
+| `POST` | `/api/v1/templates/{id}/preview/` | Generate rendered preview with sample or audience member data | `templates.view` |
+| `POST` | `/api/v1/campaigns/{id}/preview/` | Preview campaign message with selected template & audience sample | `campaigns.view` |
+
+### Frontend UI Features
+
+- **Template Library (`/templates`)**:
+  - Filterable by Category, Language, Channel, and Status.
+  - Live search by template name with debounce.
+  - Data table with action menu: Duplicate, Edit, Activate/Deactivate, Delete with confirmation modals.
+- **Template Editor (`/templates/new`, `/templates/[id]`)**:
+  - Two-column layout with real-time live preview panel.
+  - Click-to-insert placeholder palette with descriptions.
+  - Live character counts for subject and content; SMS approximate segment counter (160 GSM / 70 Unicode chars).
+  - Unknown placeholder detection warnings and missing-value indicators.
+- **Campaign Detail Integration (`/campaigns/[id]` - Templates Tab)**:
+  - Linked templates list with language badge, channel hint, and default template indicator.
+  - "Add Template" modal with category pre-filter and "Show all" toggle.
+  - Radio/switch to set default language template.
+  - Unlink template confirmation.
+  - Integrated Campaign Message Preview tool selecting among linked templates and testing personalization against campaign audience.
 
 ---
 
@@ -502,7 +565,7 @@ Comprehensive automated testing covering PRD Day 1 and Day 2 specifications:
 docker compose exec backend pytest -v
 ```
 
-- **Total Backend Tests**: **369 passing tests, 0 failures**
+- **Total Backend Tests**: **390 tests**
   - `apps/accounts/tests/test_auth.py`: 17 tests (registration, login, refresh, logout, token cookies)
   - `apps/accounts/tests/test_models.py`: 9 tests (user model, constraints, role statuses)
   - `apps/accounts/tests/test_permissions.py`: 96 tests (permission codes × roles × anonymous, masking, dynamic role changes)
@@ -515,6 +578,7 @@ docker compose exec backend pytest -v
   - `apps/core/tests/`: 9 tests (health checks, database/redis checks, celery worker verification, dashboard summary)
   - `apps/segments/tests/test_segments.py`: 47 tests (rules validator, query builder, AND/OR semantics, empty rules, age/leap-year boundaries, sub-departments, mandatory eligibility, channel reach, preview, CRUD, archive, duplicate, roles, masking)
   - `apps/campaigns/tests/test_campaigns.py`: 49 tests (code uniqueness and concurrent-allocation strategy, CRUD, draft-only edit/delete, filters/search/pagination, active vs archived segments, date/timezone handling, every valid/invalid transition, mandatory reasons, creator vs manager permissions, approval permissions and audience snapshot, status/audit logs, template submit guard and link/default/unlink API, terminal-state protection, anonymous/all roles)
+  - `apps/templates/tests/test_templates.py`: 21 tests (unique name+language constraint, category/channel validation, EMAIL subject enforcement, whitespace-tolerant placeholder parser, unknown placeholder rejection, missing value warnings, preview engine resolution, list/search/filters, CRUD permissions, duplicate with copy suffix, activate/deactivate, delete-in-use 409 protection, inactive template link rejection, single template per language, automatic/manual default template selection, immutable approval snapshots and revert clearing)
 - **Frontend Quality Assurance**:
   - `npm run lint`: **0 errors**
   - `npx tsc --noEmit`: **0 type errors**

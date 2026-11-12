@@ -60,3 +60,50 @@ class TestDashboardSummary:
         # Non-admin MUST NOT see awaiting_approval
         assert "awaiting_approval" not in data
 
+    def test_dashboard_metrics_reflect_database_records(self, admin_user):
+        from apps.audience.models import AudienceMember, Gender
+        from apps.campaigns.models import Campaign
+        from apps.masters.models import Language
+        from apps.templates.models import MessageTemplate
+        from django.utils import timezone
+
+        lang, _ = Language.objects.get_or_create(code="hi", defaults={"name": "Hindi", "native_name": "हिन्दी"})
+
+        AudienceMember.objects.create(
+            first_name="Test",
+            last_name="Audience",
+            email="aud@test.gov.in",
+            gender=Gender.MALE,
+            preferred_language=lang,
+            is_active=True,
+        )
+
+        Campaign.objects.create(
+            code="CMP-DASH-01",
+            title="Dash Camp",
+            category="PUBLIC_HEALTH",
+            status="APPROVED",
+            created_by=admin_user,
+            start_at=timezone.now() + timezone.timedelta(days=1),
+            end_at=timezone.now() + timezone.timedelta(days=2),
+        )
+
+        MessageTemplate.objects.create(
+            name="Dash Template",
+            language=lang,
+            category="PUBLIC_HEALTH",
+            content="Hello {{recipient_name}}",
+            is_active=True,
+        )
+
+        self.client.force_authenticate(user=admin_user)
+        response = self.client.get("/api/v1/dashboard/summary/")
+        assert response.status_code == status.HTTP_200_OK
+        data = response.json()
+        assert data["audience"]["total"] >= 1
+        assert data["campaigns"]["total"] >= 1
+        assert data["campaigns"]["by_status"]["APPROVED"] >= 1
+        assert data["templates"]["total"] >= 1
+        assert data["templates"]["active"] >= 1
+        assert len(data["recent_campaigns"]) >= 1
+

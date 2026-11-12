@@ -24,6 +24,7 @@ campaign_reject = CampaignViewSet.as_view({"post": "reject"})
 campaign_revert = CampaignViewSet.as_view({"post": "revert_to_draft"})
 campaign_cancel = CampaignViewSet.as_view({"post": "cancel"})
 campaign_history = CampaignViewSet.as_view({"get": "history"})
+campaign_preview = CampaignViewSet.as_view({"post": "preview"})
 campaign_templates = CampaignViewSet.as_view({"get": "templates", "post": "link_template"})
 campaign_templates_detail = CampaignViewSet.as_view(
     {
@@ -35,6 +36,7 @@ campaign_templates_detail = CampaignViewSet.as_view(
 urlpatterns = [
     path("", campaign_list, name="campaign-list"),
     path("/<int:pk>", campaign_detail, name="campaign-detail"),
+    path("/<int:pk>/preview", campaign_preview, name="campaign-preview"),
     path("/<int:pk>/submit", campaign_submit, name="campaign-submit"),
     path("/<int:pk>/approve", campaign_approve, name="campaign-approve"),
     path("/<int:pk>/reject", campaign_reject, name="campaign-reject"),

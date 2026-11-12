@@ -1275,6 +1275,194 @@ paths:
       responses:
         '204':
           description: Unlinked.
+  /api/v1/campaigns/{id}/preview:
+    post:
+      operationId: campaigns_preview_create
+      description: Preview campaign message personalization with linked template and audience sample.
+      summary: Preview campaign message
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          description: Resolved personalized subject, content, and missing value warnings.
+  /api/v1/templates:
+    get:
+      operationId: templates_list
+      description: List reusable message templates with search, category, language, channel, and status filters.
+      summary: List templates
+      parameters:
+      - name: category
+        in: query
+        schema:
+          type: string
+      - name: language
+        in: query
+        schema:
+          type: string
+      - name: channel_hint
+        in: query
+        schema:
+          type: string
+      - name: is_active
+        in: query
+        schema:
+          type: boolean
+      - name: search
+        in: query
+        schema:
+          type: string
+      - name: page
+        in: query
+        schema:
+          type: integer
+      - name: page_size
+        in: query
+        schema:
+          type: integer
+      tags:
+      - templates
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          description: Paginated templates list.
+    post:
+      operationId: templates_create
+      description: Create a message template with placeholder validation.
+      summary: Create template
+      tags:
+      - templates
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          description: Template created.
+  /api/v1/templates/{id}:
+    get:
+      operationId: templates_retrieve
+      summary: Retrieve template details
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - templates
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          description: Template detail.
+    patch:
+      operationId: templates_partial_update
+      summary: Update template
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - templates
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          description: Updated template.
+    delete:
+      operationId: templates_destroy
+      summary: Delete template
+      description: Returns 409 Conflict if linked to any campaign.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - templates
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: Deleted.
+  /api/v1/templates/{id}/duplicate:
+    post:
+      operationId: templates_duplicate_create
+      summary: Duplicate template
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - templates
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          description: Duplicated template.
+  /api/v1/templates/{id}/preview:
+    post:
+      operationId: templates_preview_create
+      summary: Live render preview
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - templates
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          description: Rendered template preview.
+  /api/v1/templates/{id}/activate:
+    post:
+      operationId: templates_activate_create
+      summary: Activate template
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - templates
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          description: Activated.
+  /api/v1/templates/{id}/deactivate:
+    post:
+      operationId: templates_deactivate_create
+      summary: Deactivate template
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - templates
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          description: Deactivated.
   /api/v1/dashboard/summary/:
     get:
       operationId: dashboard_summary_retrieve

@@ -16,18 +16,17 @@ export default function SegmentsPage() {
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
-  const [search] = useState("");
-  const [isActive] = useState<string>("");
+  const [search, setSearch] = useState("");
+  const [tab, setTab] = useState<"active" | "archived">("active");
 
   const debouncedSearch = useDebouncedValue(search, 400);
 
   const params = useMemo<SegmentParams>(() => {
     const next: SegmentParams = { page, page_size: pageSize };
     if (debouncedSearch.trim()) next.search = debouncedSearch.trim();
-    if (isActive === "true") next.is_active = true;
-    if (isActive === "false") next.is_active = false;
+    next.is_active = tab === "active";
     return next;
-  }, [page, pageSize, debouncedSearch, isActive]);
+  }, [page, pageSize, debouncedSearch, tab]);
 
   const { data, isLoading, isRefreshing, error, refresh } = useSegments(params);
 
@@ -52,6 +51,16 @@ export default function SegmentsPage() {
         onRefresh={refresh}
         isReadOnly={isReadOnly}
         canWrite={canWrite}
+        tab={tab}
+        onTabChange={(nextTab) => {
+          setTab(nextTab);
+          setPage(1);
+        }}
+        search={search}
+        onSearchChange={(nextSearch) => {
+          setSearch(nextSearch);
+          setPage(1);
+        }}
       />
     </AuthGate>
   );

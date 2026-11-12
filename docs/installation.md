@@ -1,6 +1,6 @@
 # SANDESH Installation Guide
 
-This document covers prerequisites, environment configuration, container orchestration, and verification steps to deploy SANDESH locally.
+This document covers prerequisites, environment configuration, container orchestration, initial data seeding, and verification steps to deploy SANDESH locally.
 
 ---
 
@@ -33,7 +33,7 @@ Copy the provided `.env.example` template to `.env` in the repository root:
 cp .env.example .env
 ```
 
-Key environment sections in `.env`:
+Key environment variables in `.env`:
 
 | Variable | Default Value | Description |
 |---|---|---|
@@ -80,7 +80,7 @@ Verify all containers are up and reporting healthy:
 docker compose ps
 ```
 
-Expected output:
+Expected containers:
 - `sandesh-db`: Up (healthy), port 5432
 - `sandesh-redis`: Up (healthy), port 6379
 - `sandesh-mailpit`: Up (healthy), ports 8025 (Web UI), 1025 (SMTP)
@@ -89,9 +89,36 @@ Expected output:
 
 ---
 
-## 5. Starting the Frontend
+## 5. Database Migrations & Initial Data
 
-Install dependencies and start the development server:
+Run migrations inside the running backend container:
+
+```bash
+docker compose exec backend python manage.py migrate
+```
+
+Seed initial master data (languages, states, districts, occupations, departments):
+
+```bash
+docker compose exec backend python manage.py populate_masters
+```
+
+Create the initial administrator account:
+
+```bash
+docker compose exec backend python manage.py create_initial_admin
+```
+
+Default credentials provisioned:
+- **Email**: `admin@sandesh.gov.in`
+- **Password**: `SandeshAdmin2026!`
+- **Role**: `ADMIN`
+
+---
+
+## 6. Starting the Frontend
+
+Install dependencies and start the Next.js development server:
 
 ```bash
 cd frontend
@@ -103,7 +130,7 @@ The Next.js application will start at `http://localhost:3000`.
 
 ---
 
-## 6. Verification Checklist
+## 7. Verification Checklist
 
 1. **System Health Check**:
    ```bash
@@ -121,3 +148,20 @@ The Next.js application will start at `http://localhost:3000`.
    - Database: **Connected** (Teal)
    - Redis: **Healthy** (Teal)
 
+---
+
+## 8. Common Windows & WSL2 Troubleshooting
+
+### Docker Named Pipe Permission Denied
+- **Symptom**: `permission denied while trying to connect to the docker API at npipe:////./pipe/docker_engine`.
+- **Fix**: Open Docker Desktop and ensure the engine has started. Run your terminal or IDE with proper user permissions or restart Docker Desktop from the system tray.
+
+### Port Conflicts
+- **5432 (Postgres)**: If a local PostgreSQL instance is running on Windows, stop it (`net stop postgresql-x64-16`) or map `5433:5432` in `docker-compose.yml`.
+- **6379 (Redis)**: If a local Redis service is active, stop it or change host port mapping.
+- **8000 (Backend API)**: Ensure no other dev server is using port 8000.
+- **3000 (Next.js)**: If occupied, Next.js will default to port 3001.
+
+### Next.js Build EPERM on Windows
+- **Symptom**: `Error: EPERM: operation not permitted, mkdir '.next/...'`.
+- **Fix**: Transient file lock by antivirus or background indexing during webpack multi-threaded prerendering. Delete `.next` folder (`Remove-Item -Recurse -Force .next`) and re-run `npm run build`.

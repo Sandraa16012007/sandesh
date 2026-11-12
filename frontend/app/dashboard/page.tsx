@@ -79,16 +79,6 @@ function DashboardContent() {
             </div>
           </div>
 
-          {/* Data disclosure: live API metrics vs illustrative visuals */}
-          <div className="rounded-xl border border-[#E9E2FB] bg-[#F5F3FF] px-4 py-3 text-xs text-[#6D4FD3] flex items-center gap-2">
-            <InfoIcon size={14} />
-            <span>
-              KPI counts are live figures from the workspace API. Charts and
-              the campaign list show illustrative Milestone 1 placeholder data
-              until the corresponding modules store records.
-            </span>
-          </div>
-
           {/* 1. KPI Cards Row — live API metrics */}
           {!isLoading && !error ? (
             <KPICards summary={summary} />
@@ -150,16 +140,6 @@ function DashboardContent() {
             )}
           </div>
 
-          {!isLoading && !error && refetch && (
-            <button
-              type="button"
-              onClick={refetch}
-              className="text-xs text-[#6D4FD3] hover:text-[#5B3FBD] underline underline-offset-4"
-              aria-label="Refresh dashboard metrics"
-            >
-              Refresh metrics
-            </button>
-          )}
         </div>
     </AppShell>
   );
