@@ -297,11 +297,17 @@ def submit_for_approval(
         raise ValidationError({"end_at": "End date/time must be after start date/time."})
     if campaign.start_at <= timezone.now():
         raise ValidationError({"start_at": "Start date/time must be in the future."})
-    # Template dependency: at least one linked template (Day 5 integration point).
+    # Template dependency: at least one linked template (Day 5).
     if not campaign.linked_templates.exists():
         raise ValidationError(
             {
                 "template": "At least one message template must be linked before submitting for approval.",
+            }
+        )
+    if not campaign.linked_templates.filter(is_default=True).exists():
+        raise ValidationError(
+            {
+                "template": "A default template must be selected before submitting for approval.",
             }
         )
 
@@ -355,14 +361,23 @@ def approve_campaign(
         ).count()
 
     # --- Template snapshot integration point (Day 5) ---
-    # Day 5 will freeze each linked template's subject/content into
-    # CampaignTemplate.subject_snapshot / content_snapshot. Until the template
-    # module exists, approval is recorded but template snapshots are explicitly
-    # NOT captured. The detail serializer exposes this as
-    # ``template_snapshot_status = "deferred_day_5"`` so the UI never presents
-    # the snapshot as complete.
-    template_snapshot_status = "deferred_day_5"
     with transaction.atomic():
+        for ct in campaign.linked_templates.select_related("template").all():
+            ct.subject_snapshot = ct.template.subject
+            ct.content_snapshot = ct.template.content
+            ct.template_name = ct.template.name
+            ct.channel_hint_snapshot = ct.template.channel_hint
+            ct.snapshot_at = timezone.now()
+            ct.save(
+                update_fields=[
+                    "subject_snapshot",
+                    "content_snapshot",
+                    "template_name",
+                    "channel_hint_snapshot",
+                    "snapshot_at",
+                ]
+            )
+
         old_status = campaign.status
         campaign.status = CampaignStatus.APPROVED
         campaign.approved_by = actor
@@ -376,7 +391,7 @@ def approve_campaign(
         to_status=CampaignStatus.APPROVED,
         actor=actor,
         request=request,
-        note="Campaign approved. Template snapshots NOT captured (deferred to Day 5).",
+        note="Campaign approved. Template and audience snapshots captured.",
     )
     record_audit_event(
         action=AuditAction.CAMPAIGN_APPROVE,
@@ -386,7 +401,7 @@ def approve_campaign(
         changes={
             "status": CampaignStatus.APPROVED,
             "audience_count_snapshot": audience_count,
-            "template_snapshot_status": template_snapshot_status,
+            "template_snapshot_status": "captured",
         },
         request=request,
     )
@@ -554,7 +569,7 @@ def _resolve_language(value):
 def link_template(
     campaign: Campaign,
     template_id: int,
-    language_id,
+    language_id=None,
     *,
     is_default: bool = False,
     actor=None,
@@ -563,19 +578,40 @@ def link_template(
     """Link a template to a campaign (draft only)."""
     if campaign.status != CampaignStatus.DRAFT:
         raise Conflict("Templates can only be linked while the campaign is a draft.")
-    language = _resolve_language(language_id)
+
+    from apps.templates.models import MessageTemplate
+
+    try:
+        template = MessageTemplate.objects.select_related("language").get(pk=template_id)
+    except MessageTemplate.DoesNotExist:
+        raise NotFound("Template does not exist.")
+
+    if not template.is_active:
+        raise Conflict("Inactive templates cannot be newly linked to campaigns.")
+
+    language = template.language
+    if language_id:
+        provided_lang = _resolve_language(language_id)
+        if provided_lang.pk != language.pk:
+            raise ValidationError({"language": "Template language does not match provided language."})
+
     if CampaignTemplate.objects.filter(campaign=campaign, template_id=template_id).exists():
         raise Conflict("This template is already linked to the campaign.")
     if CampaignTemplate.objects.filter(campaign=campaign, language=language).exists():
         raise Conflict("A template for this language is already linked.")
-    if is_default:
-        # Exactly one default per campaign; unset existing default.
+
+    # If first template linked or explicitly requested, set as default
+    is_first = not CampaignTemplate.objects.filter(campaign=campaign).exists()
+    if is_first or is_default:
+        is_default = True
         CampaignTemplate.objects.filter(campaign=campaign, is_default=True).update(is_default=False)
 
     with transaction.atomic():
         ct = CampaignTemplate.objects.create(
             campaign=campaign,
-            template_id=template_id,
+            template=template,
+            template_name=template.name,
+            channel_hint_snapshot=template.channel_hint,
             language=language,
             is_default=is_default,
         )

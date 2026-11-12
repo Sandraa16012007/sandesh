@@ -58,7 +58,7 @@ class CampaignViewSet(viewsets.GenericViewSet):
     filterset_class = CampaignFilter
 
     def get_permissions(self):
-        if self.action in {"list", "retrieve", "history", "templates"}:
+        if self.action in {"list", "retrieve", "history", "templates", "preview"}:
             return [HasCampaignsView()]
         if self.action in {"submit"}:
             return [HasCampaignsCreate(), CanSubmitCampaign()]
@@ -291,12 +291,12 @@ class CampaignViewSet(viewsets.GenericViewSet):
             template_id = int(template_id)
         except (TypeError, ValueError):
             template_id = None
-        if not template_id or not language:
+        if not template_id:
             return Response(
                 {
                     "error": {
                         "code": "validation_error",
-                        "message": "template_id and language are required.",
+                        "message": "template_id is required.",
                         "details": {},
                     }
                 },
@@ -313,7 +313,9 @@ class CampaignViewSet(viewsets.GenericViewSet):
         return Response(
             {
                 "template_id": ct.template_id,
+                "template_name": ct.template.name,
                 "language": ct.language.code,
+                "language_name": ct.language.name,
                 "is_default": ct.is_default,
             },
             status=status.HTTP_201_CREATED,
@@ -350,3 +352,69 @@ class CampaignViewSet(viewsets.GenericViewSet):
         campaign = self.get_object()
         unlink_template(campaign, int(template_id), actor=request.user, request=request)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @extend_schema(
+        summary="Preview campaign message",
+        description="Choose a linked template and an optional sample recipient to see personalized content.",
+    )
+    @action(detail=True, methods=["post"], url_path="preview")
+    def preview(self, request, pk=None):
+        campaign = self.get_object()
+        template_id = request.data.get("template_id")
+        recipient_id = request.data.get("recipient_id")
+        try:
+            template_id = int(template_id)
+        except (TypeError, ValueError):
+            return Response(
+                {"error": {"code": "validation_error", "message": "template_id is required."}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        ct = campaign.linked_templates.filter(template_id=template_id).select_related("template", "language").first()
+        if not ct:
+            return Response(
+                {"error": {"code": "not_found", "message": "Template is not linked to this campaign."}},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        is_snapshot = False
+        from .models import CampaignStatus
+        if campaign.status == CampaignStatus.APPROVED and ct.snapshot_at is not None:
+            subject_text = ct.subject_snapshot
+            content_text = ct.content_snapshot
+            channel_hint = ct.channel_hint_snapshot or (ct.template.channel_hint if ct.template else "ANY")
+            is_snapshot = True
+        else:
+            subject_text = ct.template.subject if ct.template else ct.subject_snapshot
+            content_text = ct.template.content if ct.template else ct.content_snapshot
+            channel_hint = ct.template.channel_hint if ct.template else ct.channel_hint_snapshot
+
+        recipient = None
+        if recipient_id:
+            from apps.audience.models import AudienceMember
+            recipient = AudienceMember.objects.filter(pk=recipient_id).first()
+
+        from apps.templates.services import build_preview_values, render_template
+        from apps.organizations.models import Organization
+
+        org = Organization.objects.first()
+        values = build_preview_values(recipient=recipient, campaign=campaign, organization=org)
+        if not recipient_id:
+            values.pop("email", None)
+
+        rendered_subject, missing_sub = render_template(subject_text, values)
+        rendered_content, missing_cnt = render_template(content_text, values)
+        missing_values = sorted(list(set(missing_sub + missing_cnt)))
+
+        return Response({
+            "campaign_id": campaign.pk,
+            "template_id": ct.template_id,
+            "template_name": ct.template.name if ct.template else ct.template_name,
+            "language": ct.language.code,
+            "language_name": ct.language.name,
+            "channel_hint": channel_hint,
+            "subject": rendered_subject,
+            "content": rendered_content,
+            "missing_values": missing_values,
+            "is_snapshot": is_snapshot,
+        })

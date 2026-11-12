@@ -51,6 +51,7 @@ LOCAL_APPS = [
     "apps.audience",
     "apps.segments",
     "apps.campaigns",
+    "apps.templates",
 ]
 
 AUTH_USER_MODEL = "accounts.User"

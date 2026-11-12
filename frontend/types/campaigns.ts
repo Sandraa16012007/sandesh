@@ -34,6 +34,8 @@ export interface CampaignStatusLog {
 
 export interface CampaignLinkedTemplate {
   template_id: number;
+  template_name?: string;
+  channel_hint?: string;
   language: string;
   language_name: string;
   is_default: boolean;

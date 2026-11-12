@@ -54,3 +54,11 @@ class AuditAction:
     CAMPAIGN_TEMPLATE_LINK = "campaign.template_link"
     CAMPAIGN_TEMPLATE_UNLINK = "campaign.template_unlink"
 
+    # Template lifecycle events
+    TEMPLATE_CREATE = "template.create"
+    TEMPLATE_UPDATE = "template.update"
+    TEMPLATE_DELETE = "template.delete"
+    TEMPLATE_ACTIVATE = "template.activate"
+    TEMPLATE_DEACTIVATE = "template.deactivate"
+    TEMPLATE_DUPLICATE = "template.duplicate"
+

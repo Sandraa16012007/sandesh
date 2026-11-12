@@ -177,24 +177,19 @@ class CampaignDetailSerializer(serializers.ModelSerializer):
         ).count()
 
     def get_template_snapshot_status(self, obj: Campaign) -> str:
-        """
-        Explicitness for the Day 5 dependency.
-
-        ``captured``          - every linked template has a frozen snapshot
-        ``deferred_day_5``    - templates exist but snapshots are not built yet
-        ``not_applicable``    - no templates linked / campaign not approved yet
-        """
         templates = list(obj.linked_templates.all())
         if obj.status != CampaignStatus.APPROVED or not templates:
             return "not_applicable"
         if all(ct.snapshot_at is not None for ct in templates):
             return "captured"
-        return "deferred_day_5"
+        return "pending"
 
     def get_linked_templates(self, obj: Campaign) -> list[dict]:
         return [
             {
                 "template_id": ct.template_id,
+                "template_name": ct.template.name if ct.template else ct.template_name,
+                "channel_hint": ct.template.channel_hint if ct.template else ct.channel_hint_snapshot,
                 "language": ct.language.code,
                 "language_name": ct.language.name,
                 "is_default": ct.is_default,
@@ -202,7 +197,7 @@ class CampaignDetailSerializer(serializers.ModelSerializer):
                 "content_snapshot": ct.content_snapshot,
                 "snapshot_at": ct.snapshot_at,
             }
-            for ct in obj.linked_templates.select_related("language").all()
+            for ct in obj.linked_templates.select_related("language", "template").all()
         ]
 
 

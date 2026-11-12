@@ -17,6 +17,7 @@ import {
 } from "@/components/icons";
 import { Badge } from "@/components/ui/badge";
 import { useAppSelector } from "@/lib/store";
+import { hasPermission } from "@/lib/permissions";
 import { getCampaignActions } from "@/features/campaigns/actions";
 import {
   approveCampaignApi,
@@ -34,6 +35,7 @@ import {
   CAMPAIGN_STATUS_BADGE_VARIANT,
   TEMPLATE_REQUIRED_MESSAGE,
 } from "@/features/campaigns/constants";
+import { CampaignTemplatesTab } from "@/features/campaigns/components/campaign-templates-tab";
 
 type CampaignAction =
   | "submit"
@@ -101,6 +103,7 @@ export default function CampaignDetailPage() {
   const [action, setAction] = useState<CampaignAction>(null);
   const [reason, setReason] = useState("");
   const [serverError, setServerError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<"overview" | "templates">("overview");
 
   const permissions = useMemo(
     () => (campaign ? getCampaignActions(campaign, user) : null),
@@ -276,165 +279,149 @@ export default function CampaignDetailPage() {
                 </InlineAlert>
               )}
 
-              <div className="rounded-lg border border-[#E3E1F1] bg-white shadow-xs">
-                <div className="border-b border-[#E3E1F1]/70 p-5">
-                  <h2 className="text-base font-semibold tracking-tight text-[#0F1222]">
-                    Campaign information
-                  </h2>
-                </div>
-                <dl className="grid gap-5 p-5 sm:grid-cols-2 lg:grid-cols-3">
-                  <DetailRow label="Campaign code">{campaign.code}</DetailRow>
-                  <DetailRow label="Status">
-                    {campaign.status_display || campaign.status}
-                  </DetailRow>
-                  <DetailRow label="Category">
-                    {campaign.category_display}
-                  </DetailRow>
-                  <DetailRow label="Target segment">
-                    {campaign.segment_name}
-                  </DetailRow>
-                  <DetailRow label="Start">
-                    {formatDateTime(campaign.start_at)}
-                  </DetailRow>
-                  <DetailRow label="End">
-                    {formatDateTime(campaign.end_at)}
-                  </DetailRow>
-                  <DetailRow label="Submitted">
-                    {formatDateTime(campaign.submitted_at)}
-                  </DetailRow>
-                  <DetailRow label="Approved by">
-                    {campaign.approved_by_name}
-                  </DetailRow>
-                  <DetailRow label="Approved at">
-                    {formatDateTime(campaign.approved_at)}
-                  </DetailRow>
-                  <DetailRow label="Created by">
-                    {campaign.created_by_name}
-                  </DetailRow>
-                  <DetailRow label="Last updated">
-                    {formatDateTime(campaign.updated_at)}
-                  </DetailRow>
-                  <DetailRow label="Description">
-                    <span className="whitespace-pre-line">
-                      {campaign.description || "—"}
-                    </span>
-                  </DetailRow>
-                  <div className="sm:col-span-2 lg:col-span-3">
-                    <DetailRow label="Objectives">
-                      <span className="whitespace-pre-line">
-                        {campaign.objectives || "—"}
-                      </span>
-                    </DetailRow>
-                  </div>
-                </dl>
+              {/* Tabs Navigation */}
+              <div className="flex border-b border-[#E3E1F1]">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("overview")}
+                  className={`px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors ${
+                    activeTab === "overview"
+                      ? "border-[#6D4FD3] text-[#6D4FD3]"
+                      : "border-transparent text-[#5B607A] hover:text-[#0F1222]"
+                  }`}
+                >
+                  Overview
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("templates")}
+                  className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors ${
+                    activeTab === "templates"
+                      ? "border-[#6D4FD3] text-[#6D4FD3]"
+                      : "border-transparent text-[#5B607A] hover:text-[#0F1222]"
+                  }`}
+                >
+                  <span>Templates</span>
+                  <span className="rounded-full bg-[#F4F3FB] px-2 py-0.5 text-xs font-medium text-[#6D4FD3]">
+                    {campaign.linked_templates.length}
+                  </span>
+                </button>
               </div>
 
-              <div className="rounded-lg border border-[#E3E1F1] bg-white shadow-xs">
-                <div className="flex flex-col gap-1 border-b border-[#E3E1F1]/70 p-5 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
-                    <h2 className="text-base font-semibold tracking-tight text-[#0F1222]">
-                      Linked templates
-                    </h2>
-                    <p className="mt-1 text-xs text-[#5B607A]">
-                      Template authoring arrives in Day 5. This campaign can
-                      reference templates but cannot submit without one.
-                    </p>
-                  </div>
-                  {campaign.status === "DRAFT" && (
-                    <p className="text-[11px] font-semibold text-[#6D4FD3]">
-                      {campaign.linked_templates.length === 0
-                        ? TEMPLATE_REQUIRED_MESSAGE
-                        : `${campaign.linked_templates.length} linked`}
-                    </p>
-                  )}
-                </div>
-                {campaign.linked_templates.length === 0 ? (
-                  <div className="p-5">
-                    <InlineAlert tone="info" title="No templates linked">
-                      {TEMPLATE_REQUIRED_MESSAGE}
-                    </InlineAlert>
-                  </div>
-                ) : (
-                  <div className="divide-y divide-[#E3E1F1]/60">
-                    {campaign.linked_templates.map((template) => (
-                      <div
-                        key={`${template.template_id}-${template.language}`}
-                        className="flex flex-wrap items-center justify-between gap-2 p-4 sm:px-5"
-                      >
-                        <div>
-                          <p className="text-sm font-semibold text-[#0F1222]">
-                            Template #{template.template_id}
-                          </p>
-                          <p className="text-[11px] text-[#5B607A]">
-                            {template.language_name} ({template.language})
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {template.is_default && (
-                            <Badge variant="purple" size="sm">
-                              Default
-                            </Badge>
-                          )}
-                          <span className="text-[11px] text-[#5B607A]">
-                            {template.snapshot_at
-                              ? `Snapshot ${formatDateTime(template.snapshot_at)}`
-                              : "Snapshot pending (Day 5)"}
-                          </span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="rounded-lg border border-[#E3E1F1] bg-white shadow-xs">
-                <div className="border-b border-[#E3E1F1]/70 p-5">
-                  <h2 className="text-base font-semibold tracking-tight text-[#0F1222]">
-                    Status timeline
-                  </h2>
-                  <p className="mt-1 text-xs text-[#5B607A]">
-                    Every transition is recorded with actor, action, reason and
-                    timestamp (IST).
-                  </p>
-                </div>
-                {historyLoading && logs.length === 0 ? (
-                  <div className="flex items-center justify-center gap-2 p-8 text-xs text-[#5B607A]">
-                    <LoaderIcon size={16} className="animate-spin" />
-                    Loading timeline…
-                  </div>
-                ) : logs.length === 0 ? (
-                  <p className="p-5 text-sm text-[#5B607A]">
-                    No status changes recorded yet.
-                  </p>
-                ) : (
-                  <ol className="divide-y divide-[#E3E1F1]/60">
-                    {logs.map((log) => (
-                      <li
-                        key={log.id}
-                        className="flex flex-col gap-1 p-4 sm:flex-row sm:items-start sm:justify-between sm:px-5"
-                      >
-                        <div>
-                          <p className="text-sm font-semibold text-[#0F1222]">
-                            {log.action}
-                          </p>
-                          <p className="text-[11px] text-[#5B607A]">
-                            {log.actor_name || "System"} ·{" "}
-                            {log.from_status || "new"} → {log.to_status}
-                          </p>
-                          {log.note && (
-                            <p className="mt-1 text-xs text-[#5B607A]">
-                              Reason: {log.note}
-                            </p>
-                          )}
-                        </div>
-                        <span className="shrink-0 text-[11px] text-[#5B607A]">
-                          {formatDateTime(log.created_at)}
+              {activeTab === "overview" ? (
+                <>
+                  <div className="rounded-lg border border-[#E3E1F1] bg-white shadow-xs">
+                    <div className="border-b border-[#E3E1F1]/70 p-5">
+                      <h2 className="text-base font-semibold tracking-tight text-[#0F1222]">
+                        Campaign information
+                      </h2>
+                    </div>
+                    <dl className="grid gap-5 p-5 sm:grid-cols-2 lg:grid-cols-3">
+                      <DetailRow label="Campaign code">{campaign.code}</DetailRow>
+                      <DetailRow label="Status">
+                        {campaign.status_display || campaign.status}
+                      </DetailRow>
+                      <DetailRow label="Category">
+                        {campaign.category_display}
+                      </DetailRow>
+                      <DetailRow label="Target segment">
+                        {campaign.segment_name}
+                      </DetailRow>
+                      <DetailRow label="Start">
+                        {formatDateTime(campaign.start_at)}
+                      </DetailRow>
+                      <DetailRow label="End">
+                        {formatDateTime(campaign.end_at)}
+                      </DetailRow>
+                      <DetailRow label="Submitted">
+                        {formatDateTime(campaign.submitted_at)}
+                      </DetailRow>
+                      <DetailRow label="Approved by">
+                        {campaign.approved_by_name}
+                      </DetailRow>
+                      <DetailRow label="Approved at">
+                        {formatDateTime(campaign.approved_at)}
+                      </DetailRow>
+                      <DetailRow label="Created by">
+                        {campaign.created_by_name}
+                      </DetailRow>
+                      <DetailRow label="Last updated">
+                        {formatDateTime(campaign.updated_at)}
+                      </DetailRow>
+                      <DetailRow label="Description">
+                        <span className="whitespace-pre-line">
+                          {campaign.description || "—"}
                         </span>
-                      </li>
-                    ))}
-                  </ol>
-                )}
-              </div>
+                      </DetailRow>
+                      <div className="sm:col-span-2 lg:col-span-3">
+                        <DetailRow label="Objectives">
+                          <span className="whitespace-pre-line">
+                            {campaign.objectives || "—"}
+                          </span>
+                        </DetailRow>
+                      </div>
+                    </dl>
+                  </div>
+
+                  <div className="rounded-lg border border-[#E3E1F1] bg-white shadow-xs">
+                    <div className="border-b border-[#E3E1F1]/70 p-5">
+                      <h2 className="text-base font-semibold tracking-tight text-[#0F1222]">
+                        Status timeline
+                      </h2>
+                      <p className="mt-1 text-xs text-[#5B607A]">
+                        Every transition is recorded with actor, action, reason and
+                        timestamp (IST).
+                      </p>
+                    </div>
+                    {historyLoading && logs.length === 0 ? (
+                      <div className="flex items-center justify-center gap-2 p-8 text-xs text-[#5B607A]">
+                        <LoaderIcon size={16} className="animate-spin" />
+                        Loading timeline…
+                      </div>
+                    ) : logs.length === 0 ? (
+                      <p className="p-5 text-sm text-[#5B607A]">
+                        No status changes recorded yet.
+                      </p>
+                    ) : (
+                      <ol className="divide-y divide-[#E3E1F1]/60">
+                        {logs.map((log) => (
+                          <li
+                            key={log.id}
+                            className="flex flex-col gap-1 p-4 sm:flex-row sm:items-start sm:justify-between sm:px-5"
+                          >
+                            <div>
+                              <p className="text-sm font-semibold text-[#0F1222]">
+                                {log.action}
+                              </p>
+                              <p className="text-[11px] text-[#5B607A]">
+                                {log.actor_name || "System"} ·{" "}
+                                {log.from_status || "new"} → {log.to_status}
+                              </p>
+                              {log.note && (
+                                <p className="mt-1 text-xs text-[#5B607A]">
+                                  Reason: {log.note}
+                                </p>
+                              )}
+                            </div>
+                            <span className="shrink-0 text-[11px] text-[#5B607A]">
+                              {formatDateTime(log.created_at)}
+                            </span>
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <CampaignTemplatesTab
+                  campaign={campaign}
+                  canManage={Boolean(user && hasPermission(user, "campaigns.manage"))}
+                  onRefresh={() => {
+                    refresh();
+                    refreshHistory();
+                  }}
+                />
+              )}
 
               <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#E3E1F1] bg-white p-4 shadow-xs">
                 {permissions.canSubmit &&

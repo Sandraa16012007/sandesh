@@ -239,13 +239,7 @@ class CampaignStatusLog(models.Model):
 
 class CampaignTemplate(models.Model):
     """
-    Campaign <-> message template linkage (PRD 9.8, Day 5 integration point).
-
-    The ``template_id`` is deliberately a plain bigint (no FK) because the
-    ``message_templates`` module is Day 5 scope. Day 5 will replace this with a
-    PROTECT FK to ``message_templates.MessageTemplate``. This table is the
-    integration point that lets the submission guard require at least one linked
-    template without implementing the template module now.
+    Campaign <-> message template linkage (PRD 9.8, Day 5).
     """
 
     id = models.BigAutoField(primary_key=True)
@@ -255,10 +249,14 @@ class CampaignTemplate(models.Model):
         related_name="linked_templates",
         verbose_name=_("campaign"),
     )
-    template_id = models.PositiveBigIntegerField(
-        _("template id"),
-        help_text=_("Day 5: FK to message_templates.MessageTemplate (PROTECT)."),
+    template = models.ForeignKey(
+        "templates.MessageTemplate",
+        on_delete=models.PROTECT,
+        related_name="campaign_links",
+        verbose_name=_("template"),
     )
+    template_name = models.CharField(_("template name"), max_length=200, blank=True, default="")
+    channel_hint_snapshot = models.CharField(_("channel hint snapshot"), max_length=20, blank=True, default="")
     language = models.ForeignKey(
         "masters.Language",
         on_delete=models.PROTECT,
@@ -277,7 +275,7 @@ class CampaignTemplate(models.Model):
         verbose_name_plural = _("campaign templates")
         constraints = [
             models.UniqueConstraint(
-                fields=["campaign", "template_id"],
+                fields=["campaign", "template"],
                 name="uniq_campaign_template",
             ),
             models.UniqueConstraint(
