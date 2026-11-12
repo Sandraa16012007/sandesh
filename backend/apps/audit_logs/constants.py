@@ -41,3 +41,16 @@ class AuditAction:
     SEGMENT_DUPLICATE = "segment.duplicate"
     SEGMENT_RECOUNT = "segment.recount"
 
+    # Campaign lifecycle events
+    CAMPAIGN_CREATE = "campaign.create"
+    CAMPAIGN_UPDATE = "campaign.update"
+    CAMPAIGN_DELETE = "campaign.delete"
+    CAMPAIGN_SUBMIT = "campaign.submit"
+    CAMPAIGN_APPROVE = "campaign.approve"
+    CAMPAIGN_REJECT = "campaign.reject"
+    CAMPAIGN_REVERT = "campaign.revert"
+    CAMPAIGN_CANCEL = "campaign.cancel"
+    CAMPAIGN_STATUS_CHANGE = "campaign.status_change"
+    CAMPAIGN_TEMPLATE_LINK = "campaign.template_link"
+    CAMPAIGN_TEMPLATE_UNLINK = "campaign.template_unlink"
+

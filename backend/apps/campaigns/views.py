@@ -1,0 +1,352 @@
+"""
+Campaign API (PRD Sections 8.4, 8.5, 9.8, 10.10).
+
+Mounted at ``api/v1/campaigns`` without a trailing slash. Read actions require
+``campaigns.view``; write actions require ``campaigns.create`` or
+``campaigns.manage`` depending on the action and object ownership.
+
+Every successful status transition writes a CampaignStatusLog and an audit log
+entry (see apps.campaigns.services).
+"""
+from __future__ import annotations
+
+from django.db.models import Q
+from drf_spectacular.utils import OpenApiResponse, extend_schema
+from rest_framework import serializers, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.pagination import PageNumberPagination
+from rest_framework.response import Response
+
+from apps.accounts.permissions import (
+    HasCampaignsCreate,
+    HasCampaignsManage,
+    HasCampaignsView,
+)
+from .filters import CampaignFilter
+from .models import Campaign
+from .permissions import CanApproveCampaign, CanManageCampaign, CanSubmitCampaign
+from .serializers import (
+    CampaignDetailSerializer,
+    CampaignListSerializer,
+    CampaignStatusLogSerializer,
+    CampaignWriteSerializer,
+)
+from .services import (
+    approve_campaign,
+    cancel_campaign,
+    create_campaign,
+    delete_campaign,
+    link_template,
+    reject_campaign,
+    revert_campaign,
+    set_default_template,
+    submit_for_approval,
+    unlink_template,
+    update_campaign,
+)
+
+
+class CampaignPagination(PageNumberPagination):
+    page_size = 20
+    page_size_query_param = "page_size"
+    max_page_size = 100
+
+
+class CampaignViewSet(viewsets.GenericViewSet):
+    queryset = Campaign.objects.all().select_related("segment", "created_by")
+    pagination_class = CampaignPagination
+    filterset_class = CampaignFilter
+
+    def get_permissions(self):
+        if self.action in {"list", "retrieve", "history", "templates"}:
+            return [HasCampaignsView()]
+        if self.action in {"submit"}:
+            return [HasCampaignsCreate(), CanSubmitCampaign()]
+        if self.action in {
+            "approve",
+            "reject",
+            "revert_to_draft",
+            "cancel",
+            "link_template",
+            "set_default_template",
+            "unlink_template",
+        }:
+            return [HasCampaignsManage(), CanApproveCampaign()]
+        if self.action in {"create"}:
+            return [HasCampaignsCreate()]
+        if self.action in {"update", "partial_update", "destroy"}:
+            return [HasCampaignsCreate(), CanManageCampaign()]
+        return [HasCampaignsView()]
+
+    def get_serializer_class(self):
+        if self.action == "list":
+            return CampaignListSerializer
+        if self.action in {"create", "update", "partial_update"}:
+            return CampaignWriteSerializer
+        if self.action == "history":
+            return CampaignStatusLogSerializer
+        return CampaignDetailSerializer
+
+    # ------------------------------------------------------------------
+    # Read
+    # ------------------------------------------------------------------
+    @extend_schema(
+        summary="List campaigns",
+        description="Filters: `status`, `category`, `created_by`, `start_from`, `start_to`, `search`. Paginated.",
+        responses={200: CampaignListSerializer(many=True)},
+    )
+    def list(self, request):
+        queryset = self.filter_queryset(self.get_queryset())
+        search = (request.query_params.get("search") or "").strip()
+        if search:
+            queryset = queryset.filter(
+                Q(title__icontains=search) | Q(code__icontains=search)
+            )
+        queryset = queryset.order_by("-created_at", "-id")
+
+        paginator = self.pagination_class()
+        page = paginator.paginate_queryset(queryset, request)
+        serializer = CampaignListSerializer(
+            page, many=True, context={"request": request}
+        )
+        return paginator.get_paginated_response(serializer.data)
+
+    @extend_schema(
+        summary="Retrieve a campaign",
+        description="Detail with segment summary, linked templates and status timeline.",
+        responses={200: CampaignDetailSerializer},
+    )
+    def retrieve(self, request, pk=None):
+        campaign = self.get_object()
+        serializer = CampaignDetailSerializer(
+            campaign, context={"request": request}
+        )
+        return Response(serializer.data)
+
+    # ------------------------------------------------------------------
+    # Write
+    # ------------------------------------------------------------------
+    @extend_schema(
+        summary="Create a campaign as DRAFT",
+        description="Creates a draft campaign with an auto-generated `CMP-YYYY-NNNNN` code.",
+        request=CampaignWriteSerializer,
+        responses={201: CampaignDetailSerializer},
+    )
+    def create(self, request):
+        serializer = CampaignWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        campaign = create_campaign(
+            serializer.validated_data, actor=request.user, request=request
+        )
+        return Response(
+            CampaignDetailSerializer(campaign, context={"request": request}).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+    def update(self, request, pk=None):
+        return self._update(request, pk, partial=False)
+
+    def partial_update(self, request, pk=None):
+        return self._update(request, pk, partial=True)
+
+    def _update(self, request, pk, *, partial: bool):
+        campaign = self.get_object()
+        serializer = CampaignWriteSerializer(
+            campaign, data=request.data, partial=partial
+        )
+        serializer.is_valid(raise_exception=True)
+        campaign = update_campaign(
+            campaign, serializer.validated_data, actor=request.user, request=request
+        )
+        return Response(
+            CampaignDetailSerializer(campaign, context={"request": request}).data
+        )
+
+    @extend_schema(
+        summary="Delete a campaign",
+        description="Draft only.",
+        responses={204: OpenApiResponse(description="Deleted.")},
+    )
+    def destroy(self, request, pk=None):
+        campaign = self.get_object()
+        delete_campaign(campaign, actor=request.user, request=request)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    # ------------------------------------------------------------------
+    # Status machine actions
+    # ------------------------------------------------------------------
+    @extend_schema(
+        summary="Submit for approval",
+        description="DRAFT -> PENDING_APPROVAL. Requires title, category, objectives, active segment, dates, future start, and >=1 linked template.",
+        responses={200: CampaignDetailSerializer, 409: OpenApiResponse(description="invalid_transition")},
+    )
+    @action(detail=True, methods=["post"], url_path="submit")
+    def submit(self, request, pk=None):
+        campaign = self.get_object()
+        campaign = submit_for_approval(campaign, actor=request.user, request=request)
+        return Response(
+            CampaignDetailSerializer(campaign, context={"request": request}).data
+        )
+
+    @extend_schema(
+        summary="Approve",
+        description="PENDING_APPROVAL -> APPROVED. Takes audience_count_snapshot.",
+        responses={200: CampaignDetailSerializer, 409: OpenApiResponse(description="invalid_transition")},
+    )
+    @action(detail=True, methods=["post"], url_path="approve")
+    def approve(self, request, pk=None):
+        campaign = self.get_object()
+        campaign = approve_campaign(campaign, actor=request.user, request=request)
+        return Response(
+            CampaignDetailSerializer(campaign, context={"request": request}).data
+        )
+
+    @extend_schema(
+        summary="Reject / send back to draft",
+        description="PENDING_APPROVAL -> DRAFT. Reason required.",
+        request=serializers.Serializer,
+        responses={200: CampaignDetailSerializer, 409: OpenApiResponse(description="invalid_transition")},
+    )
+    @action(detail=True, methods=["post"], url_path="reject")
+    def reject(self, request, pk=None):
+        campaign = self.get_object()
+        reason = (request.data.get("reason") or "").strip()
+        campaign = reject_campaign(campaign, reason=reason, actor=request.user, request=request)
+        return Response(
+            CampaignDetailSerializer(campaign, context={"request": request}).data
+        )
+
+    @extend_schema(
+        summary="Revert to draft",
+        description="APPROVED -> DRAFT. Reason required; clears snapshots.",
+        request=serializers.Serializer,
+        responses={200: CampaignDetailSerializer, 409: OpenApiResponse(description="invalid_transition")},
+    )
+    @action(detail=True, methods=["post"], url_path="revert-to-draft")
+    def revert_to_draft(self, request, pk=None):
+        campaign = self.get_object()
+        reason = (request.data.get("reason") or "").strip()
+        campaign = revert_campaign(campaign, reason=reason, actor=request.user, request=request)
+        return Response(
+            CampaignDetailSerializer(campaign, context={"request": request}).data
+        )
+
+    @extend_schema(
+        summary="Cancel",
+        description="DRAFT/PENDING_APPROVAL/APPROVED -> CANCELLED. Reason required.",
+        request=serializers.Serializer,
+        responses={200: CampaignDetailSerializer, 409: OpenApiResponse(description="invalid_transition")},
+    )
+    @action(detail=True, methods=["post"], url_path="cancel")
+    def cancel(self, request, pk=None):
+        campaign = self.get_object()
+        reason = (request.data.get("reason") or "").strip()
+        campaign = cancel_campaign(campaign, reason=reason, actor=request.user, request=request)
+        return Response(
+            CampaignDetailSerializer(campaign, context={"request": request}).data
+        )
+
+    # ------------------------------------------------------------------
+    # History / templates
+    # ------------------------------------------------------------------
+    @extend_schema(
+        summary="Campaign status history",
+        description="Status timeline with actor, action, reason and timestamp.",
+        responses={200: CampaignStatusLogSerializer(many=True)},
+    )
+    @action(detail=True, methods=["get"], url_path="history")
+    def history(self, request, pk=None):
+        campaign = self.get_object()
+        logs = campaign.status_logs.select_related("actor").order_by("-created_at")
+        paginator = self.pagination_class()
+        page = paginator.paginate_queryset(logs, request)
+        serializer = CampaignStatusLogSerializer(page, many=True, context={"request": request})
+        return paginator.get_paginated_response(serializer.data)
+
+    @extend_schema(
+        summary="Linked templates",
+        description="Templates linked to this campaign (integration point; Day 5 wires message_templates FK).",
+        responses={200: OpenApiResponse(description="List of linked templates.")},
+    )
+    @action(detail=True, methods=["get"], url_path="templates")
+    def templates(self, request, pk=None):
+        campaign = self.get_object()
+        data = CampaignDetailSerializer(campaign, context={"request": request}).data.get(
+            "linked_templates", []
+        )
+        return Response(data)
+
+    @extend_schema(
+        summary="Link a template",
+        description="`{template_id, language, is_default?}`; draft only.",
+        responses={201: OpenApiResponse(description="Linked.")},
+    )
+    @action(detail=True, methods=["post"], url_path="templates")
+    def link_template(self, request, pk=None):
+        campaign = self.get_object()
+        template_id = request.data.get("template_id")
+        language = request.data.get("language")
+        is_default = bool(request.data.get("is_default", False))
+        try:
+            template_id = int(template_id)
+        except (TypeError, ValueError):
+            template_id = None
+        if not template_id or not language:
+            return Response(
+                {
+                    "error": {
+                        "code": "validation_error",
+                        "message": "template_id and language are required.",
+                        "details": {},
+                    }
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        ct = link_template(
+            campaign,
+            template_id=template_id,
+            language_id=language,
+            is_default=is_default,
+            actor=request.user,
+            request=request,
+        )
+        return Response(
+            {
+                "template_id": ct.template_id,
+                "language": ct.language.code,
+                "is_default": ct.is_default,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+    @extend_schema(
+        summary="Set default template",
+        description="`{is_default: true}`; draft only.",
+    )
+    @action(detail=True, methods=["patch"], url_path="templates/(?P<template_id>[^/.]+)")
+    def set_default_template(self, request, pk=None, template_id=None):
+        campaign = self.get_object()
+        ct = set_default_template(
+            campaign,
+            int(template_id),
+            actor=request.user,
+            request=request,
+        )
+        return Response(
+            {
+                "template_id": ct.template_id,
+                "language": ct.language.code,
+                "is_default": ct.is_default,
+            }
+        )
+
+    @extend_schema(
+        summary="Unlink a template",
+        description="Draft only.",
+        responses={204: OpenApiResponse(description="Unlinked.")},
+    )
+    @action(detail=True, methods=["delete"], url_path="templates/(?P<template_id>[^/.]+)")
+    def unlink_template(self, request, pk=None, template_id=None):
+        campaign = self.get_object()
+        unlink_template(campaign, int(template_id), actor=request.user, request=request)
+        return Response(status=status.HTTP_204_NO_CONTENT)

@@ -50,6 +50,7 @@ LOCAL_APPS = [
     "apps.masters",
     "apps.audience",
     "apps.segments",
+    "apps.campaigns",
 ]
 
 AUTH_USER_MODEL = "accounts.User"

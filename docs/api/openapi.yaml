@@ -742,6 +742,539 @@ paths:
       responses:
         '200':
           description: Password successfully set
+  /api/v1/campaigns:
+    get:
+      operationId: campaigns_list
+      description: 'Filters: `status`, `category`, `created_by`, `start_from`, `start_to`,
+        `search`. Paginated.'
+      summary: List campaigns
+      parameters:
+      - in: query
+        name: category
+        schema:
+          type: string
+      - in: query
+        name: created_by
+        schema:
+          type: integer
+      - in: query
+        name: end_from
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: end_to
+        schema:
+          type: string
+          format: date-time
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      - in: query
+        name: start_from
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: start_to
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: status
+        schema:
+          type: string
+      tags:
+      - campaigns
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCampaignListList'
+          description: ''
+    post:
+      operationId: campaigns_create
+      description: Creates a draft campaign with an auto-generated `CMP-YYYY-NNNNN`
+        code.
+      summary: Create a campaign as DRAFT
+      tags:
+      - campaigns
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CampaignWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CampaignWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CampaignWriteRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignDetail'
+          description: ''
+  /api/v1/campaigns/{id}:
+    get:
+      operationId: campaigns_retrieve
+      description: Detail with segment summary, linked templates and status timeline.
+      summary: Retrieve a campaign
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignDetail'
+          description: ''
+    put:
+      operationId: campaigns_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CampaignWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CampaignWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CampaignWriteRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignWrite'
+          description: ''
+    patch:
+      operationId: campaigns_partial_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedCampaignWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedCampaignWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedCampaignWriteRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignWrite'
+          description: ''
+    delete:
+      operationId: campaigns_destroy
+      description: Draft only.
+      summary: Delete a campaign
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: Deleted.
+  /api/v1/campaigns/{id}/approve:
+    post:
+      operationId: campaigns_approve_create
+      description: PENDING_APPROVAL -> APPROVED. Takes audience_count_snapshot.
+      summary: Approve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CampaignDetailRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CampaignDetailRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CampaignDetailRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignDetail'
+          description: ''
+        '409':
+          description: invalid_transition
+  /api/v1/campaigns/{id}/cancel:
+    post:
+      operationId: campaigns_cancel_create
+      description: DRAFT/PENDING_APPROVAL/APPROVED -> CANCELLED. Reason required.
+      summary: Cancel
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignDetail'
+          description: ''
+        '409':
+          description: invalid_transition
+  /api/v1/campaigns/{id}/history:
+    get:
+      operationId: campaigns_history_list
+      description: Status timeline with actor, action, reason and timestamp.
+      summary: Campaign status history
+      parameters:
+      - in: query
+        name: category
+        schema:
+          type: string
+      - in: query
+        name: created_by
+        schema:
+          type: integer
+      - in: query
+        name: end_from
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: end_to
+        schema:
+          type: string
+          format: date-time
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      - in: query
+        name: start_from
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: start_to
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: status
+        schema:
+          type: string
+      tags:
+      - campaigns
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCampaignStatusLogList'
+          description: ''
+  /api/v1/campaigns/{id}/reject:
+    post:
+      operationId: campaigns_reject_create
+      description: PENDING_APPROVAL -> DRAFT. Reason required.
+      summary: Reject / send back to draft
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignDetail'
+          description: ''
+        '409':
+          description: invalid_transition
+  /api/v1/campaigns/{id}/revert-to-draft:
+    post:
+      operationId: campaigns_revert_to_draft_create
+      description: APPROVED -> DRAFT. Reason required; clears snapshots.
+      summary: Revert to draft
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignDetail'
+          description: ''
+        '409':
+          description: invalid_transition
+  /api/v1/campaigns/{id}/submit:
+    post:
+      operationId: campaigns_submit_create
+      description: DRAFT -> PENDING_APPROVAL. Requires title, category, objectives,
+        active segment, dates, future start, and >=1 linked template.
+      summary: Submit for approval
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CampaignDetailRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CampaignDetailRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CampaignDetailRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignDetail'
+          description: ''
+        '409':
+          description: invalid_transition
+  /api/v1/campaigns/{id}/templates:
+    get:
+      operationId: campaigns_templates_retrieve
+      description: Templates linked to this campaign (integration point; Day 5 wires
+        message_templates FK).
+      summary: Linked templates
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          description: List of linked templates.
+    post:
+      operationId: campaigns_templates_create
+      description: '`{template_id, language, is_default?}`; draft only.'
+      summary: Link a template
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CampaignDetailRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CampaignDetailRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CampaignDetailRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          description: Linked.
+  /api/v1/campaigns/{id}/templates/{template_id}:
+    patch:
+      operationId: campaigns_templates_partial_update
+      description: '`{is_default: true}`; draft only.'
+      summary: Set default template
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: template_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedCampaignDetailRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedCampaignDetailRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedCampaignDetailRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignDetail'
+          description: ''
+    delete:
+      operationId: campaigns_templates_destroy
+      description: Draft only.
+      summary: Unlink a template
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: template_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: Unlinked.
   /api/v1/dashboard/summary/:
     get:
       operationId: dashboard_summary_retrieve
@@ -1957,6 +2490,376 @@ components:
       required:
       - ids
       - is_active
+    CampaignDetail:
+      type: object
+      description: Full representation used by GET /campaigns/{id}.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        code:
+          type: string
+          readOnly: true
+          title: Campaign code
+          description: Auto-generated in the format CMP-YYYY-NNNNN.
+        title:
+          type: string
+          maxLength: 200
+        description:
+          type: string
+        category:
+          $ref: '#/components/schemas/CategoryEnum'
+        category_display:
+          type: string
+          readOnly: true
+        objectives:
+          type: string
+          description: Required to submit for approval. Max 2,000 characters.
+        segment:
+          type: integer
+          nullable: true
+          title: Target segment
+          description: Required to submit. Must be an active segment.
+        segment_name:
+          type: string
+          readOnly: true
+        segment_live_count:
+          type: integer
+          nullable: true
+          description: Live eligible member count for the target segment (detail view).
+          readOnly: true
+        start_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Required to submit. Must be in the future at submission.
+        end_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Required to submit. Must be after start_at.
+        status:
+          allOf:
+          - $ref: '#/components/schemas/Status7b5Enum'
+          readOnly: true
+        status_display:
+          type: string
+          readOnly: true
+        submitted_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        approved_by:
+          type: integer
+          readOnly: true
+          nullable: true
+        approved_by_name:
+          type: string
+          readOnly: true
+        approved_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        status_reason:
+          type: string
+          description: Last reject / revert / cancel reason.
+        audience_count_snapshot:
+          type: integer
+          readOnly: true
+          nullable: true
+          description: Captured segment count at approval.
+        linked_templates:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+          readOnly: true
+        template_snapshot_status:
+          type: string
+          description: |-
+            Explicitness for the Day 5 dependency.
+
+            ``captured``          - every linked template has a frozen snapshot
+            ``deferred_day_5``    - templates exist but snapshots are not built yet
+            ``not_applicable``    - no templates linked / campaign not approved yet
+          readOnly: true
+        status_logs:
+          type: array
+          items:
+            $ref: '#/components/schemas/CampaignStatusLog'
+          readOnly: true
+        created_by:
+          type: integer
+          nullable: true
+        created_by_name:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - approved_at
+      - approved_by
+      - approved_by_name
+      - audience_count_snapshot
+      - category
+      - category_display
+      - code
+      - created_at
+      - created_by_name
+      - id
+      - linked_templates
+      - segment_live_count
+      - segment_name
+      - status
+      - status_display
+      - status_logs
+      - submitted_at
+      - template_snapshot_status
+      - title
+      - updated_at
+    CampaignDetailRequest:
+      type: object
+      description: Full representation used by GET /campaigns/{id}.
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+        category:
+          $ref: '#/components/schemas/CategoryEnum'
+        objectives:
+          type: string
+          description: Required to submit for approval. Max 2,000 characters.
+        segment:
+          type: integer
+          nullable: true
+          title: Target segment
+          description: Required to submit. Must be an active segment.
+        start_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Required to submit. Must be in the future at submission.
+        end_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Required to submit. Must be after start_at.
+        status_reason:
+          type: string
+          description: Last reject / revert / cancel reason.
+        created_by:
+          type: integer
+          nullable: true
+      required:
+      - category
+      - title
+    CampaignList:
+      type: object
+      description: Compact representation used by GET /campaigns.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        code:
+          type: string
+          title: Campaign code
+          description: Auto-generated in the format CMP-YYYY-NNNNN.
+          maxLength: 20
+        title:
+          type: string
+          maxLength: 200
+        category:
+          $ref: '#/components/schemas/CategoryEnum'
+        category_display:
+          type: string
+          readOnly: true
+        segment:
+          type: integer
+          nullable: true
+          title: Target segment
+          description: Required to submit. Must be an active segment.
+        segment_name:
+          type: string
+          readOnly: true
+        start_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Required to submit. Must be in the future at submission.
+        end_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Required to submit. Must be after start_at.
+        status:
+          $ref: '#/components/schemas/Status7b5Enum'
+        status_display:
+          type: string
+          readOnly: true
+        created_by:
+          type: integer
+          nullable: true
+        created_by_name:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - category
+      - category_display
+      - code
+      - created_at
+      - created_by_name
+      - id
+      - segment_name
+      - status_display
+      - title
+      - updated_at
+    CampaignStatusLog:
+      type: object
+      description: Status timeline entry (actor, derived action, reason, timestamp).
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        from_status:
+          type: string
+          maxLength: 20
+        to_status:
+          type: string
+          maxLength: 20
+        action:
+          type: string
+          description: Human-readable action derived from the transition (PRD 9.8).
+          readOnly: true
+        actor:
+          type: integer
+          nullable: true
+        actor_name:
+          type: string
+          readOnly: true
+        note:
+          type: string
+          title: Note / reason
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - action
+      - actor_name
+      - created_at
+      - id
+      - to_status
+    CampaignStatusLogRequest:
+      type: object
+      description: Status timeline entry (actor, derived action, reason, timestamp).
+      properties:
+        from_status:
+          type: string
+          maxLength: 20
+        to_status:
+          type: string
+          minLength: 1
+          maxLength: 20
+        actor:
+          type: integer
+          nullable: true
+        note:
+          type: string
+          title: Note / reason
+      required:
+      - to_status
+    CampaignWrite:
+      type: object
+      description: Create/update payload for a campaign (PRD 10.10 create/update body).
+      properties:
+        title:
+          type: string
+          maxLength: 200
+        description:
+          type: string
+          default: ''
+        category:
+          $ref: '#/components/schemas/CategoryEnum'
+        objectives:
+          type: string
+          default: ''
+        segment:
+          type: integer
+          nullable: true
+        start_at:
+          type: string
+          format: date-time
+          nullable: true
+        end_at:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+      - category
+      - title
+    CampaignWriteRequest:
+      type: object
+      description: Create/update payload for a campaign (PRD 10.10 create/update body).
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+          default: ''
+        category:
+          $ref: '#/components/schemas/CategoryEnum'
+        objectives:
+          type: string
+          default: ''
+        segment:
+          type: integer
+          nullable: true
+        start_at:
+          type: string
+          format: date-time
+          nullable: true
+        end_at:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+      - category
+      - title
+    CategoryEnum:
+      enum:
+      - PUBLIC_AWARENESS
+      - HEALTH_AWARENESS
+      - EMERGENCY_ALERT
+      - EDUCATIONAL_NOTIFICATION
+      - ORGANIZATIONAL_ANNOUNCEMENT
+      type: string
+      description: |-
+        * `PUBLIC_AWARENESS` - Public Awareness
+        * `HEALTH_AWARENESS` - Health Awareness
+        * `EMERGENCY_ALERT` - Emergency Alert
+        * `EDUCATIONAL_NOTIFICATION` - Educational Notification
+        * `ORGANIZATIONAL_ANNOUNCEMENT` - Organizational Announcement
     ChangePasswordRequest:
       type: object
       description: Serializer for authenticated user password change (POST /api/v1/auth/change-password).
@@ -2388,6 +3291,52 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AudienceMemberList'
+    PaginatedCampaignListList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/CampaignList'
+    PaginatedCampaignStatusLogList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/CampaignStatusLog'
     PaginatedImportJobList:
       type: object
       required:
@@ -2530,6 +3479,69 @@ components:
           type: string
           maxLength: 200
         consent_recorded_at:
+          type: string
+          format: date-time
+          nullable: true
+    PatchedCampaignDetailRequest:
+      type: object
+      description: Full representation used by GET /campaigns/{id}.
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+        category:
+          $ref: '#/components/schemas/CategoryEnum'
+        objectives:
+          type: string
+          description: Required to submit for approval. Max 2,000 characters.
+        segment:
+          type: integer
+          nullable: true
+          title: Target segment
+          description: Required to submit. Must be an active segment.
+        start_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Required to submit. Must be in the future at submission.
+        end_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Required to submit. Must be after start_at.
+        status_reason:
+          type: string
+          description: Last reject / revert / cancel reason.
+        created_by:
+          type: integer
+          nullable: true
+    PatchedCampaignWriteRequest:
+      type: object
+      description: Create/update payload for a campaign (PRD 10.10 create/update body).
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+          default: ''
+        category:
+          $ref: '#/components/schemas/CategoryEnum'
+        objectives:
+          type: string
+          default: ''
+        segment:
+          type: integer
+          nullable: true
+        start_at:
+          type: string
+          format: date-time
+          nullable: true
+        end_at:
           type: string
           format: date-time
           nullable: true
@@ -2912,6 +3924,24 @@ components:
       - code
       - id
       - name
+    Status7b5Enum:
+      enum:
+      - DRAFT
+      - PENDING_APPROVAL
+      - APPROVED
+      - SCHEDULED
+      - ACTIVE
+      - COMPLETED
+      - CANCELLED
+      type: string
+      description: |-
+        * `DRAFT` - Draft
+        * `PENDING_APPROVAL` - Pending Approval
+        * `APPROVED` - Approved
+        * `SCHEDULED` - Scheduled
+        * `ACTIVE` - Active
+        * `COMPLETED` - Completed
+        * `CANCELLED` - Cancelled
     TypeEnum:
       enum:
       - STATE

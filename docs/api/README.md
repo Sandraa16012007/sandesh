@@ -131,6 +131,31 @@ delete requires `audience.delete` and the Admin role. See
 | `GET` | `/api/v1/meta/languages`, `/states`, `/districts?state=`, `/occupations` | Dependent master data |
 | `GET` | `/api/v1/departments` | Organization departments |
 
+### 4.5 Campaigns (`/api/v1/campaigns`)
+*Read endpoints require `campaigns.view`; create/edit require
+`campaigns.create` plus ownership; approve/reject/transition/template actions
+require `campaigns.manage`. See [`campaigns.md`](campaigns.md) for the full
+lifecycle, payloads, filters, and error codes.*
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/v1/campaigns` | Paginated list with `status`, `category`, `created_by`, `start_from`/`start_to`, `end_from`/`end_to`, and `search` |
+| `POST` | `/api/v1/campaigns` | Create a `DRAFT` with an auto-generated `CMP-YYYY-NNNNN` code |
+| `GET` | `/api/v1/campaigns/{id}` | Detail with segment live count, linked templates, snapshot status, and status timeline |
+| `PUT` / `PATCH` | `/api/v1/campaigns/{id}` | Draft-only update |
+| `DELETE` | `/api/v1/campaigns/{id}` | Draft-only delete |
+| `POST` | `/api/v1/campaigns/{id}/submit` | `DRAFT → PENDING_APPROVAL` (full submit guard) |
+| `POST` | `/api/v1/campaigns/{id}/approve` | `PENDING_APPROVAL → APPROVED`, freezes audience snapshot |
+| `POST` | `/api/v1/campaigns/{id}/reject` | `PENDING_APPROVAL → DRAFT`; `reason` required |
+| `POST` | `/api/v1/campaigns/{id}/revert-to-draft` | `APPROVED → DRAFT`; `reason` required |
+| `POST` | `/api/v1/campaigns/{id}/cancel` | `DRAFT`/`PENDING_APPROVAL`/`APPROVED → CANCELLED`; `reason` required |
+| `GET` | `/api/v1/campaigns/{id}/history` | Paginated status timeline (actor/action/reason/timestamp) |
+| `GET` / `POST` | `/api/v1/campaigns/{id}/templates` | List or link a message template (Day 5 integration point) |
+| `PATCH` / `DELETE` | `/api/v1/campaigns/{id}/templates/{template_id}` | Set default or unlink (draft only) |
+
+Invalid transitions return **409 `invalid_transition`**. Template snapshots are
+explicitly deferred to Day 5 and reported via `template_snapshot_status`.
+
 ---
 
 ## 5. Initial Administrator Bootstrap

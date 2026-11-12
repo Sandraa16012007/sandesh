@@ -70,14 +70,14 @@ export function MultiSelect({
     };
     document.addEventListener("mousedown", handleMousedown);
     return () => document.removeEventListener("mousedown", handleMousedown);
-  }, []);
+  }, [menuRef, inputRef]);
 
   const toggleOption = useCallback(
     (optionValue: string) => {
       if (valueSet.has(optionValue)) {
         onChange(value.filter((v) => v !== optionValue));
       } else {
-        onChange([...value, optionValue]);
+        onChange([...value, optionValue] as string[]);
       }
     },
     [value, valueSet, onChange]
@@ -153,7 +153,6 @@ export function MultiSelect({
               setIsOpen(true);
             }}
             onFocus={() => setIsOpen(true)}
-            onBlur={() => setIsOpen(false)}
             disabled={disabled}
             placeholder={placeholder}
             aria-label={label}
@@ -194,6 +193,11 @@ export function MultiSelect({
                     <li key={option.value}>
                       <button
                         type="button"
+                        onMouseDown={(e) => {
+                          // Keep focus on the input so selecting an option does
+                          // not close the dropdown before onClick fires.
+                          e.preventDefault();
+                        }}
                         onClick={(e) => {
                           e.preventDefault();
                           e.stopPropagation();

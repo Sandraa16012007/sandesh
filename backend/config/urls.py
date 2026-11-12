@@ -35,5 +35,6 @@ urlpatterns = [
     path("api/v1/", include("apps.organizations.urls", namespace="organizations")),
     re_path(r"^api/v1/audience", include("apps.audience.urls", namespace="audience")),
     re_path(r"^api/v1/segments", include("apps.segments.urls", namespace="segments")),
+    re_path(r"^api/v1/campaigns", include("apps.campaigns.urls", namespace="campaigns")),
 ]
 

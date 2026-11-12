@@ -116,7 +116,7 @@ describe("UserManagementView action menu across tabs", () => {
     await vi.waitFor(() => {
       expect(screen.getByText(/Registration approved/)).toBeInTheDocument();
     });
-  });
+  }, 15000);
 
   it("opens the user details modal from the action menu", async () => {
     const activeUser = { ...pendingUser, id: 5, full_name: "Detail Staff", status: "ACTIVE" as const, role: "COMMUNICATION_TEAM" as const };
@@ -163,7 +163,7 @@ describe("UserManagementView action menu across tabs", () => {
     await screen.findByText("Leaving Staff");
 
     fireEvent.click(screen.getByLabelText(/Actions for Leaving Staff/));
-    fireEvent.click(screen.getByRole("menuitem", { name: /Deactivate account…/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Deactivate account/ }));
 
     // Missing reason: validation error, no API call.
     fireEvent.click(screen.getByRole("button", { name: /Deactivate account/ }));

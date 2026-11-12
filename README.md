@@ -405,6 +405,84 @@ docker compose exec backend python manage.py create_initial_admin
 
 ---
 
+## Campaign Management Module (Day 4, Hours 5–7; PRD Sections 8.5, 9.8, 10.10)
+
+- **Data model (`apps.campaigns`)**:
+  - `Campaign` stores an auto-generated `CMP-YYYY-NNNNN` code, title,
+    description, PRD category, objectives, target `segment` (nullable, active
+    segments only), `start_at`/`end_at` (UTC storage), status, submission and
+    approval metadata, `audience_count_snapshot`, `status_reason`, and
+    creator/updater timestamps.
+  - `CampaignStatusLog` is the append-only status timeline
+    (`from_status`, `to_status`, `actor`, `note`, `created_at`). The API derives
+    a human-readable `action` from the transition.
+  - `CampaignTemplate` links a campaign to a message template per language with
+    default flag and snapshot fields. `template_id` is a plain bigint
+    integration placeholder until the Day 5 template module lands; snapshots
+    are therefore **explicitly deferred**, not silently skipped.
+  - Code generation uses a locked `CampaignCodeSequence` row per year
+    (`select_for_update` + `IntegrityError` retry), so concurrent creation cannot
+    produce duplicate codes. No `count()`-based allocation is used.
+- **Status machine (exact PRD lifecycle)**:
+
+  | From | Action | To | Reason |
+  |---|---|---|---|
+  | `DRAFT` | submit | `PENDING_APPROVAL` | — |
+  | `PENDING_APPROVAL` | approve | `APPROVED` | — |
+  | `PENDING_APPROVAL` | reject | `DRAFT` | required |
+  | `APPROVED` | revert-to-draft | `DRAFT` | required; clears snapshots |
+  | `DRAFT` / `PENDING_APPROVAL` / `APPROVED` | cancel | `CANCELLED` | required |
+
+  `CANCELLED` and `COMPLETED` are terminal. Invalid transitions return
+  **HTTP 409** with error code `invalid_transition`. There is no
+  `SCHEDULED`/`ACTIVE` lifecycle in this milestone.
+- **Submit guard**: target segment must exist and be active; `start_at` and
+  `end_at` must be valid with a future start; objectives are required; at least
+  one message template must be linked. When no template is linked the API
+  returns the actionable message
+  “Add at least one message template before submitting this campaign for
+  approval.”
+- **Approval**: transitions to `APPROVED`, records approver/time, and freezes
+  `audience_count_snapshot` from the segment's live eligible count. Template
+  snapshots are reported as `template_snapshot_status`:
+  `captured`, `deferred_day_5`, or `not_applicable`.
+- **Permissions**: read actions require `campaigns.view` (all roles);
+  create/edit/delete require `campaigns.create` plus ownership (ADMIN or the
+  creating CAMPAIGN_MANAGER); submit requires `campaigns.create`; approve,
+  reject, revert, cancel, and template linking require `campaigns.manage`
+  (ADMIN/CAMPAIGN_MANAGER approvers). Communication Team is read-only.
+- **Endpoints (mounted at `/api/v1/campaigns` without a trailing slash)**:
+  - `GET /api/v1/campaigns` — paginated list with `status`, `category`,
+    `created_by`, `start_from`/`start_to` (and `end_from`/`end_to`) filters plus
+    server-side `search` on title/code; `page_size` up to 100.
+  - `POST /api/v1/campaigns` — create as `DRAFT`.
+  - `GET /api/v1/campaigns/{id}` — detail with segment live count, linked
+    templates, snapshot status, and status timeline.
+  - `PUT/PATCH /api/v1/campaigns/{id}` — draft-only edit.
+  - `DELETE /api/v1/campaigns/{id}` — draft-only delete.
+  - `POST /api/v1/campaigns/{id}/submit|approve|reject|revert-to-draft|cancel`
+    — status transitions; reject/revert/cancel require `{reason}`.
+  - `GET /api/v1/campaigns/{id}/history` — paginated status timeline.
+  - `GET/POST /api/v1/campaigns/{id}/templates` and
+    `PATCH/DELETE /api/v1/campaigns/{id}/templates/{template_id}` — link,
+    set-default, unlink (draft only).
+- **Frontend routes**:
+  - `/campaigns` — filterable/paginated list with status/category/creator/date
+    filters, search, and role-aware actions.
+  - `/campaigns/new` — create form with segment selector, IST date/time inputs,
+    validation, and success/error states.
+  - `/campaigns/[id]` — detail with live segment count, linked templates,
+    status timeline (actor/action/reason/timestamp), and role-aware
+    submit/approve/reject/revert/cancel dialogs.
+  - `/campaigns/[id]/edit` — draft-only edit form.
+  - All date/time values are stored in UTC and rendered in IST; the UI follows
+    the SANDESH purple/navy design system and is responsive down to 360 px.
+- **Known dependency**: template creation/selection remains a Day 5 deliverable.
+  The campaign UI and API expose the link endpoints and clearly surface the
+  deferred snapshot state until then.
+
+---
+
 ## API Documentation & Tools (Day 2)
 
 - **Interactive Swagger UI**: [http://localhost:8000/api/docs/](http://localhost:8000/api/docs/)
@@ -424,7 +502,7 @@ Comprehensive automated testing covering PRD Day 1 and Day 2 specifications:
 docker compose exec backend pytest -v
 ```
 
-- **Total Backend Tests**: **320 passing tests, 0 failures**
+- **Total Backend Tests**: **369 passing tests, 0 failures**
   - `apps/accounts/tests/test_auth.py`: 17 tests (registration, login, refresh, logout, token cookies)
   - `apps/accounts/tests/test_models.py`: 9 tests (user model, constraints, role statuses)
   - `apps/accounts/tests/test_permissions.py`: 96 tests (permission codes × roles × anonymous, masking, dynamic role changes)
@@ -436,10 +514,11 @@ docker compose exec backend pytest -v
     - The acceptance test imports 10,000 rows (9,700 created, 100 duplicates, 200 errors) and measured **8.98s** in the local Docker stack — well under the 60s PRD target.
   - `apps/core/tests/`: 9 tests (health checks, database/redis checks, celery worker verification, dashboard summary)
   - `apps/segments/tests/test_segments.py`: 47 tests (rules validator, query builder, AND/OR semantics, empty rules, age/leap-year boundaries, sub-departments, mandatory eligibility, channel reach, preview, CRUD, archive, duplicate, roles, masking)
+  - `apps/campaigns/tests/test_campaigns.py`: 49 tests (code uniqueness and concurrent-allocation strategy, CRUD, draft-only edit/delete, filters/search/pagination, active vs archived segments, date/timezone handling, every valid/invalid transition, mandatory reasons, creator vs manager permissions, approval permissions and audience snapshot, status/audit logs, template submit guard and link/default/unlink API, terminal-state protection, anonymous/all roles)
 - **Frontend Quality Assurance**:
   - `npm run lint`: **0 errors**
   - `npx tsc --noEmit`: **0 type errors**
   - `npm run build`: **Compiled and prerendered successfully** (all routes, including `/audience/import`, `/audience/imports`, `/audience/imports/[id]`)
-  - `npm test`: **68 tests across 15 files** — audience list microcopy/empty state, server-side search, role-aware detail actions, form schema validation, the import wizard flow, permission-aware import links, and the segment builder live-preview panel.
+  - `npm test`: **80 tests across 18 files** — audience list microcopy/empty state, server-side search, role-aware detail actions, form schema validation, the import wizard flow, permission-aware import links, the segment builder live-preview panel, campaign form schema/role-action matrices, and the fixed segment multi-select.
 
 

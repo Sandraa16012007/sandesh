@@ -71,12 +71,12 @@ describe("UserRowActions", () => {
     renderActions({ ...baseUser, status: "ACTIVE" });
     openMenu();
 
-    const item = screen.getByRole("menuitem", { name: /Deactivate account…/ });
+    const item = screen.getByRole("menuitem", { name: /Deactivate account/ });
     fireEvent.pointerDown(item);
     fireEvent.mouseDown(item);
 
     expect(
-      screen.getByRole("menuitem", { name: /Deactivate account…/ })
+      screen.getByRole("menuitem", { name: /Deactivate account/ })
     ).toBeInTheDocument();
   });
 

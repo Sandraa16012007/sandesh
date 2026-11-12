@@ -1,0 +1,584 @@
+"use client";
+
+import React, { useCallback, useMemo, useState } from "react";
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+
+import { AuthGate } from "@/components/auth/AuthGate";
+import { Can } from "@/components/auth";
+import { AppShell } from "@/components/layout/app-shell";
+import {
+  CheckCircleIcon,
+  FileTextIcon,
+  LoaderIcon,
+  RefreshIcon,
+  UsersIcon,
+  XCircleIcon,
+} from "@/components/icons";
+import { Badge } from "@/components/ui/badge";
+import { useAppSelector } from "@/lib/store";
+import { getCampaignActions } from "@/features/campaigns/actions";
+import {
+  approveCampaignApi,
+  cancelCampaignApi,
+  deleteCampaignApi,
+  rejectCampaignApi,
+  revertCampaignApi,
+  submitCampaignApi,
+} from "@/api/campaigns";
+import { useCampaign, useCampaignHistory } from "@/features/campaigns/hooks";
+import { ConfirmActionDialog } from "@/features/users/components/confirm-action-dialog";
+import { InlineAlert } from "@/features/users/components/inline-alert";
+import { formatDateTime } from "@/features/users/utils";
+import {
+  CAMPAIGN_STATUS_BADGE_VARIANT,
+  TEMPLATE_REQUIRED_MESSAGE,
+} from "@/features/campaigns/constants";
+
+type CampaignAction =
+  | "submit"
+  | "approve"
+  | "reject"
+  | "revert"
+  | "cancel"
+  | "delete"
+  | null;
+
+const REASON_ACTIONS: Record<
+  Exclude<CampaignAction, null | "submit" | "approve" | "delete">,
+  { title: string; description: string; label: string; variant: "primary" | "danger" }
+> = {
+  reject: {
+    title: "Reject campaign?",
+    description:
+      "The campaign returns to draft. Provide a reason so the creator knows what to change.",
+    label: "Reject",
+    variant: "danger",
+  },
+  revert: {
+    title: "Revert to draft?",
+    description:
+      "Reverting clears the approval and audience snapshot. Provide a reason.",
+    label: "Revert to draft",
+    variant: "danger",
+  },
+  cancel: {
+    title: "Cancel campaign?",
+    description:
+      "Cancelled campaigns are terminal and cannot be edited or resubmitted. Provide a reason.",
+    label: "Cancel campaign",
+    variant: "danger",
+  },
+};
+
+function DetailRow({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div>
+      <dt className="text-[10px] font-semibold uppercase tracking-wider text-[#5B607A]">
+        {label}
+      </dt>
+      <dd className="mt-1 text-sm text-[#0F1222]">{children || "—"}</dd>
+    </div>
+  );
+}
+
+export default function CampaignDetailPage() {
+  const params = useParams<{ id: string }>();
+  const router = useRouter();
+  const id = params?.id ? Number(params.id) : null;
+  const user = useAppSelector((state) => state.auth.user);
+
+  const { campaign, isLoading, error, refresh } = useCampaign(id);
+  const { logs, isLoading: historyLoading, refresh: refreshHistory } =
+    useCampaignHistory(id);
+
+  const [action, setAction] = useState<CampaignAction>(null);
+  const [reason, setReason] = useState("");
+  const [serverError, setServerError] = useState<string | null>(null);
+
+  const permissions = useMemo(
+    () => (campaign ? getCampaignActions(campaign, user) : null),
+    [campaign, user]
+  );
+
+  const openAction = useCallback((next: CampaignAction) => {
+    setServerError(null);
+    setReason("");
+    setAction(next);
+  }, []);
+
+  const afterAction = useCallback(() => {
+    setAction(null);
+    setReason("");
+    refresh();
+    refreshHistory();
+  }, [refresh, refreshHistory]);
+
+  const runAction = useCallback(async () => {
+    if (!campaign || !action) return;
+    setServerError(null);
+    switch (action) {
+      case "submit":
+        await submitCampaignApi(campaign.id);
+        break;
+      case "approve":
+        await approveCampaignApi(campaign.id);
+        break;
+      case "reject":
+        await rejectCampaignApi(campaign.id, reason.trim());
+        break;
+      case "revert":
+        await revertCampaignApi(campaign.id, reason.trim());
+        break;
+      case "cancel":
+        await cancelCampaignApi(campaign.id, reason.trim());
+        break;
+      case "delete":
+        await deleteCampaignApi(campaign.id);
+        router.push("/campaigns");
+        return;
+    }
+  }, [campaign, action, reason, router]);
+
+  return (
+    <AuthGate permission="campaigns.view">
+      <AppShell
+        title={campaign ? campaign.code : "Campaign"}
+        breadcrumb="Workspace / Campaigns / Detail"
+      >
+        <div className="space-y-6 pb-12">
+          {isLoading ? (
+            <div className="flex flex-col items-center justify-center rounded-lg border border-[#E3E1F1] bg-white py-20">
+              <LoaderIcon size={24} className="animate-spin text-[#6D4FD3]" />
+              <p className="mt-2 text-xs text-[#5B607A]">Loading campaign…</p>
+            </div>
+          ) : error ? (
+            <InlineAlert tone="error" title="Could not load campaign">
+              {error.message}
+            </InlineAlert>
+          ) : !campaign || !permissions ? (
+            <InlineAlert tone="error" title="Campaign not found">
+              The campaign may have been removed or you no longer have access.
+            </InlineAlert>
+          ) : (
+            <>
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h1 className="text-2xl font-bold tracking-tight text-[#0F1222]">
+                      {campaign.title}
+                    </h1>
+                    <Badge
+                      variant={
+                        CAMPAIGN_STATUS_BADGE_VARIANT[campaign.status] ||
+                        "neutral"
+                      }
+                    >
+                      {campaign.status_display || campaign.status}
+                    </Badge>
+                  </div>
+                  <p className="mt-1 text-sm text-[#5B607A]">
+                    {campaign.code} · {campaign.category_display} · created by{" "}
+                    {campaign.created_by_name || "—"} on{" "}
+                    {formatDateTime(campaign.created_at)}
+                  </p>
+                </div>
+
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      refresh();
+                      refreshHistory();
+                    }}
+                    className="inline-flex items-center gap-2 rounded-md border border-[#E3E1F1] bg-white px-4 py-2.5 text-sm font-semibold text-[#0F1222] transition-colors hover:bg-[#F4F3FB]"
+                  >
+                    <RefreshIcon size={16} strokeWidth={2.4} />
+                    Refresh
+                  </button>
+                  {permissions.canEdit && (
+                    <Link
+                      href={`/campaigns/${campaign.id}/edit`}
+                      className="inline-flex items-center gap-2 rounded-md border border-[#E3E1F1] bg-white px-4 py-2.5 text-sm font-semibold text-[#0F1222] transition-colors hover:bg-[#F4F3FB]"
+                    >
+                      Edit
+                    </Link>
+                  )}
+                </div>
+              </div>
+
+              {serverError && (
+                <InlineAlert tone="error" title="Action could not be completed">
+                  {serverError}
+                </InlineAlert>
+              )}
+
+              {campaign.status_reason && (
+                <InlineAlert tone="info" title="Latest status reason">
+                  {campaign.status_reason}
+                </InlineAlert>
+              )}
+
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div className="rounded-md border border-[#E3E1F1] bg-white p-4">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-[#5B607A]">
+                    Live audience
+                  </p>
+                  <p className="mt-1 flex items-center gap-2 text-2xl font-bold text-[#0F1222]">
+                    <UsersIcon size={18} className="text-[#6D4FD3]" />
+                    {campaign.segment_live_count ?? "—"}
+                  </p>
+                  <p className="mt-1 text-[11px] text-[#5B607A]">
+                    Active, consented, non-opted-out members
+                  </p>
+                </div>
+                <div className="rounded-md border border-[#E3E1F1] bg-white p-4">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-[#5B607A]">
+                    Approval snapshot
+                  </p>
+                  <p className="mt-1 text-2xl font-bold text-[#0F1222]">
+                    {campaign.audience_count_snapshot ?? "—"}
+                  </p>
+                  <p className="mt-1 text-[11px] text-[#5B607A]">
+                    {campaign.approved_at
+                      ? `Captured ${formatDateTime(campaign.approved_at)}`
+                      : "Captured when approved"}
+                  </p>
+                </div>
+                <div className="rounded-md border border-[#E3E1F1] bg-white p-4">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-[#5B607A]">
+                    Message templates
+                  </p>
+                  <p className="mt-1 flex items-center gap-2 text-2xl font-bold text-[#0F1222]">
+                    <FileTextIcon size={18} className="text-[#6D4FD3]" />
+                    {campaign.linked_templates.length}
+                  </p>
+                  <p className="mt-1 text-[11px] text-[#5B607A]">
+                    {campaign.linked_templates.length > 0
+                      ? "Linked for this campaign"
+                      : "At least one is required to submit"}
+                  </p>
+                </div>
+              </div>
+
+              {campaign.template_snapshot_status === "deferred_day_5" && (
+                <InlineAlert tone="info" title="Template snapshots deferred">
+                  This campaign was approved before the Day 5 templates module
+                  existed. Frozen template subject/content snapshots are not
+                  captured yet; they will be added with the templates
+                  integration.
+                </InlineAlert>
+              )}
+
+              <div className="rounded-lg border border-[#E3E1F1] bg-white shadow-xs">
+                <div className="border-b border-[#E3E1F1]/70 p-5">
+                  <h2 className="text-base font-semibold tracking-tight text-[#0F1222]">
+                    Campaign information
+                  </h2>
+                </div>
+                <dl className="grid gap-5 p-5 sm:grid-cols-2 lg:grid-cols-3">
+                  <DetailRow label="Campaign code">{campaign.code}</DetailRow>
+                  <DetailRow label="Status">
+                    {campaign.status_display || campaign.status}
+                  </DetailRow>
+                  <DetailRow label="Category">
+                    {campaign.category_display}
+                  </DetailRow>
+                  <DetailRow label="Target segment">
+                    {campaign.segment_name}
+                  </DetailRow>
+                  <DetailRow label="Start">
+                    {formatDateTime(campaign.start_at)}
+                  </DetailRow>
+                  <DetailRow label="End">
+                    {formatDateTime(campaign.end_at)}
+                  </DetailRow>
+                  <DetailRow label="Submitted">
+                    {formatDateTime(campaign.submitted_at)}
+                  </DetailRow>
+                  <DetailRow label="Approved by">
+                    {campaign.approved_by_name}
+                  </DetailRow>
+                  <DetailRow label="Approved at">
+                    {formatDateTime(campaign.approved_at)}
+                  </DetailRow>
+                  <DetailRow label="Created by">
+                    {campaign.created_by_name}
+                  </DetailRow>
+                  <DetailRow label="Last updated">
+                    {formatDateTime(campaign.updated_at)}
+                  </DetailRow>
+                  <DetailRow label="Description">
+                    <span className="whitespace-pre-line">
+                      {campaign.description || "—"}
+                    </span>
+                  </DetailRow>
+                  <div className="sm:col-span-2 lg:col-span-3">
+                    <DetailRow label="Objectives">
+                      <span className="whitespace-pre-line">
+                        {campaign.objectives || "—"}
+                      </span>
+                    </DetailRow>
+                  </div>
+                </dl>
+              </div>
+
+              <div className="rounded-lg border border-[#E3E1F1] bg-white shadow-xs">
+                <div className="flex flex-col gap-1 border-b border-[#E3E1F1]/70 p-5 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h2 className="text-base font-semibold tracking-tight text-[#0F1222]">
+                      Linked templates
+                    </h2>
+                    <p className="mt-1 text-xs text-[#5B607A]">
+                      Template authoring arrives in Day 5. This campaign can
+                      reference templates but cannot submit without one.
+                    </p>
+                  </div>
+                  {campaign.status === "DRAFT" && (
+                    <p className="text-[11px] font-semibold text-[#6D4FD3]">
+                      {campaign.linked_templates.length === 0
+                        ? TEMPLATE_REQUIRED_MESSAGE
+                        : `${campaign.linked_templates.length} linked`}
+                    </p>
+                  )}
+                </div>
+                {campaign.linked_templates.length === 0 ? (
+                  <div className="p-5">
+                    <InlineAlert tone="info" title="No templates linked">
+                      {TEMPLATE_REQUIRED_MESSAGE}
+                    </InlineAlert>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[#E3E1F1]/60">
+                    {campaign.linked_templates.map((template) => (
+                      <div
+                        key={`${template.template_id}-${template.language}`}
+                        className="flex flex-wrap items-center justify-between gap-2 p-4 sm:px-5"
+                      >
+                        <div>
+                          <p className="text-sm font-semibold text-[#0F1222]">
+                            Template #{template.template_id}
+                          </p>
+                          <p className="text-[11px] text-[#5B607A]">
+                            {template.language_name} ({template.language})
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {template.is_default && (
+                            <Badge variant="purple" size="sm">
+                              Default
+                            </Badge>
+                          )}
+                          <span className="text-[11px] text-[#5B607A]">
+                            {template.snapshot_at
+                              ? `Snapshot ${formatDateTime(template.snapshot_at)}`
+                              : "Snapshot pending (Day 5)"}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-lg border border-[#E3E1F1] bg-white shadow-xs">
+                <div className="border-b border-[#E3E1F1]/70 p-5">
+                  <h2 className="text-base font-semibold tracking-tight text-[#0F1222]">
+                    Status timeline
+                  </h2>
+                  <p className="mt-1 text-xs text-[#5B607A]">
+                    Every transition is recorded with actor, action, reason and
+                    timestamp (IST).
+                  </p>
+                </div>
+                {historyLoading && logs.length === 0 ? (
+                  <div className="flex items-center justify-center gap-2 p-8 text-xs text-[#5B607A]">
+                    <LoaderIcon size={16} className="animate-spin" />
+                    Loading timeline…
+                  </div>
+                ) : logs.length === 0 ? (
+                  <p className="p-5 text-sm text-[#5B607A]">
+                    No status changes recorded yet.
+                  </p>
+                ) : (
+                  <ol className="divide-y divide-[#E3E1F1]/60">
+                    {logs.map((log) => (
+                      <li
+                        key={log.id}
+                        className="flex flex-col gap-1 p-4 sm:flex-row sm:items-start sm:justify-between sm:px-5"
+                      >
+                        <div>
+                          <p className="text-sm font-semibold text-[#0F1222]">
+                            {log.action}
+                          </p>
+                          <p className="text-[11px] text-[#5B607A]">
+                            {log.actor_name || "System"} ·{" "}
+                            {log.from_status || "new"} → {log.to_status}
+                          </p>
+                          {log.note && (
+                            <p className="mt-1 text-xs text-[#5B607A]">
+                              Reason: {log.note}
+                            </p>
+                          )}
+                        </div>
+                        <span className="shrink-0 text-[11px] text-[#5B607A]">
+                          {formatDateTime(log.created_at)}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#E3E1F1] bg-white p-4 shadow-xs">
+                {permissions.canSubmit &&
+                  (campaign.linked_templates.length > 0 ? (
+                    <Can permission="campaigns.create">
+                      <button
+                        type="button"
+                        onClick={() => openAction("submit")}
+                        className="inline-flex items-center gap-2 rounded-md bg-[#6D4FD3] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#5B3FBD]"
+                      >
+                        <CheckCircleIcon size={16} strokeWidth={2.4} />
+                        Submit for approval
+                      </button>
+                    </Can>
+                  ) : (
+                    <p className="text-xs font-medium text-amber-700">
+                      {TEMPLATE_REQUIRED_MESSAGE}
+                    </p>
+                  ))}
+
+                {permissions.canApprove && (
+                  <button
+                    type="button"
+                    onClick={() => openAction("approve")}
+                    className="inline-flex items-center gap-2 rounded-md bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700"
+                  >
+                    <CheckCircleIcon size={16} strokeWidth={2.4} />
+                    Approve
+                  </button>
+                )}
+
+                {permissions.canReject && (
+                  <button
+                    type="button"
+                    onClick={() => openAction("reject")}
+                    className="inline-flex items-center gap-2 rounded-md border border-[#E3E1F1] bg-white px-4 py-2.5 text-sm font-semibold text-rose-600 transition-colors hover:bg-rose-50"
+                  >
+                    <XCircleIcon size={16} strokeWidth={2.4} />
+                    Reject
+                  </button>
+                )}
+
+                {permissions.canRevert && (
+                  <button
+                    type="button"
+                    onClick={() => openAction("revert")}
+                    className="inline-flex items-center gap-2 rounded-md border border-[#E3E1F1] bg-white px-4 py-2.5 text-sm font-semibold text-[#0F1222] transition-colors hover:bg-[#F4F3FB]"
+                  >
+                    Revert to draft
+                  </button>
+                )}
+
+                {permissions.canCancel && (
+                  <button
+                    type="button"
+                    onClick={() => openAction("cancel")}
+                    className="inline-flex items-center gap-2 rounded-md border border-[#E3E1F1] bg-white px-4 py-2.5 text-sm font-semibold text-rose-600 transition-colors hover:bg-rose-50"
+                  >
+                    <XCircleIcon size={16} strokeWidth={2.4} />
+                    Cancel campaign
+                  </button>
+                )}
+
+                {permissions.canDelete && (
+                  <button
+                    type="button"
+                    onClick={() => openAction("delete")}
+                    className="ml-auto text-xs font-semibold text-[#5B607A] underline underline-offset-4 transition-colors hover:text-rose-600"
+                  >
+                    Delete draft
+                  </button>
+                )}
+              </div>
+
+              {action === "submit" && (
+                <ConfirmActionDialog
+                  title="Submit for approval?"
+                  description="The campaign will move to Pending Approval and its details will lock until a manager approves or rejects it."
+                  confirmLabel="Submit"
+                  onClose={() => setAction(null)}
+                  onConfirm={runAction}
+                  onSuccess={afterAction}
+                />
+              )}
+
+              {action === "approve" && (
+                <ConfirmActionDialog
+                  title="Approve campaign?"
+                  description="Approval captures the audience count snapshot. Template snapshots are deferred until the Day 5 templates module."
+                  confirmLabel="Approve"
+                  onClose={() => setAction(null)}
+                  onConfirm={runAction}
+                  onSuccess={afterAction}
+                />
+              )}
+
+              {action === "delete" && (
+                <ConfirmActionDialog
+                  title="Delete draft?"
+                  description="This cannot be undone. The draft and its status history will be removed."
+                  confirmLabel="Delete"
+                  variant="danger"
+                  onClose={() => setAction(null)}
+                  onConfirm={runAction}
+                  onSuccess={afterAction}
+                />
+              )}
+
+              {action &&
+                (action === "reject" ||
+                  action === "revert" ||
+                  action === "cancel") && (
+                  <ConfirmActionDialog
+                    title={REASON_ACTIONS[action].title}
+                    description={REASON_ACTIONS[action].description}
+                    confirmLabel={REASON_ACTIONS[action].label}
+                    variant={REASON_ACTIONS[action].variant}
+                    onClose={() => setAction(null)}
+                    onConfirm={runAction}
+                    onSuccess={afterAction}
+                    validate={() =>
+                      reason.trim() ? null : "A reason is required."
+                    }
+                  >
+                    <label
+                      htmlFor="campaign-reason"
+                      className="block text-xs font-semibold text-[#0F1222]"
+                    >
+                      Reason
+                    </label>
+                    <textarea
+                      id="campaign-reason"
+                      value={reason}
+                      onChange={(event) => setReason(event.target.value)}
+                      rows={3}
+                      placeholder="Explain why this action is needed…"
+                      className="mt-1.5 w-full rounded-xl border border-[#E3E1F1] bg-white px-3.5 py-2.5 text-sm text-[#0F1222] placeholder:text-[#9EA2B8] focus:border-[#6D4FD3] focus:outline-none focus:ring-2 focus:ring-[#6D4FD3]/20"
+                    />
+                  </ConfirmActionDialog>
+                )}
+            </>
+          )}
+        </div>
+      </AppShell>
+    </AuthGate>
+  );
+}

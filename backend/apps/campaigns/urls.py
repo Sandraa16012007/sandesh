@@ -1,0 +1,50 @@
+"""
+URL configuration for the campaigns module.
+
+Mounted at `api/v1/campaigns` without a trailing slash (PRD Section 10.1).
+"""
+from django.urls import path
+
+from .views import CampaignViewSet
+
+app_name = "campaigns"
+
+campaign_list = CampaignViewSet.as_view({"get": "list", "post": "create"})
+campaign_detail = CampaignViewSet.as_view(
+    {
+        "get": "retrieve",
+        "put": "update",
+        "patch": "partial_update",
+        "delete": "destroy",
+    }
+)
+campaign_submit = CampaignViewSet.as_view({"post": "submit"})
+campaign_approve = CampaignViewSet.as_view({"post": "approve"})
+campaign_reject = CampaignViewSet.as_view({"post": "reject"})
+campaign_revert = CampaignViewSet.as_view({"post": "revert_to_draft"})
+campaign_cancel = CampaignViewSet.as_view({"post": "cancel"})
+campaign_history = CampaignViewSet.as_view({"get": "history"})
+campaign_templates = CampaignViewSet.as_view({"get": "templates", "post": "link_template"})
+campaign_templates_detail = CampaignViewSet.as_view(
+    {
+        "patch": "set_default_template",
+        "delete": "unlink_template",
+    }
+)
+
+urlpatterns = [
+    path("", campaign_list, name="campaign-list"),
+    path("/<int:pk>", campaign_detail, name="campaign-detail"),
+    path("/<int:pk>/submit", campaign_submit, name="campaign-submit"),
+    path("/<int:pk>/approve", campaign_approve, name="campaign-approve"),
+    path("/<int:pk>/reject", campaign_reject, name="campaign-reject"),
+    path("/<int:pk>/revert-to-draft", campaign_revert, name="campaign-revert"),
+    path("/<int:pk>/cancel", campaign_cancel, name="campaign-cancel"),
+    path("/<int:pk>/history", campaign_history, name="campaign-history"),
+    path("/<int:pk>/templates", campaign_templates, name="campaign-templates"),
+    path(
+        "/<int:pk>/templates/<int:template_id>",
+        campaign_templates_detail,
+        name="campaign-template-detail",
+    ),
+]

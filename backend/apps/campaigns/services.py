@@ -1,0 +1,654 @@
+"""
+Campaign services: status machine, CRUD, code generation and snapshots.
+
+Implements PRD Sections 8.4, 8.5 and 9.8.
+
+Status machine (PRD 8.5):
+    new            -> DRAFT             (create)
+    DRAFT          -> PENDING_APPROVAL  (submit; creator or campaigns.manage)
+    PENDING_APPROVAL -> APPROVED        (approve; campaigns.manage; snapshots)
+    PENDING_APPROVAL -> DRAFT           (reject/send back; reason required)
+    APPROVED       -> DRAFT             (revert; reason required; clears snapshots)
+    DRAFT/PENDING_APPROVAL/APPROVED -> CANCELLED (cancel; reason required)
+    CANCELLED and COMPLETED are terminal.
+
+Every successful transition writes a CampaignStatusLog and an audit log entry.
+Invalid transitions raise Conflict -> HTTP 409 `invalid_transition`.
+"""
+from __future__ import annotations
+
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+from rest_framework.exceptions import APIException, NotFound, ValidationError
+from rest_framework import status
+
+
+class Conflict(APIException):
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = "Conflict."
+    default_code = "invalid_transition"
+
+from apps.audit_logs.constants import AuditAction
+from apps.audit_logs.services import record_audit_event
+from apps.segments.models import Segment
+
+from .models import (
+    Campaign,
+    CampaignCodeSequence,
+    CampaignStatus,
+    CampaignStatusLog,
+    CampaignTemplate,
+)
+
+ENTITY_TYPE = "campaign"
+
+# ---------------------------------------------------------------------------
+# Status transition rules (PRD 8.5)
+# ---------------------------------------------------------------------------
+
+# Allowed transitions: from_status -> (set of allowed to_statuses)
+ALLOWED_TRANSITIONS: dict[str, set[str]] = {
+    CampaignStatus.DRAFT: {
+        CampaignStatus.PENDING_APPROVAL,
+        CampaignStatus.CANCELLED,
+    },
+    CampaignStatus.PENDING_APPROVAL: {
+        CampaignStatus.APPROVED,
+        CampaignStatus.DRAFT,
+        CampaignStatus.CANCELLED,
+    },
+    CampaignStatus.APPROVED: {
+        CampaignStatus.DRAFT,
+        CampaignStatus.CANCELLED,
+    },
+}
+
+# Transitions that require a reason (note).
+REASON_REQUIRED_TRANSITIONS = {
+    (CampaignStatus.PENDING_APPROVAL, CampaignStatus.DRAFT),  # reject
+    (CampaignStatus.APPROVED, CampaignStatus.DRAFT),          # revert
+    (CampaignStatus.DRAFT, CampaignStatus.CANCELLED),         # cancel
+    (CampaignStatus.PENDING_APPROVAL, CampaignStatus.CANCELLED),
+    (CampaignStatus.APPROVED, CampaignStatus.CANCELLED),
+}
+
+# Statuses that are terminal (no outgoing transitions allowed in M1).
+TERMINAL_STATUSES = {CampaignStatus.CANCELLED, CampaignStatus.COMPLETED}
+
+
+# ---------------------------------------------------------------------------
+# Code generation with database-backed locking
+# ---------------------------------------------------------------------------
+
+def generate_campaign_code() -> str:
+    """
+    Generate a unique ``CMP-YYYY-NNNNN`` code under a database lock.
+
+    Uses ``select_for_update()`` on the per-year ``CampaignCodeSequence`` row so
+    concurrent creations cannot produce duplicate codes. The counter row is
+    created lazily; a concurrent first-of-year insert is handled by retrying the
+    locked read after the unique primary-key violation.
+    """
+    year = timezone.localdate().year
+    with transaction.atomic():
+        sequence = (
+            CampaignCodeSequence.objects.select_for_update()
+            .filter(year=year)
+            .first()
+        )
+        if sequence is None:
+            try:
+                with transaction.atomic():
+                    sequence = CampaignCodeSequence.objects.create(
+                        year=year, counter=1
+                    )
+                return f"CMP-{year}-{sequence.counter:05d}"
+            except IntegrityError:
+                # Another request created the row first; lock and increment it.
+                sequence = CampaignCodeSequence.objects.select_for_update().get(
+                    year=year
+                )
+        sequence.counter += 1
+        sequence.save(update_fields=["counter"])
+        return f"CMP-{year}-{sequence.counter:05d}"
+
+
+# ---------------------------------------------------------------------------
+# Status machine
+# ---------------------------------------------------------------------------
+
+def _is_terminal(status: str) -> bool:
+    return status in TERMINAL_STATUSES
+
+
+def _require_reason(transition: tuple[str, str], reason: str) -> None:
+    if transition in REASON_REQUIRED_TRANSITIONS and not (reason or "").strip():
+        raise ValidationError(
+            {"reason": "Reason is required for this status change."}
+        )
+
+
+def _check_transition(campaign: Campaign, new_status: str, reason: str) -> None:
+    """Validate that ``campaign.status -> new_status`` is allowed."""
+    current = campaign.status
+
+    if _is_terminal(current):
+        raise Conflict(
+            f"Campaign is already {current.label.lower()} and cannot be changed."
+        )
+    allowed = ALLOWED_TRANSITIONS.get(current, set())
+    if new_status not in allowed:
+        raise Conflict(
+            f"Invalid transition from {current} to {new_status}.",
+        )
+    _require_reason((current, new_status), reason)
+
+
+def _log_status_change(
+    campaign: Campaign,
+    from_status: str,
+    to_status: str,
+    *,
+    actor=None,
+    request=None,
+    note: str = "",
+) -> CampaignStatusLog:
+    log = CampaignStatusLog.objects.create(
+        campaign=campaign,
+        from_status=from_status,
+        to_status=to_status,
+        actor=actor,
+        note=note or "",
+    )
+    record_audit_event(
+        action=AuditAction.CAMPAIGN_STATUS_CHANGE,
+        actor=actor,
+        entity_type=ENTITY_TYPE,
+        entity_id=str(campaign.pk),
+        changes={
+            "campaign_code": campaign.code,
+            "from_status": from_status,
+            "to_status": to_status,
+            "reason": note or None,
+        },
+        request=request,
+    )
+    return log
+
+
+def create_campaign(validated_data: dict, *, actor=None, request=None) -> Campaign:
+    """Create a campaign in DRAFT with a generated code."""
+    with transaction.atomic():
+        code = generate_campaign_code()
+        segment_id = validated_data.pop("segment", None)
+        campaign = Campaign(
+            code=code,
+            created_by=actor,
+            updated_by=actor,
+            status=CampaignStatus.DRAFT,
+            segment_id=segment_id,
+            **validated_data,
+        )
+        campaign.full_clean()
+        campaign.save()
+    _log_status_change(
+        campaign,
+        from_status="",
+        to_status=CampaignStatus.DRAFT,
+        actor=actor,
+        request=request,
+        note="Campaign created as draft.",
+    )
+    record_audit_event(
+        action=AuditAction.CAMPAIGN_CREATE,
+        actor=actor,
+        entity_type=ENTITY_TYPE,
+        entity_id=str(campaign.pk),
+        changes={"code": campaign.code, "title": campaign.title},
+        request=request,
+    )
+    return campaign
+
+
+def update_campaign(
+    campaign: Campaign,
+    validated_data: dict,
+    *,
+    actor=None,
+    request=None,
+) -> Campaign:
+    """Update a campaign. Only allowed while DRAFT."""
+    if campaign.status != CampaignStatus.DRAFT:
+        raise Conflict("Only draft campaigns can be updated.")
+    changed = sorted(validated_data.keys())
+    has_segment = "segment" in validated_data
+    segment_id = validated_data.pop("segment", None)
+    with transaction.atomic():
+        for field, value in validated_data.items():
+            setattr(campaign, field, value)
+        if has_segment:
+            # Explicit null clears the segment; an omitted key leaves it as-is.
+            campaign.segment_id = segment_id
+        campaign.updated_by = actor
+        campaign.full_clean()
+        campaign.save()
+    record_audit_event(
+        action=AuditAction.CAMPAIGN_UPDATE,
+        actor=actor,
+        entity_type=ENTITY_TYPE,
+        entity_id=str(campaign.pk),
+        changes={"fields": changed},
+        request=request,
+    )
+    return campaign
+
+
+def delete_campaign(
+    campaign: Campaign, *, actor=None, request=None
+) -> None:
+    """Delete a campaign. Only allowed while DRAFT."""
+    if campaign.status != CampaignStatus.DRAFT:
+        raise Conflict("Only draft campaigns can be deleted.")
+    campaign_id = campaign.pk
+    code = campaign.code
+    name = campaign.title
+    with transaction.atomic():
+        campaign.delete()
+    record_audit_event(
+        action=AuditAction.CAMPAIGN_DELETE,
+        actor=actor,
+        entity_type=ENTITY_TYPE,
+        entity_id=str(campaign_id),
+        changes={"code": code, "title": name},
+        request=request,
+    )
+
+
+def submit_for_approval(
+    campaign: Campaign,
+    *,
+    actor=None,
+    request=None,
+) -> Campaign:
+    """DRAFT -> PENDING_APPROVAL. Requires full validation (PRD 8.5)."""
+    if campaign.status != CampaignStatus.DRAFT:
+        raise Conflict("Only draft campaigns can be submitted for approval.")
+
+    # --- Submission guards (PRD 8.5) ---
+    if not campaign.title:
+        raise ValidationError({"title": "Title is required."})
+    if not campaign.category:
+        raise ValidationError({"category": "Category is required."})
+    if not (campaign.objectives or "").strip():
+        raise ValidationError({"objectives": "Objectives are required to submit."})
+    if not campaign.segment_id:
+        raise ValidationError({"segment": "A target segment is required to submit."})
+    try:
+        segment = Segment.objects.only("pk", "is_active").get(pk=campaign.segment_id)
+    except Segment.DoesNotExist:
+        raise ValidationError({"segment": "Target segment does not exist."})
+    if not segment.is_active:
+        raise ValidationError({"segment": "Target segment must be active."})
+    if not campaign.start_at or not campaign.end_at:
+        raise ValidationError(
+            {"start_at": "Start and end date/time are required to submit."}
+        )
+    if campaign.end_at <= campaign.start_at:
+        raise ValidationError({"end_at": "End date/time must be after start date/time."})
+    if campaign.start_at <= timezone.now():
+        raise ValidationError({"start_at": "Start date/time must be in the future."})
+    # Template dependency: at least one linked template (Day 5 integration point).
+    if not campaign.linked_templates.exists():
+        raise ValidationError(
+            {
+                "template": "At least one message template must be linked before submitting for approval.",
+            }
+        )
+
+    _check_transition(campaign, CampaignStatus.PENDING_APPROVAL, "")
+    with transaction.atomic():
+        old_status = campaign.status
+        campaign.status = CampaignStatus.PENDING_APPROVAL
+        campaign.submitted_at = timezone.now()
+        campaign.updated_by = actor
+        campaign.save()
+    _log_status_change(
+        campaign,
+        from_status=old_status,
+        to_status=CampaignStatus.PENDING_APPROVAL,
+        actor=actor,
+        request=request,
+        note="Submitted for approval.",
+    )
+    record_audit_event(
+        action=AuditAction.CAMPAIGN_SUBMIT,
+        actor=actor,
+        entity_type=ENTITY_TYPE,
+        entity_id=str(campaign.pk),
+        changes={"status": CampaignStatus.PENDING_APPROVAL},
+        request=request,
+    )
+    return campaign
+
+
+def approve_campaign(
+    campaign: Campaign,
+    *,
+    actor=None,
+    request=None,
+) -> Campaign:
+    """PENDING_APPROVAL -> APPROVED. Takes template snapshots and audience count."""
+    if campaign.status != CampaignStatus.PENDING_APPROVAL:
+        raise Conflict("Only pending-approval campaigns can be approved.")
+
+    _check_transition(campaign, CampaignStatus.APPROVED, "")
+
+    # --- Audience count snapshot (live matching count of the segment) ---
+    audience_count = 0
+    if campaign.segment_id:
+        # Compute the live eligible count via the segment rule engine.
+        from apps.segments.services import apply_segment_rules
+        from apps.audience.models import AudienceMember
+
+        audience_count = apply_segment_rules(
+            AudienceMember.objects.all(), campaign.segment.rules or {}
+        ).count()
+
+    # --- Template snapshot integration point (Day 5) ---
+    # Day 5 will freeze each linked template's subject/content into
+    # CampaignTemplate.subject_snapshot / content_snapshot. Until the template
+    # module exists, approval is recorded but template snapshots are explicitly
+    # NOT captured. The detail serializer exposes this as
+    # ``template_snapshot_status = "deferred_day_5"`` so the UI never presents
+    # the snapshot as complete.
+    template_snapshot_status = "deferred_day_5"
+    with transaction.atomic():
+        old_status = campaign.status
+        campaign.status = CampaignStatus.APPROVED
+        campaign.approved_by = actor
+        campaign.approved_at = timezone.now()
+        campaign.audience_count_snapshot = audience_count
+        campaign.updated_by = actor
+        campaign.save()
+    _log_status_change(
+        campaign,
+        from_status=old_status,
+        to_status=CampaignStatus.APPROVED,
+        actor=actor,
+        request=request,
+        note="Campaign approved. Template snapshots NOT captured (deferred to Day 5).",
+    )
+    record_audit_event(
+        action=AuditAction.CAMPAIGN_APPROVE,
+        actor=actor,
+        entity_type=ENTITY_TYPE,
+        entity_id=str(campaign.pk),
+        changes={
+            "status": CampaignStatus.APPROVED,
+            "audience_count_snapshot": audience_count,
+            "template_snapshot_status": template_snapshot_status,
+        },
+        request=request,
+    )
+    return campaign
+
+
+def reject_campaign(
+    campaign: Campaign,
+    *,
+    reason: str,
+    actor=None,
+    request=None,
+) -> Campaign:
+    """PENDING_APPROVAL -> DRAFT (reject/send back). Reason required."""
+    if campaign.status != CampaignStatus.PENDING_APPROVAL:
+        raise Conflict("Only pending-approval campaigns can be rejected.")
+    _check_transition(campaign, CampaignStatus.DRAFT, reason)
+
+    with transaction.atomic():
+        old_status = campaign.status
+        campaign.status = CampaignStatus.DRAFT
+        campaign.submitted_at = None
+        campaign.approved_by = None
+        campaign.approved_at = None
+        campaign.audience_count_snapshot = None
+        campaign.status_reason = (reason or "").strip()
+        campaign.updated_by = actor
+        campaign.save()
+    _log_status_change(
+        campaign,
+        from_status=old_status,
+        to_status=CampaignStatus.DRAFT,
+        actor=actor,
+        request=request,
+        note=(reason or "").strip(),
+    )
+    record_audit_event(
+        action=AuditAction.CAMPAIGN_REJECT,
+        actor=actor,
+        entity_type=ENTITY_TYPE,
+        entity_id=str(campaign.pk),
+        changes={
+            "status": CampaignStatus.DRAFT,
+            "reason": (reason or "").strip(),
+        },
+        request=request,
+    )
+    return campaign
+
+
+def revert_campaign(
+    campaign: Campaign,
+    *,
+    reason: str,
+    actor=None,
+    request=None,
+) -> Campaign:
+    """APPROVED -> DRAFT. Reason required; clears snapshots."""
+    if campaign.status != CampaignStatus.APPROVED:
+        raise Conflict("Only approved campaigns can be reverted to draft.")
+    _check_transition(campaign, CampaignStatus.DRAFT, reason)
+
+    # Clear template snapshots (PRD A3): editing a template later must not
+    # silently change an approved campaign; reverting clears the snapshot.
+    CampaignTemplate.objects.filter(campaign=campaign).update(
+        subject_snapshot="",
+        content_snapshot="",
+        snapshot_at=None,
+    )
+
+    with transaction.atomic():
+        old_status = campaign.status
+        campaign.status = CampaignStatus.DRAFT
+        campaign.approved_by = None
+        campaign.approved_at = None
+        campaign.audience_count_snapshot = None
+        campaign.status_reason = (reason or "").strip()
+        campaign.updated_by = actor
+        campaign.save()
+    _log_status_change(
+        campaign,
+        from_status=old_status,
+        to_status=CampaignStatus.DRAFT,
+        actor=actor,
+        request=request,
+        note=(reason or "").strip(),
+    )
+    record_audit_event(
+        action=AuditAction.CAMPAIGN_REVERT,
+        actor=actor,
+        entity_type=ENTITY_TYPE,
+        entity_id=str(campaign.pk),
+        changes={
+            "status": CampaignStatus.DRAFT,
+            "reason": (reason or "").strip(),
+            "snapshots_cleared": True,
+        },
+        request=request,
+    )
+    return campaign
+
+
+def cancel_campaign(
+    campaign: Campaign,
+    *,
+    reason: str,
+    actor=None,
+    request=None,
+) -> Campaign:
+    """DRAFT/PENDING_APPROVAL/APPROVED -> CANCELLED. Reason required."""
+    if campaign.status not in {
+        CampaignStatus.DRAFT,
+        CampaignStatus.PENDING_APPROVAL,
+        CampaignStatus.APPROVED,
+    }:
+        raise Conflict("Only non-terminal campaigns can be cancelled.")
+    _check_transition(campaign, CampaignStatus.CANCELLED, reason)
+
+    with transaction.atomic():
+        old_status = campaign.status
+        campaign.status = CampaignStatus.CANCELLED
+        campaign.status_reason = (reason or "").strip()
+        campaign.updated_by = actor
+        campaign.save()
+    _log_status_change(
+        campaign,
+        from_status=old_status,
+        to_status=CampaignStatus.CANCELLED,
+        actor=actor,
+        request=request,
+        note=(reason or "").strip(),
+    )
+    record_audit_event(
+        action=AuditAction.CAMPAIGN_CANCEL,
+        actor=actor,
+        entity_type=ENTITY_TYPE,
+        entity_id=str(campaign.pk),
+        changes={
+            "status": CampaignStatus.CANCELLED,
+            "reason": (reason or "").strip(),
+        },
+        request=request,
+    )
+    return campaign
+
+
+# ---------------------------------------------------------------------------
+# Template linkage (integration point; Day 5 will wire message_templates FK)
+# ---------------------------------------------------------------------------
+
+def _resolve_language(value):
+    """Resolve a language by code or primary key (Day 5 will pass a FK)."""
+    from apps.masters.models import Language
+
+    if isinstance(value, Language):
+        return value
+    language = Language.objects.filter(code=str(value)).first()
+    if language is None and str(value).isdigit():
+        language = Language.objects.filter(pk=int(value)).first()
+    if language is None:
+        raise ValidationError({"language": "Language does not exist."})
+    return language
+
+
+def link_template(
+    campaign: Campaign,
+    template_id: int,
+    language_id,
+    *,
+    is_default: bool = False,
+    actor=None,
+    request=None,
+) -> CampaignTemplate:
+    """Link a template to a campaign (draft only)."""
+    if campaign.status != CampaignStatus.DRAFT:
+        raise Conflict("Templates can only be linked while the campaign is a draft.")
+    language = _resolve_language(language_id)
+    if CampaignTemplate.objects.filter(campaign=campaign, template_id=template_id).exists():
+        raise Conflict("This template is already linked to the campaign.")
+    if CampaignTemplate.objects.filter(campaign=campaign, language=language).exists():
+        raise Conflict("A template for this language is already linked.")
+    if is_default:
+        # Exactly one default per campaign; unset existing default.
+        CampaignTemplate.objects.filter(campaign=campaign, is_default=True).update(is_default=False)
+
+    with transaction.atomic():
+        ct = CampaignTemplate.objects.create(
+            campaign=campaign,
+            template_id=template_id,
+            language=language,
+            is_default=is_default,
+        )
+    record_audit_event(
+        action=AuditAction.CAMPAIGN_TEMPLATE_LINK,
+        actor=actor,
+        entity_type=ENTITY_TYPE,
+        entity_id=str(campaign.pk),
+        changes={"template_id": template_id, "language": language.code, "is_default": is_default},
+        request=request,
+    )
+    return ct
+
+
+def set_default_template(
+    campaign: Campaign,
+    template_id: int,
+    *,
+    actor=None,
+    request=None,
+) -> CampaignTemplate:
+    """Mark a linked template as the campaign default (draft only)."""
+    if campaign.status != CampaignStatus.DRAFT:
+        raise Conflict("Templates can only be changed while the campaign is a draft.")
+    ct = CampaignTemplate.objects.filter(
+        campaign=campaign, template_id=template_id
+    ).first()
+    if ct is None:
+        raise NotFound("Template is not linked to this campaign.")
+    with transaction.atomic():
+        CampaignTemplate.objects.filter(campaign=campaign, is_default=True).update(
+            is_default=False
+        )
+        ct.is_default = True
+        ct.save(update_fields=["is_default"])
+    record_audit_event(
+        action=AuditAction.CAMPAIGN_TEMPLATE_LINK,
+        actor=actor,
+        entity_type=ENTITY_TYPE,
+        entity_id=str(campaign.pk),
+        changes={"template_id": template_id, "is_default": True},
+        request=request,
+    )
+    return ct
+
+
+def unlink_template(
+    campaign: Campaign,
+    template_id: int,
+    *,
+    actor=None,
+    request=None,
+) -> None:
+    """Unlink a template (draft only)."""
+    if campaign.status != CampaignStatus.DRAFT:
+        raise Conflict("Templates can only be unlinked while the campaign is a draft.")
+    ct = CampaignTemplate.objects.filter(campaign=campaign, template_id=template_id).first()
+    if not ct:
+        raise NotFound("Template is not linked to this campaign.")
+    was_default = ct.is_default
+    ct_id = ct.pk
+    ct.delete()
+    if was_default:
+        # Promote another linked template to default automatically (PRD 9.8).
+        remaining = CampaignTemplate.objects.filter(campaign=campaign).first()
+        if remaining:
+            remaining.is_default = True
+            remaining.save(update_fields=["is_default"])
+    record_audit_event(
+        action=AuditAction.CAMPAIGN_TEMPLATE_UNLINK,
+        actor=actor,
+        entity_type=ENTITY_TYPE,
+        entity_id=str(campaign.pk),
+        changes={"template_id": template_id, "was_default": was_default},
+        request=request,
+    )

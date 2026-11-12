@@ -1,0 +1,298 @@
+"""
+Campaign data model and status machine (PRD Sections 8.4, 8.5, 9.8).
+
+Campaigns reference saved segments (FK PROTECT), never copied static audience
+lists. Template linkage is provided via ``CampaignTemplate`` as an integration
+point for Day 5 (the ``message_templates`` module does not exist yet).
+
+Status machine (PRD 8.5):
+    new        -> DRAFT             (create)
+    DRAFT      -> PENDING_APPROVAL  (submit; creator or campaigns.manage)
+    PENDING_APPROVAL -> APPROVED    (approve; campaigns.manage; snapshots)
+    PENDING_APPROVAL -> DRAFT       (reject/send back; reason required)
+    APPROVED   -> DRAFT             (revert; reason required; clears snapshots)
+    DRAFT/PENDING_APPROVAL/APPROVED -> CANCELLED (cancel; reason required)
+    CANCELLED and COMPLETED are terminal.
+"""
+from __future__ import annotations
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.db import models
+from django.db.models.functions import Lower
+from django.utils.translation import gettext_lazy as _
+
+
+class CampaignCategory(models.TextChoices):
+    """The five shared campaign categories (PRD 9.10 / A1)."""
+
+    PUBLIC_AWARENESS = "PUBLIC_AWARENESS", _("Public Awareness")
+    HEALTH_AWARENESS = "HEALTH_AWARENESS", _("Health Awareness")
+    EMERGENCY_ALERT = "EMERGENCY_ALERT", _("Emergency Alert")
+    EDUCATIONAL_NOTIFICATION = "EDUCATIONAL_NOTIFICATION", _("Educational Notification")
+    ORGANIZATIONAL_ANNOUNCEMENT = "ORGANIZATIONAL_ANNOUNCEMENT", _("Organizational Announcement")
+
+
+class CampaignStatus(models.TextChoices):
+    """Campaign statuses (PRD 9.10). Reserved statuses are not offered in M1."""
+
+    DRAFT = "DRAFT", _("Draft")
+    PENDING_APPROVAL = "PENDING_APPROVAL", _("Pending Approval")
+    APPROVED = "APPROVED", _("Approved")
+    SCHEDULED = "SCHEDULED", _("Scheduled")
+    ACTIVE = "ACTIVE", _("Active")
+    COMPLETED = "COMPLETED", _("Completed")
+    CANCELLED = "CANCELLED", _("Cancelled")
+
+    @classmethod
+    def milestones_1_statuses(cls):
+        """Statuses offered/implemented in Milestone 1 (excludes reserved SCHEDULED/ACTIVE/COMPLETED)."""
+        return [cls.DRAFT, cls.PENDING_APPROVAL, cls.APPROVED, cls.CANCELLED]
+
+    @classmethod
+    def terminal_statuses(cls):
+        return [cls.CANCELLED, cls.COMPLETED]
+
+
+class CampaignCodeSequence(models.Model):
+    """
+    Database-backed sequence for campaign code generation.
+
+    Guarantees unique ``CMP-YYYY-NNNNN`` codes under concurrent creation via
+    ``select_for_update()`` row locking (PRD 1.3 / Section 1 requirement). This
+    avoids the race-prone "count existing campaigns" approach.
+    """
+
+    year = models.PositiveSmallIntegerField(_("year"), primary_key=True)
+    counter = models.PositiveIntegerField(_("counter"), default=0)
+
+    class Meta:
+        db_table = "campaign_code_sequences"
+        verbose_name = _("campaign code sequence")
+        verbose_name_plural = _("campaign code sequences")
+
+    def __str__(self) -> str:
+        return f"{self.year}:{self.counter}"
+
+
+class Campaign(models.Model):
+    """A planned communication effort (PRD 9.8)."""
+
+    id = models.BigAutoField(primary_key=True)
+    code = models.CharField(
+        _("campaign code"),
+        max_length=20,
+        unique=True,
+        help_text=_("Auto-generated in the format CMP-YYYY-NNNNN."),
+    )
+    title = models.CharField(_("title"), max_length=200)
+    description = models.TextField(_("description"), blank=True, default="")
+    category = models.CharField(
+        _("category"),
+        max_length=40,
+        choices=CampaignCategory.choices,
+    )
+    objectives = models.TextField(
+        _("objectives"),
+        blank=True,
+        default="",
+        help_text=_("Required to submit for approval. Max 2,000 characters."),
+    )
+    segment = models.ForeignKey(
+        "segments.Segment",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="campaigns",
+        verbose_name=_("target segment"),
+        help_text=_("Required to submit. Must be an active segment."),
+    )
+    start_at = models.DateTimeField(
+        _("start at"),
+        null=True,
+        blank=True,
+        help_text=_("Required to submit. Must be in the future at submission."),
+    )
+    end_at = models.DateTimeField(
+        _("end at"),
+        null=True,
+        blank=True,
+        help_text=_("Required to submit. Must be after start_at."),
+    )
+    status = models.CharField(
+        _("status"),
+        max_length=20,
+        choices=CampaignStatus.choices,
+        default=CampaignStatus.DRAFT,
+        db_index=True,
+    )
+    submitted_at = models.DateTimeField(_("submitted at"), null=True, blank=True)
+    approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="approved_campaigns",
+        verbose_name=_("approved by"),
+    )
+    approved_at = models.DateTimeField(_("approved at"), null=True, blank=True)
+    status_reason = models.TextField(
+        _("status reason"),
+        blank=True,
+        default="",
+        help_text=_("Last reject / revert / cancel reason."),
+    )
+    audience_count_snapshot = models.IntegerField(
+        _("audience count snapshot"),
+        null=True,
+        blank=True,
+        help_text=_("Captured segment count at approval."),
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="campaigns_created",
+        verbose_name=_("created by"),
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="campaigns_updated",
+        verbose_name=_("updated by"),
+    )
+    created_at = models.DateTimeField(_("created at"), auto_now_add=True)
+    updated_at = models.DateTimeField(_("updated at"), auto_now=True)
+
+    objects = models.Manager()
+
+    class Meta:
+        db_table = "campaigns"
+        verbose_name = _("campaign")
+        verbose_name_plural = _("campaigns")
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["status"], name="campaign_status_idx"),
+            models.Index(fields=["category"], name="campaign_category_idx"),
+            models.Index(fields=["created_by"], name="campaign_created_by_idx"),
+            models.Index(fields=["start_at"], name="campaign_start_at_idx"),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                name="campaign_end_after_start",
+                condition=~models.Q(end_at__isnull=True)
+                | ~models.Q(start_at__isnull=True)
+                | models.Q(end_at__gt=models.F("start_at")),
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.code} - {self.title}"
+
+    def clean(self):
+        super().clean()
+        self.title = (self.title or "").strip()
+        if self.end_at and self.start_at and self.end_at <= self.start_at:
+            raise ValidationError(
+                {"end_at": _("End date/time must be after start date/time.")}
+            )
+
+
+class CampaignStatusLog(models.Model):
+    """Immutable log of every campaign status change (PRD 9.8)."""
+
+    id = models.BigAutoField(primary_key=True)
+    campaign = models.ForeignKey(
+        Campaign,
+        on_delete=models.CASCADE,
+        related_name="status_logs",
+        verbose_name=_("campaign"),
+    )
+    from_status = models.CharField(_("from status"), max_length=20, blank=True, default="")
+    to_status = models.CharField(_("to status"), max_length=20)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="campaign_status_logs",
+        verbose_name=_("actor"),
+    )
+    note = models.TextField(_("note / reason"), blank=True, default="")
+    created_at = models.DateTimeField(_("created at"), auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = "campaign_status_logs"
+        verbose_name = _("campaign status log")
+        verbose_name_plural = _("campaign status logs")
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["campaign", "created_at"], name="campaign_log_campaign_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.campaign.code}: {self.from_status} -> {self.to_status}"
+
+
+class CampaignTemplate(models.Model):
+    """
+    Campaign <-> message template linkage (PRD 9.8, Day 5 integration point).
+
+    The ``template_id`` is deliberately a plain bigint (no FK) because the
+    ``message_templates`` module is Day 5 scope. Day 5 will replace this with a
+    PROTECT FK to ``message_templates.MessageTemplate``. This table is the
+    integration point that lets the submission guard require at least one linked
+    template without implementing the template module now.
+    """
+
+    id = models.BigAutoField(primary_key=True)
+    campaign = models.ForeignKey(
+        Campaign,
+        on_delete=models.CASCADE,
+        related_name="linked_templates",
+        verbose_name=_("campaign"),
+    )
+    template_id = models.PositiveBigIntegerField(
+        _("template id"),
+        help_text=_("Day 5: FK to message_templates.MessageTemplate (PROTECT)."),
+    )
+    language = models.ForeignKey(
+        "masters.Language",
+        on_delete=models.PROTECT,
+        related_name="campaign_templates",
+        verbose_name=_("language"),
+        help_text=_("Copied from the linked template at link time."),
+    )
+    is_default = models.BooleanField(_("is default"), default=False)
+    subject_snapshot = models.CharField(_("subject snapshot"), max_length=200, blank=True, default="")
+    content_snapshot = models.TextField(_("content snapshot"), blank=True, default="")
+    snapshot_at = models.DateTimeField(_("snapshot at"), null=True, blank=True)
+
+    class Meta:
+        db_table = "campaign_templates"
+        verbose_name = _("campaign template")
+        verbose_name_plural = _("campaign templates")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["campaign", "template_id"],
+                name="uniq_campaign_template",
+            ),
+            models.UniqueConstraint(
+                fields=["campaign", "language"],
+                name="uniq_campaign_template_language",
+            ),
+            models.UniqueConstraint(
+                fields=["campaign"],
+                condition=models.Q(is_default=True),
+                name="uniq_campaign_default_template",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["campaign"], name="campaign_template_campaign_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"CampaignTemplate(campaign={self.campaign_id}, template={self.template_id})"
