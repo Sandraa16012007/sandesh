@@ -1862,7 +1862,8 @@ On push/PR: backend (Ruff, pytest with a Postgres service container), frontend (
 
 ### 17.1 Milestone 2 — AI content and multilingual engine
 
-- **FastAPI AI service** (separate container, internal network, service-token auth) called by Django/Celery. Endpoints: `POST /v1/generate` (campaign content from objectives, category, audience profile), `POST /v1/translate` (source language → target Indian languages), `POST /v1/personalize`, `POST /v1/sentiment` (tone analysis and suggestions), `POST /v1/quality-check` (compliance and quality validation), `GET /health`.
+- **FastAPI AI service** (separate container `sandesh-ai-service`, internal network, service-token auth) called by Django/Celery. Endpoints: `POST /v1/generate` (campaign content from objectives, category, audience profile), `POST /v1/translate` (source language → target Indian languages), `POST /v1/personalize`, `POST /v1/sentiment` (tone analysis and suggestions), `POST /v1/quality-check` (compliance and quality validation), `GET /health`.
+  - *Phase 1 Implemented*: FastAPI service skeleton, OpenAPI specs, `GET /health`, `POST /v1/generate`, internal service token authentication (`X-Service-Token`), atomic Redis Lua sliding window rate limiter (global limit: 2 Gemini API attempts per rolling 60 seconds, HTTP 429 with `Retry-After`, no auto retries), `MockProvider` and `GeminiProvider` (`google-genai`, configurable `GEMINI_MODEL`).
 - Provider adapters: LLM (free tier or local), translation (IndicTrans2 / Bhashini), sentiment (open-source models).
 - Django-side additions: `GenerationRequest`/`GeneratedContent` records, human review step, template creation from generated content, quality/compliance report attached to campaigns before approval.
 - **Hooks already present in Milestone 1:** template language and placeholders, audience language, campaign category and objectives, `engagement_score`.

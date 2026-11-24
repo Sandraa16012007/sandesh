@@ -80,6 +80,7 @@ services:
       CELERY_RESULT_BACKEND: redis://redis:6379/2
       EMAIL_HOST: mailpit
       EMAIL_PORT: 1025
+      AI_SERVICE_URL: http://ai-service:8001
     depends_on:
       db:
         condition: service_healthy
@@ -118,6 +119,7 @@ services:
       CELERY_RESULT_BACKEND: redis://redis:6379/2
       EMAIL_HOST: mailpit
       EMAIL_PORT: 1025
+      AI_SERVICE_URL: http://ai-service:8001
     depends_on:
       db:
         condition: service_healthy
@@ -125,6 +127,36 @@ services:
         condition: service_healthy
       backend:
         condition: service_healthy
+    networks:
+      - sandesh-net
+
+  # ----------------------------------------------------------------------------
+  # FastAPI AI Service (Milestone 2 - Content Generation & NLP)
+  # ----------------------------------------------------------------------------
+  ai-service:
+    build:
+      context: ./ai-service
+      dockerfile: Dockerfile
+    container_name: sandesh-ai-service
+    restart: unless-stopped
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload
+    ports:
+      - "8001:8001"
+    volumes:
+      - ./ai-service:/app
+    env_file:
+      - .env
+    environment:
+      REDIS_URL: redis://redis:6379/3
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     networks:
       - sandesh-net
 

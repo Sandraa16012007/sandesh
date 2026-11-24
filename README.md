@@ -10,8 +10,9 @@ SANDESH (संदेश) is an AI-powered, modular-monolith mass communication 
 |---|---|
 | **Frontend** | Next.js 16 (App Router), React 19, TypeScript 5, Tailwind CSS v4, Redux Toolkit, Axios |
 | **Backend API** | Python 3.13, Django 5.1, Django REST Framework, Simple JWT, `drf-spectacular` |
+| **AI Service** | Python 3.12, FastAPI, Pydantic v2, `google-genai` (Gemini), Redis sliding window rate limiter |
 | **Database** | PostgreSQL 16 (with persistent Docker volume) |
-| **Queue / Broker** | Redis 7 (broker, result backend, and caching) |
+| **Queue / Broker** | Redis 7 (broker, result backend, caching, and AI rate limiting) |
 | **Worker** | Celery 5.7 asynchronous task worker |
 | **Mail Inspector** | Mailpit (local SMTP catcher & Web UI) |
 | **Containerization**| Docker & Docker Compose |
@@ -62,10 +63,12 @@ http://localhost:3000/dashboard
 | **Frontend Dashboard** | [http://localhost:3000/dashboard](http://localhost:3000/dashboard) | Next.js communication workspace |
 | **Django REST API** | [http://localhost:8000/api/v1/](http://localhost:8000/api/v1/) | Backend REST API root |
 | **Interactive API Docs** | [http://localhost:8000/api/docs/](http://localhost:8000/api/docs/) | Swagger UI (OpenAPI 3.0 schema) |
+| **FastAPI AI Docs** | [http://localhost:8001/docs](http://localhost:8001/docs) | Swagger UI for AI Service |
+| **FastAPI AI Health** | [http://localhost:8001/health](http://localhost:8001/health) | AI Service & Redis health status |
 | **ReDoc API Docs** | [http://localhost:8000/api/redoc/](http://localhost:8000/api/redoc/) | ReDoc specification view |
 | **Mailpit Email Inspector** | [http://localhost:8025/](http://localhost:8025/) | Inspect sent emails locally |
 | **PostgreSQL Database** | `localhost:5432` | User: `sandesh`, DB: `sandesh` |
-| **Redis In-Memory Store** | `localhost:6379` | Databases: `0` (cache), `1` (broker), `2` (results) |
+| **Redis In-Memory Store** | `localhost:6379` | Databases: `0` (cache), `1` (broker), `2` (results), `3` (AI rate limiter) |
 
 ---
 
@@ -77,6 +80,8 @@ http://localhost:3000/dashboard
 | **Stop all Docker services** | `docker compose down` |
 | **View backend logs** | `docker compose logs backend -f` |
 | **View worker logs** | `docker compose logs worker -f` |
+| **View AI service logs** | `docker compose logs ai-service -f` |
+| **Run AI service tests** | `docker compose exec ai-service pytest -v` |
 | **Apply DB migrations** | `docker compose exec backend python manage.py migrate` |
 | **Django management shell** | `docker compose exec backend python manage.py shell` |
 | **Frontend dev server** | `cd frontend && npm run dev` |
@@ -90,6 +95,7 @@ http://localhost:3000/dashboard
 
 For comprehensive guides, refer to the `docs/` directory:
 - [Installation Guide](docs/installation.md) — Prerequisites, environment setup, database migrations, and verification.
+- [AI Service & Gemini Guide](docs/ai-service.md) — Architecture, rate limiting, provider adapters, prompts, and operations for AI infrastructure.
 - [Development Setup & Operations](docs/development-setup.md) — Workflows, real vs mock API modes, Celery, and troubleshooting.
 - [System Architecture](docs/architecture.md) — Architecture diagrams, authentication lifecycle, CSV import, and campaign approval flows.
 - [Project Structure](docs/project-structure.md) — Annotated directory tree of the frontend and backend applications.

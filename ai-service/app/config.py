@@ -1,0 +1,51 @@
+"""
+Configuration settings for SANDESH AI Service.
+Loads configuration from environment variables or .env file.
+"""
+from typing import Optional
+from functools import lru_cache
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Application settings for AI Service."""
+
+    # Server settings
+    AI_SERVICE_HOST: str = "0.0.0.0"
+    AI_SERVICE_PORT: int = 8001
+    AI_SERVICE_NAME: str = "sandesh-ai-service"
+    APP_ENV: str = "development"
+
+    # Security: internal service-to-service authentication token
+    AI_SERVICE_TOKEN: str = "sandesh-ai-service-token-dev-secret"
+
+    # AI Provider settings: "gemini" or "mock"
+    AI_PROVIDER: str = "mock"
+
+    # Gemini settings
+    GEMINI_API_KEY: Optional[str] = None
+    GEMINI_MODEL: str = "gemini-2.5-flash"
+
+    # Redis settings (Database 3 reserved for AI service cache & rate limiting)
+    REDIS_URL: str = "redis://redis:6379/3"
+
+    # Rate limiting: 2 Gemini API attempts per rolling 60 seconds
+    GEMINI_RATE_LIMIT_ATTEMPTS: int = 2
+    GEMINI_RATE_LIMIT_WINDOW_SECONDS: int = 60
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    @property
+    def is_gemini_active(self) -> bool:
+        """Return True if Gemini provider is configured and has an API key."""
+        return self.AI_PROVIDER.lower() == "gemini" and bool(self.GEMINI_API_KEY)
+
+
+@lru_cache()
+def get_settings() -> Settings:
+    """Return cached settings instance."""
+    return Settings()

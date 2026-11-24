@@ -23,7 +23,21 @@ sandesh/
 │   ├── architecture.md       # Architectural deep-dive & integration flows
 │   ├── known-limitations.md  # Master data, external service limits, Milestone 2+ scope
 │   ├── demo-script.md        # Step-by-step reproducible Milestone 1 demonstration
+│   ├── ai-service.md         # Milestone 2 Phase 1: AI Service, Gemini & Rate Limiter guide
 │   └── api/                  # OpenAPI spec, Postman collection & endpoint docs
+├── ai-service/               # FastAPI AI & multilingual service (Milestone 2)
+│   ├── Dockerfile            # Python 3.12-slim non-root container with curl healthcheck
+│   ├── requirements.txt      # FastAPI, google-genai, Redis, Pydantic, pytest
+│   ├── app/                  # Application code
+│   │   ├── main.py           # FastAPI entrypoint, OpenAPI metadata, exception handling
+│   │   ├── config.py         # Pydantic BaseSettings environment configuration
+│   │   ├── security.py       # Inter-service token authentication (X-Service-Token / Bearer)
+│   │   ├── limiter.py        # Atomic Redis Lua sliding window rate limiter (2 req / 60s)
+│   │   ├── schemas/          # Pydantic request/response schemas (generation, health)
+│   │   ├── prompts/          # Public-sector prompts & placeholder definitions
+│   │   ├── providers/        # LLM provider adapters (MockProvider, GeminiProvider)
+│   │   └── routers/          # API routers (/health, /v1/generate)
+│   └── tests/                # Automated pytest suite (validation, security, rate limit, mocks)
 ├── backend/                  # Django REST Framework modular monolith
 └── frontend/                 # Next.js 16 (App Router) frontend application
 ```

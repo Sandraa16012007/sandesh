@@ -17,14 +17,18 @@ flowchart TD
     Redis[("Redis 7 (Cache & Broker)")]
     Worker["Celery 5.7 Worker"]
     Mailpit["Mailpit Local SMTP Inspector"]
+    AIService["FastAPI AI Service (Python 3.12 / Gemini)"]
 
     Client -->|HTTP / React 19| Proxy
     Proxy -->|REST / JWT| API
     API -->|SQL Queries| DB
     API -->|Pub/Sub & Cache| Redis
     API -->|SMTP| Mailpit
+    API -->|REST / Service Token| AIService
+    AIService <-->|Atomic Rate Limiter (DB 3)| Redis
     Redis -->|Tasks Queue| Worker
     Worker -->|Bulk Insert / Chunked Processing| DB
+    Worker -.->|Content Jobs| AIService
 ```
 
 ### Core Subsystems
@@ -36,8 +40,13 @@ flowchart TD
    - Domain-partitioned applications in `backend/apps/`: `accounts`, `audit_logs`, `audience`, `segments`, `campaigns`, `templates`, `masters`, `organizations`, `core`.
    - RFC 7807 unified error envelopes with status codes, error codes, and field validation maps.
    - Append-only audit trail logging sensitive administrative operations.
-3. **Asynchronous Processing (Celery 5.7 / Redis 7)**:
-   - Redis DB 0 for caching, DB 1 for task message brokering, DB 2 for Celery task results.
+3. **AI Service (FastAPI / Pydantic / google-genai / Redis)** *(Milestone 2)*:
+   - Independent microservice handling LLM-powered campaign generation, placeholder adaptation, and channel variant creation.
+   - Dual provider adapter support: deterministic `MockProvider` (offline/testing) and `GeminiProvider` (`google-genai`).
+   - Atomic Redis-backed rolling rate limiter strictly enforcing 2 attempts per 60 seconds with 429 Retry-After.
+   - Inter-service token authentication (`X-Service-Token` / Bearer token).
+4. **Asynchronous Processing (Celery 5.7 / Redis 7)**:
+   - Redis DB 0 for caching, DB 1 for task message brokering, DB 2 for Celery task results, DB 3 for AI service rate limiting.
    - Asynchronous chunked ingestion of large audience CSV files (up to 10,000 rows).
 
 ---

@@ -18,6 +18,8 @@ npm run dev
 #    Frontend Dashboard:   http://localhost:3000/dashboard
 #    Django API Root:      http://localhost:8000/api/v1/
 #    Interactive API Docs: http://localhost:8000/api/docs/
+#    FastAPI AI Docs:      http://localhost:8001/docs
+#    AI Service Health:    http://localhost:8001/health
 #    Mailpit Email UI:     http://localhost:8025/
 ```
 
@@ -43,10 +45,21 @@ docker compose logs -f
 # View logs from a specific container
 docker compose logs backend -f
 docker compose logs worker -f
+docker compose logs ai-service -f
 
 # Restart a specific service (e.g. after code changes)
 docker compose restart backend
 docker compose restart worker
+docker compose restart ai-service
+```
+
+### Running AI Service Tests
+```bash
+# Run all AI service tests inside the container
+docker compose exec ai-service pytest -v
+
+# Run with coverage report
+docker compose exec ai-service pytest --cov=app tests/ -v
 ```
 
 ---
