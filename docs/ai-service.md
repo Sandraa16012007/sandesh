@@ -220,3 +220,45 @@ curl -X POST http://localhost:8001/v1/generate \
     "channels": ["SMS", "WHATSAPP", "EMAIL"]
   }'
 ```
+
+---
+
+## 6. Milestone 2 Phase 2: Django & Frontend Integration
+
+### 6.1 Django Campaign API Endpoint: `POST /api/v1/campaigns/{id}/generate`
+The Django campaign API integrates generative content creation into the campaign workflow under strict governance:
+- **Permission & Ownership Guards**: Enforces `HasCampaignsCreate` and `CanManageCampaign` permissions.
+- **Draft Status Only**: Content generation is strictly rejected with `HTTP 400` unless the campaign is in `DRAFT` status (`apps.campaigns.models.CampaignStatus.DRAFT`).
+- **Zero Citizen PII Leakage**: Passes only non-personal campaign metadata:
+  - Campaign `title`, `category`, and `objectives`
+  - Target segment name (e.g., `"Senior Citizens"`) if a segment is linked
+  - Desired `tone` (`informative`, `urgent`, `formal`, `casual`, `empathetic`)
+  - Target channels (`EMAIL`, `SMS`, `WHATSAPP`)
+  - Optional custom user instructions or action modifiers (`shorten`, `expand`, `regenerate`)
+  - Citizen names, phone numbers, emails, addresses, and demographic identities are **never** transmitted to the AI service.
+- **RFC 7807 Error Envelope & Rate Limit Propagation**:
+  - The 2 RPM limit from `ai-service` is propagated directly as `HTTP 429` with `Retry-After: <seconds>` headers.
+  - Upstream network failures or timeouts return standard `HTTP 502`, `HTTP 503`, or `HTTP 504` error envelopes.
+- **Unsaved Draft Preview Contract**: Content generation does **not** mutate campaign status, does not create or overwrite templates, and does not schedule or dispatch messages. It returns an unsaved preview object for human review.
+- **Immutable Audit Logging**: Every generation attempt is recorded in the append-only audit log ledger with action `campaign.ai_generate`.
+
+### 6.2 Frontend "Generate with AI" Panel (`/campaigns/[id]`)
+The Next.js campaign detail page includes a dedicated **Generate with AI** tab and overview banner:
+- **Interactive Controls**:
+  - Instructions textarea with placeholder recommendations.
+  - Tone selection pills: `Informative`, `Urgent`, `Formal`, `Casual`, `Empathetic`.
+  - Channel selector checkboxes: `EMAIL`, `SMS`, `WHATSAPP`.
+- **Live Preview & Editing**:
+  - Structured subject and body display with character counters.
+  - SMS length indicators highlighting GSM vs Unicode segment calculations.
+  - Detected placeholder badge list (e.g., `{{recipient_name}}`, `{{organization_name}}`).
+  - Channel-specific variant tabs with dedicated copy-to-clipboard buttons.
+  - **100% Inline Editable**: Campaign managers can review, edit, and fine-tune every generated message before linking it to templates.
+- **Quick Action Modifiers**:
+  - **Shorten**: Sends instruction to trim copy for concise delivery.
+  - **Expand**: Requests comprehensive messaging with background details and steps.
+  - **Regenerate**: Produces an alternative draft version.
+- **Rate Limit & Loading Resilience**:
+  - Disables duplicate submission while generation is in flight.
+  - Surfaces active countdowns if `HTTP 429` (`Retry-After`) is encountered.
+  - Unsaved preview notice reminding users to save their preferred copy to a template.

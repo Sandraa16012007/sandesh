@@ -12,6 +12,7 @@ import {
   FileTextIcon,
   LoaderIcon,
   RefreshIcon,
+  SparklesIcon,
   UsersIcon,
   XCircleIcon,
 } from "@/components/icons";
@@ -36,6 +37,7 @@ import {
   TEMPLATE_REQUIRED_MESSAGE,
 } from "@/features/campaigns/constants";
 import { CampaignTemplatesTab } from "@/features/campaigns/components/campaign-templates-tab";
+import { CampaignAiPanel } from "@/features/campaigns/components/campaign-ai-panel";
 
 type CampaignAction =
   | "submit"
@@ -103,7 +105,7 @@ export default function CampaignDetailPage() {
   const [action, setAction] = useState<CampaignAction>(null);
   const [reason, setReason] = useState("");
   const [serverError, setServerError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"overview" | "templates">("overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "templates" | "ai">("overview");
 
   const permissions = useMemo(
     () => (campaign ? getCampaignActions(campaign, user) : null),
@@ -306,10 +308,48 @@ export default function CampaignDetailPage() {
                     {campaign.linked_templates.length}
                   </span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("ai")}
+                  className={`flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors ${
+                    activeTab === "ai"
+                      ? "border-[#6D4FD3] text-[#6D4FD3]"
+                      : "border-transparent text-[#5B607A] hover:text-[#0F1222]"
+                  }`}
+                >
+                  <SparklesIcon size={15} />
+                  <span>Generate with AI</span>
+                </button>
               </div>
 
               {activeTab === "overview" ? (
                 <>
+                  {campaign.status === "DRAFT" && (
+                    <div className="flex flex-col gap-3 rounded-lg border border-[#E3E1F1] bg-gradient-to-r from-[#F4F3FB] via-[#F4F3FB]/50 to-white p-4 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="flex items-center gap-3">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#6D4FD3] text-white">
+                          <SparklesIcon size={18} />
+                        </div>
+                        <div>
+                          <p className="text-sm font-semibold text-[#0F1222]">
+                            Drafting campaign messaging?
+                          </p>
+                          <p className="text-xs text-[#5B607A]">
+                            Use SANDESH AI to synthesize channel-tailored copy for Email, SMS, and WhatsApp.
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab("ai")}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-[#6D4FD3] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#5B3FBD]"
+                      >
+                        <SparklesIcon size={14} />
+                        Generate with AI
+                      </button>
+                    </div>
+                  )}
+
                   <div className="rounded-lg border border-[#E3E1F1] bg-white shadow-xs">
                     <div className="border-b border-[#E3E1F1]/70 p-5">
                       <h2 className="text-base font-semibold tracking-tight text-[#0F1222]">
@@ -412,7 +452,7 @@ export default function CampaignDetailPage() {
                     )}
                   </div>
                 </>
-              ) : (
+              ) : activeTab === "templates" ? (
                 <CampaignTemplatesTab
                   campaign={campaign}
                   canManage={Boolean(user && hasPermission(user, "campaigns.manage"))}
@@ -420,6 +460,11 @@ export default function CampaignDetailPage() {
                     refresh();
                     refreshHistory();
                   }}
+                />
+              ) : (
+                <CampaignAiPanel
+                  campaign={campaign}
+                  canEdit={Boolean(permissions.canEdit)}
                 />
               )}
 

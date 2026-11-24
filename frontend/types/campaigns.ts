@@ -137,3 +137,32 @@ export interface CampaignTemplateLinkPayload {
   language: string;
   is_default?: boolean;
 }
+
+// AI Content Generation types (Milestone 2 Phase 2)
+export interface GenerateCampaignContentPayload {
+  instructions?: string;
+  action_type?: "generate" | "regenerate" | "shorten" | "expand";
+  channels?: string[];
+  tone?: string;
+}
+
+export interface ChannelVariant {
+  channel: "EMAIL" | "SMS" | "WHATSAPP" | "PUSH" | "WEB";
+  subject?: string | null;
+  content: string;
+  char_count: number;
+}
+
+export interface GenerateCampaignContentResponse {
+  campaign_title: string;
+  subject: string;
+  content: string;
+  variants: ChannelVariant[];
+  placeholders: string[];
+  category: string;
+  estimated_reading_time_seconds: number;
+  provider: string;
+  model: string;
+  metadata?: Record<string, unknown>;
+}
+

@@ -254,3 +254,61 @@ class CampaignWriteSerializer(serializers.Serializer):
                 {"end_at": "End date/time must be after start date/time."}
             )
         return attrs
+
+
+class CampaignGenerateRequestSerializer(serializers.Serializer):
+    """Payload for POST /api/v1/campaigns/{id}/generate (PRD Milestone 2 Phase 2)."""
+
+    instructions = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        max_length=1000,
+        help_text="Optional prompt/guidance to focus or refine generation.",
+    )
+    action_type = serializers.ChoiceField(
+        choices=["generate", "regenerate", "shorten", "expand"],
+        required=False,
+        default="generate",
+        help_text="Type of generation action: generate, regenerate, shorten, or expand.",
+    )
+    channels = serializers.ListField(
+        child=serializers.ChoiceField(
+            choices=["EMAIL", "SMS", "WHATSAPP", "PUSH", "WEB"]
+        ),
+        required=False,
+        default=["EMAIL", "SMS", "WHATSAPP"],
+        help_text="Target channels to generate variants for.",
+    )
+    tone = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="informative",
+        max_length=50,
+        help_text="Desired communication tone.",
+    )
+
+
+class ChannelVariantSerializer(serializers.Serializer):
+    """Channel-specific message variant returned by AI service."""
+
+    channel = serializers.CharField()
+    subject = serializers.CharField(allow_null=True, required=False)
+    content = serializers.CharField()
+    char_count = serializers.IntegerField()
+
+
+class CampaignGenerateResponseSerializer(serializers.Serializer):
+    """Response payload for campaign AI generation."""
+
+    campaign_title = serializers.CharField()
+    subject = serializers.CharField()
+    content = serializers.CharField()
+    variants = ChannelVariantSerializer(many=True)
+    placeholders = serializers.ListField(child=serializers.CharField())
+    category = serializers.CharField()
+    estimated_reading_time_seconds = serializers.IntegerField()
+    provider = serializers.CharField()
+    model = serializers.CharField()
+    metadata = serializers.DictField(required=False)
+

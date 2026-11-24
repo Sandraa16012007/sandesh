@@ -53,6 +53,7 @@ class AuditAction:
     CAMPAIGN_STATUS_CHANGE = "campaign.status_change"
     CAMPAIGN_TEMPLATE_LINK = "campaign.template_link"
     CAMPAIGN_TEMPLATE_UNLINK = "campaign.template_unlink"
+    CAMPAIGN_AI_GENERATE = "campaign.ai_generate"
 
     # Template lifecycle events
     TEMPLATE_CREATE = "template.create"

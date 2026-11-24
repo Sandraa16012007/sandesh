@@ -4,7 +4,7 @@ import { setAccessToken, clearAuth } from "@/features/auth/authSlice";
 
 export const apiClient = axios.create({
   baseURL: "/api/v1",
-  timeout: 10000,
+  timeout: 60000,
   headers: {
     "Content-Type": "application/json",
   },

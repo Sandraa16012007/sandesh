@@ -10,6 +10,8 @@ import {
   PaginatedCampaign,
   UpdateCampaignPayload,
   CampaignTemplateLinkPayload,
+  GenerateCampaignContentPayload,
+  GenerateCampaignContentResponse,
 } from "@/types/campaigns";
 
 export async function listCampaignsApi(
@@ -154,4 +156,16 @@ export async function unlinkCampaignTemplateApi(
 ): Promise<void> {
   await apiClient.delete(`/campaigns/${id}/templates/${template_id}`);
 }
+
+export async function generateCampaignContentApi(
+  id: number | string,
+  payload: GenerateCampaignContentPayload = {}
+): Promise<GenerateCampaignContentResponse> {
+  const response = await apiClient.post<GenerateCampaignContentResponse>(
+    `/campaigns/${id}/generate`,
+    payload
+  );
+  return response.data;
+}
+
 

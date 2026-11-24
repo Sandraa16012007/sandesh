@@ -27,6 +27,8 @@ from .models import Campaign
 from .permissions import CanApproveCampaign, CanManageCampaign, CanSubmitCampaign
 from .serializers import (
     CampaignDetailSerializer,
+    CampaignGenerateRequestSerializer,
+    CampaignGenerateResponseSerializer,
     CampaignListSerializer,
     CampaignStatusLogSerializer,
     CampaignWriteSerializer,
@@ -36,6 +38,7 @@ from .services import (
     cancel_campaign,
     create_campaign,
     delete_campaign,
+    generate_campaign_content,
     link_template,
     reject_campaign,
     revert_campaign,
@@ -74,7 +77,7 @@ class CampaignViewSet(viewsets.GenericViewSet):
             return [HasCampaignsManage(), CanApproveCampaign()]
         if self.action in {"create"}:
             return [HasCampaignsCreate()]
-        if self.action in {"update", "partial_update", "destroy"}:
+        if self.action in {"update", "partial_update", "destroy", "generate"}:
             return [HasCampaignsCreate(), CanManageCampaign()]
         return [HasCampaignsView()]
 
@@ -418,3 +421,38 @@ class CampaignViewSet(viewsets.GenericViewSet):
             "missing_values": missing_values,
             "is_snapshot": is_snapshot,
         })
+
+    @extend_schema(
+        summary="Generate campaign content with AI",
+        description="Generates draft campaign copy and channel variants using AI. DRAFT campaigns only.",
+        request=CampaignGenerateRequestSerializer,
+        responses={
+            200: CampaignGenerateResponseSerializer,
+            400: OpenApiResponse(description="Validation error or non-draft campaign."),
+            401: OpenApiResponse(description="Not authenticated."),
+            403: OpenApiResponse(description="Permission denied."),
+            404: OpenApiResponse(description="Campaign not found."),
+            429: OpenApiResponse(description="Rate limit exceeded (maximum 2 attempts per rolling 60s)."),
+            502: OpenApiResponse(description="AI service unreachable or returned error."),
+            503: OpenApiResponse(description="AI service temporarily unavailable."),
+            504: OpenApiResponse(description="AI service timed out."),
+        },
+    )
+    @action(detail=True, methods=["post"], url_path="generate")
+    def generate(self, request, pk=None):
+        campaign = self.get_object()
+        serializer = CampaignGenerateRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        validated = serializer.validated_data
+
+        result = generate_campaign_content(
+            campaign,
+            instructions=validated.get("instructions", ""),
+            action_type=validated.get("action_type", "generate"),
+            channels=validated.get("channels"),
+            tone=validated.get("tone", "informative"),
+            actor=request.user,
+            request=request,
+        )
+        return Response(result, status=status.HTTP_200_OK)
+

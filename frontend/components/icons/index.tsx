@@ -965,6 +965,53 @@ export const LoaderIcon: React.FC<IconProps> = ({
   </svg>
 );
 
+export const SparklesIcon: React.FC<IconProps> = ({
+  size = 20,
+  strokeWidth = 2,
+  className = "",
+  ...props
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={strokeWidth}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    {...props}
+  >
+    <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z" />
+    <path d="M19 3v4" />
+    <path d="M21 5h-4" />
+  </svg>
+);
+
+export const CopyIcon: React.FC<IconProps> = ({
+  size = 20,
+  strokeWidth = 2,
+  className = "",
+  ...props
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={strokeWidth}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    {...props}
+  >
+    <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+    <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+  </svg>
+);
+
 // Map for dynamic lookup
 export const iconMap = {
   Dashboard: DashboardIcon,
@@ -1004,6 +1051,8 @@ export const iconMap = {
   UserMinus: UserMinusIcon,
   UserX: UserXIcon,
   Loader: LoaderIcon,
+  Sparkles: SparklesIcon,
+  Copy: CopyIcon,
 } as const;
 
 export type IconName = keyof typeof iconMap;

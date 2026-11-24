@@ -264,3 +264,10 @@ SPECTACULAR_SETTINGS = {
     },
 }
 
+# ------------------------------------------------------------------------------
+# AI Service Integration (Milestone 2)
+# ------------------------------------------------------------------------------
+AI_SERVICE_URL = config("AI_SERVICE_URL", default="http://ai-service:8001")
+AI_SERVICE_TOKEN = config("AI_SERVICE_TOKEN", default="sandesh-ai-service-token-dev-secret")
+AI_SERVICE_TIMEOUT_SECONDS = config("AI_SERVICE_TIMEOUT_SECONDS", default=60.0, cast=float)
+

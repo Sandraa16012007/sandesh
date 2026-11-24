@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from django.db import IntegrityError, transaction
 from django.utils import timezone
-from rest_framework.exceptions import APIException, NotFound, ValidationError
+from rest_framework.exceptions import APIException, NotFound, Throttled, ValidationError
 from rest_framework import status
 
 
@@ -688,3 +688,172 @@ def unlink_template(
         changes={"template_id": template_id, "was_default": was_default},
         request=request,
     )
+
+
+# ---------------------------------------------------------------------------
+# AI Campaign Content Generation (Milestone 2 Phase 2)
+# ---------------------------------------------------------------------------
+
+class AIServiceThrottled(Throttled):
+    """Rate limit exceeded on upstream AI service (429 with Retry-After)."""
+
+    def __init__(self, wait=60, detail=None):
+        super().__init__(wait=wait, detail=detail)
+
+
+class AIServiceBadGateway(APIException):
+    status_code = 502
+    default_detail = "Internal AI service returned an invalid response or authentication error."
+    default_code = "bad_gateway"
+
+
+class AIServiceUnavailable(APIException):
+    status_code = 503
+    default_detail = "AI content generation service is temporarily unavailable."
+    default_code = "service_unavailable"
+
+
+class AIServiceTimeout(APIException):
+    status_code = 504
+    default_detail = "AI content generation service request timed out."
+    default_code = "gateway_timeout"
+
+
+def generate_campaign_content(
+    campaign: Campaign,
+    *,
+    instructions: str = "",
+    action_type: str = "generate",
+    channels: list[str] | None = None,
+    tone: str = "informative",
+    actor=None,
+    request=None,
+) -> dict:
+    """
+    Generate structured campaign messages and channel variants via the AI service.
+
+    Enforces:
+    - Campaign must be in DRAFT status.
+    - Minimal non-personal campaign context (no PII sent to AI).
+    - Internal service-token authentication and explicit timeout.
+    - Rate limit propagation (429 Retry-After, no retries).
+    - Unsaved draft preview returned (does NOT modify campaign status, templates, or approval).
+    """
+    import json
+    import socket
+    import urllib.error
+    import urllib.request
+    from django.conf import settings
+
+    if campaign.status != CampaignStatus.DRAFT:
+        raise ValidationError({"detail": "AI content generation is only allowed for draft campaigns."})
+
+    # 1. Assemble minimal non-personal campaign context
+    # Combine title, description, and objectives for rich generation context
+    context_parts: list[str] = []
+    if campaign.title:
+        context_parts.append(f"Title: {campaign.title}")
+    if campaign.description and campaign.description.strip():
+        context_parts.append(f"Description: {campaign.description.strip()}")
+    if campaign.objectives and campaign.objectives.strip():
+        context_parts.append(f"Objectives: {campaign.objectives.strip()}")
+
+    base_objective = "\n".join(context_parts) if context_parts else campaign.title
+    if len(base_objective) < 5:
+        base_objective = f"Public communication for {campaign.title}"
+
+    key_points: list[str] = []
+    if action_type == "shorten":
+        key_points.append(
+            "CRITICAL: Make the message significantly shorter, more concise, and direct while preserving all essential dates, requirements, and contact info."
+        )
+    elif action_type == "expand":
+        key_points.append(
+            "CRITICAL: Provide a comprehensive, expanded message with detailed context, step-by-step instructions, and thorough guidance."
+        )
+    elif action_type == "regenerate":
+        key_points.append(
+            "CRITICAL: Generate a fresh, alternative creative framing and variation of this communication with compelling phrasing."
+        )
+
+    if instructions and instructions.strip():
+        key_points.append(f"User instructions: {instructions.strip()}")
+
+    audience_profile = None
+    if campaign.segment:
+        audience_profile = {
+            "target_group": campaign.segment.name,
+            "language": "en",
+        }
+
+    selected_channels = channels or ["EMAIL", "SMS", "WHATSAPP"]
+
+    payload = {
+        "objective": base_objective,
+        "category": campaign.category,
+        "audience_profile": audience_profile,
+        "channels": selected_channels,
+        "tone": tone or "informative",
+        "key_points": key_points if key_points else None,
+    }
+
+    # 2. Call FastAPI AI Service with service-token and explicit timeout
+    ai_url = f"{getattr(settings, 'AI_SERVICE_URL', 'http://ai-service:8001').rstrip('/')}/v1/generate"
+    token = getattr(settings, "AI_SERVICE_TOKEN", "sandesh-ai-service-token-dev-secret")
+    timeout = getattr(settings, "AI_SERVICE_TIMEOUT_SECONDS", 30.0)
+
+    req = urllib.request.Request(
+        ai_url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "X-Service-Token": token,
+        },
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as response:
+            res_data = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as http_err:
+        status_code = http_err.code
+        err_body = http_err.read().decode("utf-8")
+        if status_code == 429:
+            retry_after_hdr = http_err.headers.get("Retry-After", "60")
+            try:
+                wait_sec = int(retry_after_hdr)
+            except ValueError:
+                wait_sec = 60
+            raise AIServiceThrottled(
+                wait=wait_sec,
+                detail=f"Gemini API rate limit reached (maximum 2 attempts per rolling 60 seconds). Please retry after {wait_sec} seconds.",
+            )
+        elif status_code in (401, 403):
+            raise AIServiceBadGateway("Failed to authenticate with internal AI service.")
+        elif status_code in (400, 422):
+            raise ValidationError({"detail": f"AI service rejected request payload: {err_body}"})
+        elif status_code == 503:
+            raise AIServiceUnavailable("AI content generation service is temporarily unavailable.")
+        else:
+            raise AIServiceBadGateway(f"AI service returned error HTTP {status_code}: {err_body}")
+    except (urllib.error.URLError, TimeoutError, socket.timeout) as net_err:
+        if isinstance(getattr(net_err, "reason", None), socket.timeout) or isinstance(net_err, TimeoutError):
+            raise AIServiceTimeout("AI service request timed out.")
+        raise AIServiceBadGateway("Could not connect to internal AI service.")
+
+    # 3. Record audit event (unsaved generation preview)
+    record_audit_event(
+        action=AuditAction.CAMPAIGN_AI_GENERATE,
+        actor=actor,
+        entity_type=ENTITY_TYPE,
+        entity_id=str(campaign.pk),
+        changes={
+            "action_type": action_type,
+            "channels": selected_channels,
+            "tone": tone,
+        },
+        request=request,
+    )
+
+    return res_data
+

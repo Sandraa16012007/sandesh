@@ -105,6 +105,29 @@ For comprehensive guides, refer to the `docs/` directory:
 
 ---
 
+## AI Content Generation & Infrastructure (Milestone 2, Day 1)
+
+SANDESH integrates an isolated generative AI microservice (`ai-service`) with the core Django backend and Next.js frontend to assist campaign managers in authoring targeted public communication.
+
+### Architecture & Capabilities
+- **FastAPI Generative Service (`ai-service`)**: Independent Dockerized container communicating over internal network with service-token authentication (`X-Service-Token`).
+- **Provider Adapters**: Dual-provider design with `GeminiProvider` (Google `gemini-2.5-flash` via `google-genai`) and `MockProvider` (deterministic, zero-cost, zero-latency generation for testing and local dev).
+- **Atomic Sliding Window Rate Limiter**: Redis Lua script enforcing a global safety limit of **2 Gemini API attempts per rolling 60 seconds** (preventing free-tier exhaustion).
+- **Campaign AI Endpoint (`POST /api/v1/campaigns/{id}/generate`)**:
+  - Gated by `campaigns.create` / `campaigns.manage` permissions and creator ownership.
+  - Allowed **strictly for `DRAFT` status campaigns** (rejects non-drafts with HTTP 400).
+  - Sends minimal non-personal campaign context (title, category, objectives, target segment name); **zero citizen PII** is transmitted.
+  - Returns structured multi-channel variants (Subject, Email, SMS, WhatsApp) with extracted placeholders (`{{recipient_name}}`, `{{district}}`, etc.).
+  - Preserves immutable audit trails with action `campaign.ai_generate`.
+  - Content returned as an **unsaved draft preview** — does not mutate campaign status, create templates, or schedule delivery.
+- **Frontend "Generate with AI" Panel (`/campaigns/[id]`)**:
+  - Located directly within the campaign detail workspace under the "Generate with AI" tab.
+  - Features prompt input, tone selection pills (`Informative`, `Urgent`, `Formal`, `Casual`, `Empathetic`), channel toggles (`Email`, `SMS`, `WhatsApp`), and quick action buttons (**Shorten**, **Expand**, **Regenerate**).
+  - Fully editable inline preview with character counters and copy-to-clipboard buttons.
+  - Resilient UI handling loading spinners, duplicate submission prevention, and 429 countdown timers from `Retry-After` headers.
+
+---
+
 ## Authentication & Accounts Module (PRD Section 4.5, 8.2, 9.2, 10.3, 12.1)
 
 - **Custom User Model**: Primary identifier email (case-insensitive & unique), role-based status tracking (`PENDING`, `INVITED`, `ACTIVE`, `DEACTIVATED`), check constraints enforcing roles for active users, and `is_active` status mapping.

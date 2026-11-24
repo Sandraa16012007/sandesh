@@ -46,9 +46,12 @@ class GeminiProvider(BaseLLMProvider):
 
     @property
     def client(self) -> genai.Client:
-        """Lazy initialization of google-genai Client."""
+        """Lazy initialization of google-genai Client with v1beta API version."""
         if self._client is None:
-            self._client = genai.Client(api_key=self._api_key)
+            self._client = genai.Client(
+                api_key=self._api_key,
+                http_options=types.HttpOptions(api_version="v1beta"),
+            )
         return self._client
 
     def _call_gemini_sync(self, prompt: str) -> str:
