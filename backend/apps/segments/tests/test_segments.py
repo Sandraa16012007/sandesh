@@ -619,7 +619,7 @@ class TestSegmentViews:
         assert list_resp.json()["results"][0]["id"] == pk
 
     def test_archived_segment_cannot_be_selected_by_campaign(self, admin_user):
-        from apps.campaigns.models import Campaign
+        from apps.campaigns.models import CampaignCategory
         from django.utils import timezone
         self.client.force_authenticate(admin_user)
         create = self.client.post(list_url(), {"name": "CampaignArchivedSeg", "rules": {}}, format="json")
@@ -632,7 +632,7 @@ class TestSegmentViews:
             "/api/v1/campaigns",
             {
                 "title": "Campaign with Archived Seg",
-                "category": "PUBLIC_HEALTH",
+                "category": CampaignCategory.HEALTH_AWARENESS,
                 "objectives": "Testing",
                 "segment": pk,
                 "start_at": (timezone.now() + timezone.timedelta(days=1)).isoformat(),
@@ -641,6 +641,7 @@ class TestSegmentViews:
             format="json",
         )
         assert camp_resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert "segment" in camp_resp.json()["error"]["details"]
 
         # Restore segment
         self.client.patch(detail_url(pk), {"is_active": True}, format="json")
@@ -648,7 +649,7 @@ class TestSegmentViews:
             "/api/v1/campaigns",
             {
                 "title": "Campaign with Restored Seg",
-                "category": "PUBLIC_HEALTH",
+                "category": CampaignCategory.HEALTH_AWARENESS,
                 "objectives": "Testing",
                 "segment": pk,
                 "start_at": (timezone.now() + timezone.timedelta(days=1)).isoformat(),

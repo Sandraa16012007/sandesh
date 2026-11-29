@@ -24,7 +24,7 @@ async def health_check(
     provider = get_provider(settings)
     redis_ok = limiter.ping_redis()
 
-    service_status = "healthy" if (redis_ok or limiter._redis is None) else "degraded"
+    service_status = "degraded" if provider.provider_name == "gemini" and not redis_ok else "healthy"
 
     return HealthResponse(
         status=service_status,

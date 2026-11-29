@@ -1,7 +1,8 @@
 """Campaign generation validation, schema, and content tests."""
 import pytest
 from fastapi import status
-from app.schemas.generation import CampaignCategoryEnum, DeliveryChannelEnum
+from app.prompts.campaign import build_campaign_prompt
+from app.schemas.generation import GenerateCampaignRequest, PromptType
 
 
 def test_generate_campaign_full_response_structure(client, auth_headers):
@@ -108,3 +109,35 @@ def test_generate_validation_invalid_channel(client, auth_headers):
     }
     response = client.post("/v1/generate", json=payload, headers=auth_headers)
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize("prompt_type", list(PromptType))
+def test_prompt_templates_are_versioned(client, auth_headers, prompt_type):
+    payload = {
+        "objective": "Share the opening date with residents.",
+        "category": "PUBLIC_AWARENESS",
+        "prompt_type": prompt_type.value,
+        "channels": ["EMAIL", "PUSH", "WEB"],
+    }
+    prompt = build_campaign_prompt(GenerateCampaignRequest(**payload))
+    assert f"Template: {prompt_type.value} v1" in prompt
+    assert "- PUSH:" in prompt and "- EMAIL:" in prompt and "- WEB:" in prompt
+    assert "- SMS:" not in prompt
+    response = client.post("/v1/generate", json=payload, headers=auth_headers)
+    assert response.status_code == 200
+    assert response.json()["prompt_type"] == prompt_type.value
+    assert response.json()["prompt_version"] == "1"
+    assert [item["channel"] for item in response.json()["variants"]] == payload["channels"]
+
+
+@pytest.mark.parametrize("extra", [
+    {"prompt_type": "unknown"},
+    {"channels": ["EMAIL", "EMAIL"]},
+    {"audience_profile": {"language": "hi"}},
+    {"key_points": [" "]},
+    {"tone": "x" * 51},
+    {"objective": "x" * 5001},
+])
+def test_generate_rejects_invalid_prompt_input(client, auth_headers, extra):
+    payload = {"objective": "Campaign details", "category": "PUBLIC_AWARENESS", **extra}
+    assert client.post("/v1/generate", json=payload, headers=auth_headers).status_code == 422

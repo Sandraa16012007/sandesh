@@ -4,6 +4,7 @@ Loads configuration from environment variables or .env file.
 """
 from typing import Optional
 from functools import lru_cache
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -30,8 +31,8 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://redis:6379/3"
 
     # Rate limiting: 2 Gemini API attempts per rolling 60 seconds
-    GEMINI_RATE_LIMIT_ATTEMPTS: int = 2
-    GEMINI_RATE_LIMIT_WINDOW_SECONDS: int = 60
+    GEMINI_RATE_LIMIT_ATTEMPTS: int = Field(2, ge=1, le=2)
+    GEMINI_RATE_LIMIT_WINDOW_SECONDS: int = Field(60, ge=60)
 
     model_config = SettingsConfigDict(
         env_file=".env",

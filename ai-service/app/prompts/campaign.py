@@ -5,8 +5,9 @@ Aligned with India public communication standards and SANDESH placeholder engine
 from __future__ import annotations
 
 import json
-from typing import List
-from app.schemas.generation import GenerateCampaignRequest
+from dataclasses import dataclass
+
+from app.schemas.generation import CampaignCategoryEnum, DeliveryChannelEnum, GenerateCampaignRequest, PromptType
 
 # The 10 standard SANDESH placeholders (PRD Day 5 / apps.templates.services)
 SANDESH_SUPPORTED_PLACEHOLDERS = [
@@ -33,47 +34,82 @@ Guidelines:
    - {{department}}: Issuing body (e.g. "{{department}}")
    - {{organization_name}}: Organization (e.g. "{{organization_name}}")
    - {{contact_info}}: Helpline, email, or website (e.g. "Helpline: {{contact_info}}")
-   Do NOT invent non-standard placeholders. Only use placeholders from this list.
-3. CHANNEL-SPECIFIC CONSTRAINTS:
-   - SMS: Must be ultra-concise, under 160 characters total, stating the core notice and action.
-   - WHATSAPP: Engaging, structured with emojis, bold headers (*text*), bullet points, and clear call-to-action.
-   - EMAIL: Complete formal notification with clear Subject line, polite greeting, body paragraphs, bulleted key dates/actions, and official closing.
-   - PUSH: Alert headline and single snappy sentence under 100 characters.
-   - WEB: Clear broadcast summary suitable for public notice boards.
-4. TONE: Adapt tone (urgent for emergency, warm and accessible for health/education, formal for official announcements).
+   Do NOT invent non-standard placeholders. Use only the supported_placeholders in the campaign brief.
+3. SOURCE FACTS: Use supplied facts only. Never invent dates, locations, contacts, official instructions, or eligibility.
+4. CHANNELS: Return exactly one variant per requested channel and follow the channel guidance.
 5. STRUCTURED OUTPUT: Output strictly valid JSON matching the required schema. Do not add markdown backticks outside JSON.
 """
 
 
+@dataclass(frozen=True)
+class CampaignPrompt:
+    version: str
+    headline: str
+    guidance: str
+
+
+PROMPTS = {
+    PromptType.AWARENESS: CampaignPrompt(
+        "1", "Awareness Notice", "Explain why the issue matters and give readers one clear action. Use plain language.",
+    ),
+    PromptType.ANNOUNCEMENT: CampaignPrompt(
+        "1", "Public Announcement", "Lead with what is happening, who it affects, and any supplied timing or location.",
+    ),
+    PromptType.EMERGENCY_ALERT: CampaignPrompt(
+        "1", "Emergency Alert", "Lead with the known hazard, affected area and verified immediate action. Use a calm, urgent tone.",
+    ),
+    PromptType.EDUCATIONAL_NOTICE: CampaignPrompt(
+        "1", "Education Notice", "State the opportunity or change, then explain supplied eligibility, deadlines and next steps.",
+    ),
+    PromptType.ORGANIZATIONAL_UPDATE: CampaignPrompt(
+        "1", "Organizational Update", "Summarize the change and its effective date, who is affected, and any action required.",
+    ),
+}
+
+CATEGORY_PROMPTS = {
+    CampaignCategoryEnum.PUBLIC_AWARENESS: PromptType.AWARENESS,
+    CampaignCategoryEnum.HEALTH_AWARENESS: PromptType.AWARENESS,
+    CampaignCategoryEnum.EMERGENCY_ALERT: PromptType.EMERGENCY_ALERT,
+    CampaignCategoryEnum.EDUCATIONAL_NOTIFICATION: PromptType.EDUCATIONAL_NOTICE,
+    CampaignCategoryEnum.ORGANIZATIONAL_ANNOUNCEMENT: PromptType.ANNOUNCEMENT,
+}
+
+CHANNEL_HINTS = {
+    DeliveryChannelEnum.EMAIL: "Formal notice with a subject, clear paragraphs and an official closing.",
+    DeliveryChannelEnum.SMS: "At most 160 characters. State the core notice and action.",
+    DeliveryChannelEnum.WHATSAPP: "Scannable copy with short paragraphs, emphasis and an action.",
+    DeliveryChannelEnum.PUSH: "A short headline and a body of at most 100 characters.",
+    DeliveryChannelEnum.WEB: "A headline and concise public-broadcast summary.",
+}
+
+
+def resolve_prompt(request: GenerateCampaignRequest) -> tuple[PromptType, CampaignPrompt]:
+    prompt_type = request.prompt_type or CATEGORY_PROMPTS[request.category]
+    return prompt_type, PROMPTS[prompt_type]
+
+
 def build_campaign_prompt(request: GenerateCampaignRequest) -> str:
     """Format user prompt payload for the LLM."""
+    prompt_type, template = resolve_prompt(request)
     payload = {
         "objective": request.objective,
         "category": request.category.value,
         "tone": request.tone or "informative",
-        "channels": [c.value for c in (request.channels or [])],
+        "channels": [channel.value for channel in request.channels],
         "audience_profile": request.audience_profile.model_dump() if request.audience_profile else None,
         "key_points": request.key_points or [],
         "supported_placeholders": SANDESH_SUPPORTED_PLACEHOLDERS,
     }
 
-    prompt = f"""Generate a structured public campaign communication based on these requirements:
+    hints = "\n".join(f"- {channel.value}: {CHANNEL_HINTS[channel]}" for channel in request.channels)
+    return f"""Generate a structured public campaign communication.
 
-{json.dumps(payload, indent=2)}
+Template: {prompt_type.value} v{template.version}
+{template.guidance}
 
-Output JSON schema must have:
-{{
-  "campaign_title": "<Concise 3-7 word title>",
-  "subject": "<Compelling primary headline or email subject line>",
-  "content": "<Master English message body with placeholders>",
-  "estimated_reading_time_seconds": <integer seconds>,
-  "variants": [
-    {{
-      "channel": "<EMAIL|SMS|WHATSAPP|PUSH|WEB>",
-      "subject": "<Subject line or null if channel doesn't use it>",
-      "content": "<Channel-specific formatted message body with placeholders>"
-    }}
-  ]
-}}
+Channel guidance:
+{hints}
+
+Campaign brief:
+{json.dumps(payload, indent=2, ensure_ascii=False)}
 """
-    return prompt

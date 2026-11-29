@@ -7,6 +7,7 @@ from __future__ import annotations
 import time
 from typing import List
 
+from app.prompts.campaign import resolve_prompt
 from app.providers.base import BaseLLMProvider
 from app.schemas.generation import (
     CampaignCategoryEnum,
@@ -14,6 +15,7 @@ from app.schemas.generation import (
     DeliveryChannelEnum,
     GenerateCampaignRequest,
     GenerateCampaignResponse,
+    PromptType,
 )
 
 
@@ -38,12 +40,12 @@ class MockProvider(BaseLLMProvider):
         category = request.category
         objective = request.objective.strip()
         audience = request.audience_profile
+        prompt_type, template = resolve_prompt(request)
 
         target = audience.target_group if (audience and audience.target_group) else "Citizens"
         location = audience.location if (audience and audience.location) else "your district"
 
-        # Generate category-specific structured campaign content
-        if category == CampaignCategoryEnum.HEALTH_AWARENESS:
+        if prompt_type == PromptType.AWARENESS and category == CampaignCategoryEnum.HEALTH_AWARENESS:
             title = "Community Health Notice: " + objective[:40].rstrip(".")
             subject = f"Important Health Advisory for {location}: {objective[:50]}"
             content = (
@@ -57,20 +59,17 @@ class MockProvider(BaseLLMProvider):
                 f"For emergency support, contact Helpline: {{{{contact_info}}}}.\n\n"
                 f"Issued in public interest by {{{{department}}}}, {{{{organization_name}}}}."
             )
-        elif category == CampaignCategoryEnum.EMERGENCY_ALERT:
+        elif prompt_type == PromptType.EMERGENCY_ALERT:
             title = "EMERGENCY ALERT: " + objective[:40].rstrip(".")
             subject = f"URGENT ALERT: {objective[:50]} for {{{{district}}}}"
             content = (
                 f"URGENT NOTICE FOR {{{{district}}}}, {{{{state}}}}.\n\n"
                 f"Dear {{{{recipient_name}}}},\n\n"
                 f"Alert from {{{{department}}}}: {objective}\n\n"
-                f"Immediate safety instructions:\n"
-                f"1. Remain indoors and stay tuned to local civil administration advisories.\n"
-                f"2. Keep emergency contacts ready: Helpline: {{{{contact_info}}}}.\n"
-                f"3. Help elderly and vulnerable community members.\n\n"
+                f"Follow updates from {{{{department}}}}. For current information, contact {{{{contact_info}}}}.\n\n"
                 f"Authorized by {{{{department}}}}, {{{{organization_name}}}}."
             )
-        elif category == CampaignCategoryEnum.PUBLIC_AWARENESS:
+        elif prompt_type == PromptType.AWARENESS:
             title = "Public Advisory: " + objective[:40].rstrip(".")
             subject = f"Citizen Information: {objective[:50]}"
             content = (
@@ -80,7 +79,7 @@ class MockProvider(BaseLLMProvider):
                 f"Together, we can build a stronger and cleaner community. For more information, visit our portal or contact {{{{contact_info}}}}.\n\n"
                 f"Warm regards,\n{{{{department}}}}, {{{{organization_name}}}}"
             )
-        elif category == CampaignCategoryEnum.EDUCATIONAL_NOTIFICATION:
+        elif prompt_type == PromptType.EDUCATIONAL_NOTICE:
             title = "Education Update: " + objective[:40].rstrip(".")
             subject = f"Educational Notification: {objective[:50]}"
             content = (
@@ -90,7 +89,16 @@ class MockProvider(BaseLLMProvider):
                 f"Please ensure all required documents are prepared. Contact {{{{contact_info}}}} for guidance.\n\n"
                 f"Best wishes,\n{{{{department}}}}, {{{{organization_name}}}}"
             )
-        else:  # ORGANIZATIONAL_ANNOUNCEMENT
+        elif prompt_type == PromptType.ORGANIZATIONAL_UPDATE:
+            title = f"Organizational Update: {objective[:40].rstrip('.')}"
+            subject = f"Update from {{{{organization_name}}}}: {objective[:50]}"
+            content = (
+                f"Dear {{{{recipient_name}}}},\n\n"
+                f"{{{{organization_name}}}} shares this update for {target.lower()} in {location}.\n\n"
+                f"{objective}\n\n"
+                f"For questions, contact {{{{department}}}} at {{{{contact_info}}}}."
+            )
+        else:
             title = "Official Notice: " + objective[:40].rstrip(".")
             subject = f"Official Announcement: {objective[:50]}"
             content = (
@@ -101,18 +109,16 @@ class MockProvider(BaseLLMProvider):
                 f"Issued by: {{{{department}}}}"
             )
 
+        if request.prompt_type:
+            title = f"{template.headline}: {objective[:40].rstrip('.')}"
+            subject = f"{template.headline}: {objective[:50]}"
+
         # Generate channel variants
         variants: List[ChannelVariant] = []
-        requested_channels = request.channels or [
-            DeliveryChannelEnum.EMAIL,
-            DeliveryChannelEnum.SMS,
-            DeliveryChannelEnum.WHATSAPP,
-        ]
-
-        for channel in requested_channels:
+        for channel in request.channels:
             if channel == DeliveryChannelEnum.SMS:
                 # SMS must be strictly concise (<160 chars)
-                sms_body = f"SANDESH Alert: {objective[:85]}... Pls visit center or call {{{{contact_info}}}}. -{{{{department}}}}"
+                sms_body = f"SANDESH Alert: {objective[:85].rstrip()}... Details: {{{{contact_info}}}}."
                 variants.append(
                     ChannelVariant(
                         channel=DeliveryChannelEnum.SMS,
@@ -185,6 +191,8 @@ class MockProvider(BaseLLMProvider):
             estimated_reading_time_seconds=reading_time,
             provider=self.provider_name,
             model=self.model_name,
+            prompt_type=prompt_type,
+            prompt_version=template.version,
             metadata={
                 "mock": True,
                 "latency_seconds": round(elapsed, 4),

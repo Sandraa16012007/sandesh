@@ -10,6 +10,7 @@ import {
   AudienceIcon,
   SegmentsIcon,
   CampaignsIcon,
+  SparklesIcon,
   TemplatesIcon,
   AuditLogsIcon,
   SettingsIcon,
@@ -23,6 +24,7 @@ import { useAppDispatch, useAppSelector } from "@/lib/store";
 import { clearAuth } from "@/features/auth/authSlice";
 import { logoutApi } from "@/api/auth";
 import { usePermission, useIsReadOnly } from "@/hooks";
+import { studioText } from "@/il8n/en/ai-studio";
 
 // ---------------------------------------------------------------------------
 // Sub-components (declared at module scope to satisfy react-hooks/static-components)
@@ -241,13 +243,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
             />
           )}
           {canCampaigns && (
-            <NavLinkItem
-              href="/campaigns"
-              icon={CampaignsIcon}
-              label="Campaigns"
-              active={isActive("/campaigns")}
-              onClick={onClose}
-            />
+            <>
+              <NavLinkItem
+                href="/campaigns"
+                icon={CampaignsIcon}
+                label="Campaigns"
+                active={isActive("/campaigns")}
+                onClick={onClose}
+              />
+              <NavLinkItem
+                href="/ai-studio"
+                icon={SparklesIcon}
+                label={studioText.title}
+                active={isActive("/ai-studio")}
+                onClick={onClose}
+              />
+            </>
           )}
           {canTemplates && (
             <NavLinkItem

@@ -7,8 +7,6 @@ No automatic retries.
 from __future__ import annotations
 
 import logging
-import math
-import time
 import uuid
 from typing import Optional, Tuple
 
@@ -21,16 +19,16 @@ logger = logging.getLogger(__name__)
 
 # Atomic sliding window Lua script
 # KEYS[1]: Rate limit key
-# ARGV[1]: Current UNIX epoch timestamp (seconds with microsecond precision)
-# ARGV[2]: Window size in seconds (e.g. 60)
-# ARGV[3]: Maximum allowed attempts in window (e.g. 2)
-# ARGV[4]: Unique member identifier for this attempt
+# ARGV[1]: Window size in seconds
+# ARGV[2]: Maximum allowed attempts
+# ARGV[3]: Unique member identifier for this attempt
 LUA_SLIDING_WINDOW = """
 local key = KEYS[1]
-local now = tonumber(ARGV[1])
-local window = tonumber(ARGV[2])
-local limit = tonumber(ARGV[3])
-local member_id = ARGV[4]
+local clock = redis.call('TIME')
+local now = tonumber(clock[1]) + tonumber(clock[2]) / 1000000
+local window = tonumber(ARGV[1])
+local limit = tonumber(ARGV[2])
+local member_id = ARGV[3]
 
 local clear_before = now - window
 
@@ -71,8 +69,6 @@ class RateLimiter:
     def __init__(self, settings: Optional[Settings] = None, redis_client: Optional[redis.Redis] = None):
         self.settings = settings or get_settings()
         self._redis: Optional[redis.Redis] = redis_client
-        self._script = None
-        self._memory_log: list[float] = []  # Fallback for testing when Redis is disabled
 
     @property
     def redis_client(self) -> Optional[redis.Redis]:
@@ -103,59 +99,24 @@ class RateLimiter:
     def check_and_record_attempt(
         self,
         key: str = "sandesh:ai:ratelimit:gemini",
-        limit: Optional[int] = None,
-        window: Optional[int] = None,
     ) -> Tuple[bool, int, int]:
         """
         Atomically check and record an attempt within the rolling window.
         Returns:
             Tuple[allowed (bool), remaining (int), retry_after_seconds (int)]
         """
-        max_attempts = limit or self.settings.GEMINI_RATE_LIMIT_ATTEMPTS
-        window_sec = window or self.settings.GEMINI_RATE_LIMIT_WINDOW_SECONDS
-        now = time.time()
-        member_id = f"{now}:{uuid.uuid4().hex}"
-
         client = self.redis_client
-        if client is not None:
-            try:
-                # Load or execute Lua script atomically
-                res = client.eval(
-                    LUA_SLIDING_WINDOW,
-                    1,
-                    key,
-                    str(now),
-                    str(window_sec),
-                    str(max_attempts),
-                    member_id,
-                )
-                allowed = bool(res[0])
-                remaining = int(res[1])
-                retry_after = int(res[2])
-                return allowed, remaining, retry_after
-            except redis.RedisError as exc:
-                logger.error("Redis error during rate limiting: %s. Falling back to in-memory limiter.", exc)
-
-        # In-memory sliding window fallback (e.g. for unit tests or redis outage)
-        return self._in_memory_check(now, max_attempts, window_sec)
-
-    def _in_memory_check(self, now: float, limit: int, window: int) -> Tuple[bool, int, int]:
-        """In-memory sliding window calculation."""
-        cutoff = now - window
-        self._memory_log = [ts for ts in self._memory_log if ts > cutoff]
-
-        if len(self._memory_log) < limit:
-            self._memory_log.append(now)
-            remaining = limit - len(self._memory_log)
-            return True, remaining, 0
-        else:
-            oldest = min(self._memory_log) if self._memory_log else now
-            retry_after = max(1, math.ceil(oldest + window - now))
-            return False, 0, retry_after
-
-    def reset_in_memory(self) -> None:
-        """Clear in-memory state for testing."""
-        self._memory_log.clear()
+        if client is None:
+            raise redis.ConnectionError("Redis is not configured for Gemini rate limiting.")
+        result = client.eval(
+            LUA_SLIDING_WINDOW,
+            1,
+            key,
+            str(self.settings.GEMINI_RATE_LIMIT_WINDOW_SECONDS),
+            str(self.settings.GEMINI_RATE_LIMIT_ATTEMPTS),
+            uuid.uuid4().hex,
+        )
+        return bool(result[0]), int(result[1]), int(result[2])
 
 
 _global_limiter: Optional[RateLimiter] = None
@@ -178,7 +139,14 @@ def enforce_gemini_rate_limit(limiter: RateLimiter = None) -> None:
     if limiter is None:
         limiter = get_rate_limiter()
 
-    allowed, remaining, retry_after = limiter.check_and_record_attempt()
+    try:
+        allowed, _, retry_after = limiter.check_and_record_attempt()
+    except redis.RedisError as exc:
+        logger.warning("Gemini rate limiter unavailable (%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Gemini rate limiting is temporarily unavailable.",
+        ) from exc
     if not allowed:
         logger.warning("Gemini API rate limit exceeded. Retry after %d seconds.", retry_after)
         raise HTTPException(

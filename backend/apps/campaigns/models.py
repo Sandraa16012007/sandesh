@@ -19,7 +19,6 @@ from __future__ import annotations
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
-from django.db.models.functions import Lower
 from django.utils.translation import gettext_lazy as _
 
 
@@ -294,3 +293,52 @@ class CampaignTemplate(models.Model):
 
     def __str__(self) -> str:
         return f"CampaignTemplate(campaign={self.campaign_id}, template={self.template_id})"
+
+
+class GenerationRequest(models.Model):
+    """A completed request to create a version of campaign copy."""
+
+    class Operation(models.TextChoices):
+        GENERATE = "generate", "Generate"
+        REGENERATE = "regenerate", "Regenerate"
+        REVISE = "revise", "Manual revision"
+
+    campaign = models.ForeignKey(Campaign, on_delete=models.CASCADE, related_name="generation_requests")
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="generation_requests"
+    )
+    operation = models.CharField(max_length=12, choices=Operation.choices)
+    idempotency_key = models.CharField(max_length=128, null=True, blank=True)
+    parameters = models.JSONField(default=dict)
+    generation_options = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["campaign", "author", "idempotency_key"],
+                name="uniq_campaign_generation_request_key",
+            ),
+        ]
+
+
+class GeneratedContent(models.Model):
+    """An immutable copy of a campaign draft version."""
+
+    class Status(models.TextChoices):
+        DRAFT = "DRAFT", "Draft"
+
+    campaign = models.ForeignKey(Campaign, on_delete=models.CASCADE, related_name="generated_content")
+    generation_request = models.OneToOneField(
+        GenerationRequest, on_delete=models.CASCADE, related_name="result"
+    )
+    parent = models.OneToOneField(
+        "self", on_delete=models.CASCADE, null=True, blank=True, related_name="next_version"
+    )
+    version = models.PositiveIntegerField(default=1)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
+    payload = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-id"]

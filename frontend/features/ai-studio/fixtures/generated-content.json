@@ -1,0 +1,104 @@
+[
+  {
+    "id": 101,
+    "campaign_id": 7,
+    "generation_request_id": 201,
+    "author_id": 1,
+    "parent_id": null,
+    "version": 1,
+    "status": "DRAFT",
+    "operation": "generate",
+    "created_at": "2026-11-25T09:00:00Z",
+    "campaign_title": "Library hours update",
+    "subject": "New library hours start Monday",
+    "content": "Hello {{recipient_name}},\n\nThe community library will open at 9 am on weekdays starting Monday. Check the noticeboard for holiday hours.",
+    "variants": [
+      {
+        "channel": "EMAIL",
+        "subject": "Weekday hours at your community library",
+        "content": "The library will open at 9 am on weekdays from Monday.",
+        "char_count": 54
+      },
+      {
+        "channel": "SMS",
+        "subject": null,
+        "content": "Library update: weekday opening time moves to 9 am from Monday.",
+        "char_count": 63
+      }
+    ],
+    "placeholders": ["recipient_name"],
+    "category": "ORGANIZATIONAL_ANNOUNCEMENT",
+    "estimated_reading_time_seconds": 8,
+    "provider": "mock",
+    "model": "sandesh-mock-engine-v1",
+    "prompt_type": "announcement",
+    "prompt_version": "1",
+    "metadata": { "mock": true }
+  },
+  {
+    "id": 102,
+    "campaign_id": 7,
+    "generation_request_id": 202,
+    "author_id": 1,
+    "parent_id": 101,
+    "version": 2,
+    "status": "DRAFT",
+    "operation": "revise",
+    "created_at": "2026-11-25T09:05:00Z",
+    "campaign_title": "Library hours update",
+    "subject": "Library opens at 9 am from Monday",
+    "content": "Hello {{recipient_name}},\n\nStarting Monday, the community library opens at 9 am on weekdays. Holiday hours are posted on the noticeboard.",
+    "variants": [
+      {
+        "channel": "EMAIL",
+        "subject": "Weekday hours at your community library",
+        "content": "The library will open at 9 am on weekdays from Monday.",
+        "char_count": 54
+      },
+      {
+        "channel": "SMS",
+        "subject": null,
+        "content": "Library update: weekday opening time moves to 9 am from Monday.",
+        "char_count": 63
+      }
+    ],
+    "placeholders": ["recipient_name"],
+    "category": "ORGANIZATIONAL_ANNOUNCEMENT",
+    "estimated_reading_time_seconds": 8,
+    "provider": "mock",
+    "model": "sandesh-mock-engine-v1",
+    "prompt_type": "announcement",
+    "prompt_version": "1",
+    "metadata": { "mock": true }
+  },
+  {
+    "id": 103,
+    "campaign_id": 7,
+    "generation_request_id": 203,
+    "author_id": 1,
+    "parent_id": 102,
+    "version": 3,
+    "status": "DRAFT",
+    "operation": "regenerate",
+    "created_at": "2026-11-25T09:10:00Z",
+    "campaign_title": "Weekday library opening",
+    "subject": "Plan your next library visit",
+    "content": "From Monday, you can visit the community library from 9 am on weekdays.",
+    "variants": [
+      {
+        "channel": "SMS",
+        "subject": null,
+        "content": "Plan your library visit: doors open at 9 am on weekdays from Monday.",
+        "char_count": 68
+      }
+    ],
+    "placeholders": [],
+    "category": "ORGANIZATIONAL_ANNOUNCEMENT",
+    "estimated_reading_time_seconds": 5,
+    "provider": "mock",
+    "model": "sandesh-mock-engine-v1",
+    "prompt_type": "announcement",
+    "prompt_version": "1",
+    "metadata": { "mock": true }
+  }
+]

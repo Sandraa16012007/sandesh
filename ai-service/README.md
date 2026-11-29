@@ -7,10 +7,11 @@ FastAPI-powered AI Content Generation & Multilingual Communication Engine (Miles
 - **Provider Adapters**:
   - `MockProvider`: Deterministic, zero-cost generation for offline development and CI tests.
   - `GeminiProvider`: Google GenAI SDK integration (`google-genai`) with configurable `GEMINI_MODEL` (`gemini-2.5-flash`).
-- **Atomic Redis Rate Limiting**: Global sliding window enforcing max 2 Gemini API attempts per rolling 60 seconds across all containers, returning HTTP 429 with `Retry-After`.
+- **Atomic Redis Rate Limiting**: Global sliding window enforcing max 2 Gemini API attempts per rolling 60 seconds across all containers. Exhaustion returns HTTP 429 with `Retry-After`. Redis unavailability returns HTTP 503 before Gemini is called.
 - **Internal Security**: Service-to-service authentication via `X-Service-Token` or `Bearer` tokens.
 - **SANDESH Placeholders**: Native support for the 10 standard placeholders (`{{recipient_name}}`, `{{district}}`, `{{department}}`, `{{contact_info}}`, etc.).
 - **Multi-Channel Variants**: Tailored variants for Email, SMS (<=160 chars), WhatsApp, Push, and Web.
+- **Versioned Prompts**: Awareness, announcements, emergency alerts, educational notices and organizational updates. Responses include `prompt_type` and `prompt_version`. See the [request and response examples](../docs/ai-service.md#22-secured-campaign-content-generation).
 
 ## Endpoints
 - `GET /health`: Health and dependency status

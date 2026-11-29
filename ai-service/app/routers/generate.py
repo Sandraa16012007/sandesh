@@ -5,6 +5,7 @@ Rate-limited by atomic Redis rolling limit (2 attempts / 60 seconds).
 """
 import logging
 from fastapi import APIRouter, Depends, HTTPException, status
+from starlette.concurrency import run_in_threadpool
 
 from app.config import Settings, get_settings
 from app.limiter import RateLimiter, enforce_gemini_rate_limit, get_rate_limiter
@@ -27,7 +28,7 @@ router = APIRouter(prefix="/v1", tags=["AI Campaign Generation"])
     status_code=status.HTTP_200_OK,
     summary="Generate Campaign Content & Variants",
     description=(
-        "Generate a structured, localized campaign communication and multi-channel variants "
+        "Generate structured English campaign copy and multi-channel variants "
         "(Email, SMS, WhatsApp, Web Push, Web Broadcast) from a high-level objective and category. "
         "Secured via internal service token. Atomic Redis rate limiting strictly enforces maximum "
         "2 Gemini API attempts per rolling 60 seconds with no automatic retries."
@@ -65,26 +66,26 @@ async def generate_campaign(
 
     # If the provider is Gemini, enforce the global Redis rate limit (2 attempts per 60s)
     if provider.provider_name == "gemini":
-        enforce_gemini_rate_limit(limiter)
+        await run_in_threadpool(enforce_gemini_rate_limit, limiter)
 
     try:
         response = await provider.generate_campaign(request)
         return response
     except ValueError as val_err:
-        logger.error("Content generation parsing error: %s", val_err)
+        logger.warning("Content generation parsing error (%s)", type(val_err).__name__)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error parsing AI generation output: {str(val_err)}",
-        )
+            detail="Invalid AI generation output.",
+        ) from val_err
     except RuntimeError as run_err:
         logger.error("AI provider error: %s", run_err)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Upstream AI generation service error: {str(run_err)}",
-        )
+            detail="Upstream AI generation service error.",
+        ) from run_err
     except Exception as exc:
-        logger.exception("Unexpected error during campaign generation: %s", exc)
+        logger.error("Unexpected error during campaign generation (%s)", type(exc).__name__)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Unexpected generation error: {str(exc)}",
-        )
+            detail="Unexpected generation error.",
+        ) from exc

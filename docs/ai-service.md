@@ -97,6 +97,16 @@ The service exposes interactive OpenAPI documentation at `http://localhost:8001/
   - `EDUCATIONAL_NOTIFICATION`
   - `ORGANIZATIONAL_ANNOUNCEMENT`
 
+The optional `prompt_type` selects one of five versioned templates.
+`PUBLIC_AWARENESS` and `HEALTH_AWARENESS` default to `awareness`.
+`EMERGENCY_ALERT` defaults to `emergency_alert`, `EDUCATIONAL_NOTIFICATION`
+to `educational_notice`, and `ORGANIZATIONAL_ANNOUNCEMENT` to `announcement`.
+`organizational_update` is available as an explicit style. Each template
+uses the supplied campaign category and guidance for the requested channels.
+Omitted, null or empty `channels` selects Email, SMS and WhatsApp. The objective
+accepts 5–5,000 characters, the tone up to 50 characters, and `key_points` up to
+10 items of 1,100 characters each. The source language is English.
+
 - **Response Body**:
 ```json
 {
@@ -135,6 +145,8 @@ The service exposes interactive OpenAPI documentation at `http://localhost:8001/
   "estimated_reading_time_seconds": 25,
   "provider": "mock",
   "model": "sandesh-mock-engine-v1",
+  "prompt_type": "awareness",
+  "prompt_version": "1",
   "metadata": {
     "mock": true,
     "latency_seconds": 0.0012,
@@ -151,7 +163,7 @@ Gemini free-tier models have strict request quotas. To guarantee that external r
 
 ### Mechanism
 1. Executed via a single atomic Lua script (`LUA_SLIDING_WINDOW` in `app/limiter.py`).
-2. Purges entries with timestamp older than `now - 60s`.
+2. Uses Redis server time and purges entries at or before `now - 60s`.
 3. Counts remaining attempts in sorted set key `sandesh:ai:ratelimit:gemini`.
 4. If `count < 2`:
    - Adds current timestamp with unique attempt ID.
@@ -163,6 +175,10 @@ Gemini free-tier models have strict request quotas. To guarantee that external r
    - Rejects immediately with **HTTP 429 Too Many Requests**.
    - Emits response header `Retry-After: <retry_after>`.
    - **No automatic retries** are performed.
+
+If Redis is unavailable, Gemini requests return **503** before any provider
+call. Mock generation remains available. Gemini failures count toward the limit
+once the attempt has been admitted.
 
 ---
 
@@ -179,8 +195,8 @@ All settings can be specified via environment variables or in `.env`:
 | `GEMINI_API_KEY` | *(empty)* | Google GenAI API key (required if `AI_PROVIDER=gemini`) |
 | `GEMINI_MODEL` | `gemini-2.5-flash` | Configurable Gemini model identifier |
 | `REDIS_URL` | `redis://redis:6379/3` | Redis connection URL (DB 3 reserved for AI service) |
-| `GEMINI_RATE_LIMIT_ATTEMPTS` | `2` | Maximum allowed attempts within the rolling window |
-| `GEMINI_RATE_LIMIT_WINDOW_SECONDS` | `60` | Duration of the rolling window in seconds |
+| `GEMINI_RATE_LIMIT_ATTEMPTS` | `2` | Can be reduced to 1 |
+| `GEMINI_RATE_LIMIT_WINDOW_SECONDS` | `60` | Can be increased above 60 seconds |
 
 ---
 
@@ -223,42 +239,71 @@ curl -X POST http://localhost:8001/v1/generate \
 
 ---
 
-## 6. Milestone 2 Phase 2: Django & Frontend Integration
+## 6. Django & Frontend Integration
 
 ### 6.1 Django Campaign API Endpoint: `POST /api/v1/campaigns/{id}/generate`
 The Django campaign API integrates generative content creation into the campaign workflow under strict governance:
-- **Permission & Ownership Guards**: Enforces `HasCampaignsCreate` and `CanManageCampaign` permissions.
+- **Permission & Ownership Guards**: Enforces `campaigns.manage` or `campaigns.create` with campaign ownership.
 - **Draft Status Only**: Content generation is strictly rejected with `HTTP 400` unless the campaign is in `DRAFT` status (`apps.campaigns.models.CampaignStatus.DRAFT`).
-- **Zero Citizen PII Leakage**: Passes only non-personal campaign metadata:
-  - Campaign `title`, `category`, and `objectives`
+- **Campaign Context**: Sends the campaign brief and generation options:
+  - Campaign `title`, `category`, `description` and `objectives`
   - Target segment name (e.g., `"Senior Citizens"`) if a segment is linked
   - Desired `tone` (`informative`, `urgent`, `formal`, `casual`, `empathetic`)
-  - Target channels (`EMAIL`, `SMS`, `WHATSAPP`)
+  - Target channels (`EMAIL`, `SMS`, `WHATSAPP`, `PUSH`, `WEB`)
   - Optional custom user instructions or action modifiers (`shorten`, `expand`, `regenerate`)
-  - Citizen names, phone numbers, emails, addresses, and demographic identities are **never** transmitted to the AI service.
+  - Django excludes audience member records. Keep personal data out of the free-text campaign brief and instructions supplied to the provider.
 - **RFC 7807 Error Envelope & Rate Limit Propagation**:
   - The 2 RPM limit from `ai-service` is propagated directly as `HTTP 429` with `Retry-After: <seconds>` headers.
   - Upstream network failures or timeouts return standard `HTTP 502`, `HTTP 503`, or `HTTP 504` error envelopes.
-- **Unsaved Draft Preview Contract**: Content generation does **not** mutate campaign status, does not create or overwrite templates, and does not schedule or dispatch messages. It returns an unsaved preview object for human review.
-- **Immutable Audit Logging**: Every generation attempt is recorded in the append-only audit log ledger with action `campaign.ai_generate`.
+- **Saved Draft Versions**: Successful generation saves a request and its draft copy. The campaign API exposes history, manual revision and explicit regeneration. See the [Campaign API contract](api/campaigns.md#saved-ai-draft-versions).
+- **Immutable Audit Logging**: Successful AI generations are recorded in the append-only audit log with action `campaign.ai_generate`.
 
-### 6.2 Frontend "Generate with AI" Panel (`/campaigns/[id]`)
-The Next.js campaign detail page includes a dedicated **Generate with AI** tab and overview banner:
-- **Interactive Controls**:
-  - Instructions textarea with placeholder recommendations.
-  - Tone selection pills: `Informative`, `Urgent`, `Formal`, `Casual`, `Empathetic`.
-  - Channel selector checkboxes: `EMAIL`, `SMS`, `WHATSAPP`.
-- **Live Preview & Editing**:
-  - Structured subject and body display with character counters.
-  - SMS length indicators highlighting GSM vs Unicode segment calculations.
-  - Detected placeholder badge list (e.g., `{{recipient_name}}`, `{{organization_name}}`).
-  - Channel-specific variant tabs with dedicated copy-to-clipboard buttons.
-  - **100% Inline Editable**: Campaign managers can review, edit, and fine-tune every generated message before linking it to templates.
-- **Quick Action Modifiers**:
-  - **Shorten**: Sends instruction to trim copy for concise delivery.
-  - **Expand**: Requests comprehensive messaging with background details and steps.
-  - **Regenerate**: Produces an alternative draft version.
-- **Rate Limit & Loading Resilience**:
-  - Disables duplicate submission while generation is in flight.
-  - Surfaces active countdowns if `HTTP 429` (`Retry-After`) is encountered.
-  - Unsaved preview notice reminding users to save their preferred copy to a template.
+### 6.2 AI Content Studio (`/ai-studio`)
+
+Open **AI Content Studio** from the sidebar and find a campaign by title or
+code. **Open AI Content Studio** on a campaign detail page uses
+`/ai-studio?campaign=<id>` to preselect it. Campaign viewers can read and copy
+saved versions. Draft owners with `campaigns.create` and users with
+`campaigns.manage` can write while the campaign is in Draft.
+
+- **Generate** starts a new lineage at version 1 with the selected content
+  type, channel hint, and optional instructions. Default fields use the
+  campaign category and the Email, SMS, and WhatsApp channel set.
+- **Regenerate** appends an AI successor to the selected latest version.
+  Default fields reuse its saved generation options.
+- **Edit draft** lets you revise the primary title, subject, and message or a
+  channel variant. **Save revision** appends a manual successor without an AI
+  request. Earlier versions remain available in version history. The channel
+  preview shows subject, message, character counts, and copy controls.
+- The studio loads campaigns and draft history through GET requests. Only
+  **Generate** and **Regenerate** spend Gemini quota. On a 429, both controls wait
+  for `Retry-After`, while manual revision remains available. Retrying the same
+  write after a transient failure reuses its idempotency key.
+- **Translations**, **Personalization**, and **Quality & Review** are placeholders.
+
+The campaign detail **Generate with AI** tab uses the same saved drafts,
+editor, history cache, and quota countdown as the studio. A generation already
+in progress for a campaign continues when you switch between the two views.
+Both views load that result from saved history. The campaign tab also offers
+tone and multi-channel controls, plus the existing **Shorten** and **Expand**
+actions, which each create a new draft.
+
+The running Django database needs `campaigns.0003_generation_drafts`.
+Apply it with `docker compose exec backend python manage.py migrate campaigns`.
+If the draft tables are missing, Django returns `503 draft_storage_unavailable`
+before calling the AI service.
+
+Open SANDESH on the address printed by its Next.js dev server. If the default
+port `3000` is occupied, the server may use `3001`. Open a fresh tab after a
+dev-server restart to load the updated campaign panel. The local Next.js proxy
+allows 75 seconds for Django's default 60-second AI service timeout and draft
+save. The browser allows 90 seconds for generation and regeneration.
+
+For local verification, set `AI_PROVIDER=mock` on the FastAPI service and use
+a draft campaign. Frontend tests stub Axios and use a [sample draft lineage](../frontend/features/ai-studio/fixtures/generated-content.json)
+with generated, manually revised, and regenerated copy.
+
+```bash
+cd frontend
+npm test -- features/ai-studio/studio-page.test.tsx
+```

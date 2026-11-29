@@ -14,11 +14,17 @@ from typing import Optional
 from google import genai
 from google.genai import types
 
-from app.prompts.campaign import SYSTEM_CAMPAIGN_PROMPT, build_campaign_prompt
+from app.prompts.campaign import (
+    SANDESH_SUPPORTED_PLACEHOLDERS,
+    SYSTEM_CAMPAIGN_PROMPT,
+    build_campaign_prompt,
+    resolve_prompt,
+)
 from app.providers.base import BaseLLMProvider
 from app.schemas.generation import (
     ChannelVariant,
     DeliveryChannelEnum,
+    GeminiDraft,
     GenerateCampaignRequest,
     GenerateCampaignResponse,
 )
@@ -50,7 +56,10 @@ class GeminiProvider(BaseLLMProvider):
         if self._client is None:
             self._client = genai.Client(
                 api_key=self._api_key,
-                http_options=types.HttpOptions(api_version="v1beta"),
+                http_options=types.HttpOptions(
+                    api_version="v1beta",
+                    retry_options=types.HttpRetryOptions(attempts=1),
+                ),
             )
         return self._client
 
@@ -60,6 +69,8 @@ class GeminiProvider(BaseLLMProvider):
             system_instruction=SYSTEM_CAMPAIGN_PROMPT,
             temperature=0.3,
             response_mime_type="application/json",
+            response_schema=GeminiDraft,
+            automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         )
         response = self.client.models.generate_content(
             model=self._model_name,
@@ -75,74 +86,59 @@ class GeminiProvider(BaseLLMProvider):
     ) -> GenerateCampaignResponse:
         start_time = time.time()
         user_prompt = build_campaign_prompt(request)
+        prompt_type, template = resolve_prompt(request)
 
         # Run the synchronous API call in asyncio threadpool to avoid blocking event loop
         try:
             raw_json_str = await asyncio.to_thread(self._call_gemini_sync, user_prompt)
         except Exception as exc:
-            logger.error("Gemini API invocation failed: %s", exc)
-            raise RuntimeError(f"Gemini API generation failed: {exc}") from exc
+            logger.error("Gemini API invocation failed (%s)", type(exc).__name__)
+            raise RuntimeError("Gemini API generation failed.") from exc
 
         # Parse JSON
         try:
             parsed = json.loads(raw_json_str)
         except json.JSONDecodeError as exc:
-            logger.error("Failed to parse Gemini output as JSON: %s. Output: %s", exc, raw_json_str)
-            raise ValueError(f"Gemini returned invalid JSON: {exc}") from exc
+            raise ValueError("Gemini returned invalid JSON.") from exc
 
-        # Extract fields
-        title = parsed.get("campaign_title", f"{request.category.value} Notice")
-        subject = parsed.get("subject", title)
-        content = parsed.get("content", request.objective)
-        reading_time = parsed.get("estimated_reading_time_seconds") or max(15, int(len(content.split()) / 3))
-
-        raw_variants = parsed.get("variants", [])
+        draft = GeminiDraft.model_validate(parsed)
+        by_channel = {variant.channel: variant for variant in draft.variants}
+        if len(by_channel) != len(draft.variants):
+            raise ValueError("Gemini returned duplicate channel variants.")
         variants: list[ChannelVariant] = []
-        for v in raw_variants:
-            try:
-                ch_name = v.get("channel", "").upper()
-                ch_enum = DeliveryChannelEnum(ch_name)
-                v_content = v.get("content", "")
-                variants.append(
-                    ChannelVariant(
-                        channel=ch_enum,
-                        subject=v.get("subject"),
-                        content=v_content,
-                        char_count=len(v_content),
-                    )
-                )
-            except Exception as e:
-                logger.warning("Skipping malformed variant %s: %s", v, e)
+        for channel in request.channels:
+            variant = by_channel.get(channel)
+            content = variant.content if variant else draft.content
+            subject = variant.subject if variant else None
+            if channel in (DeliveryChannelEnum.EMAIL, DeliveryChannelEnum.PUSH, DeliveryChannelEnum.WEB):
+                subject = subject or draft.subject
+            limit = {DeliveryChannelEnum.SMS: 160, DeliveryChannelEnum.PUSH: 100}.get(channel, 10000)
+            content = content[:limit].rstrip()
+            if content.rfind("{{") > content.rfind("}}"):
+                content = content.rsplit("{{", 1)[0].rstrip()
+            variants.append(ChannelVariant(channel=channel, subject=subject, content=content, char_count=len(content)))
 
-        # Ensure all requested channels have a variant
-        existing_channels = {v.channel for v in variants}
-        for req_ch in (request.channels or []):
-            if req_ch not in existing_channels:
-                # Fallback variant derived from master content
-                variants.append(
-                    ChannelVariant(
-                        channel=req_ch,
-                        subject=subject if req_ch in (DeliveryChannelEnum.EMAIL, DeliveryChannelEnum.WEB) else None,
-                        content=content[:155] if req_ch == DeliveryChannelEnum.SMS else content,
-                        char_count=len(content[:155] if req_ch == DeliveryChannelEnum.SMS else content),
-                    )
-                )
-
-        combined_text = content + " " + " ".join(v.content for v in variants)
-        placeholders = GenerateCampaignResponse.extract_placeholders(combined_text)
+        texts = [draft.campaign_title, draft.subject, draft.content]
+        for variant in variants:
+            texts.extend((variant.subject or "", variant.content))
+        placeholders = GenerateCampaignResponse.extract_placeholders(" ".join(texts))
+        if set(placeholders).difference(SANDESH_SUPPORTED_PLACEHOLDERS):
+            raise ValueError("Gemini returned unsupported placeholders.")
 
         elapsed = time.time() - start_time
 
         return GenerateCampaignResponse(
-            campaign_title=title,
-            subject=subject,
-            content=content,
+            campaign_title=draft.campaign_title,
+            subject=draft.subject,
+            content=draft.content,
             variants=variants,
             placeholders=placeholders,
             category=request.category,
-            estimated_reading_time_seconds=reading_time,
+            estimated_reading_time_seconds=draft.estimated_reading_time_seconds or max(15, len(draft.content.split()) // 3),
             provider=self.provider_name,
             model=self.model_name,
+            prompt_type=prompt_type,
+            prompt_version=template.version,
             metadata={
                 "latency_seconds": round(elapsed, 4),
                 "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

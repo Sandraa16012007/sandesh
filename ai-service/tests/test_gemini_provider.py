@@ -3,7 +3,7 @@ Tests for GeminiProvider adapter using mocked google-genai Client.
 Verifies prompt construction, response parsing, and error handling
 WITHOUT consuming any real Gemini quota.
 """
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 import pytest
 
 from app.providers.gemini_provider import GeminiProvider
@@ -11,6 +11,7 @@ from app.schemas.generation import (
     CampaignCategoryEnum,
     DeliveryChannelEnum,
     GenerateCampaignRequest,
+    GeminiDraft,
 )
 
 MOCK_GEMINI_JSON_RESPONSE = """{
@@ -84,3 +85,23 @@ async def test_gemini_provider_requires_api_key():
         GeminiProvider(api_key="", model_name="gemini-2.5-flash")
 
     assert "GEMINI_API_KEY must be provided" in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_gemini_uses_api_schema_and_single_sdk_attempt():
+    request = GenerateCampaignRequest(
+        objective="Share the community health notice with residents",
+        category=CampaignCategoryEnum.HEALTH_AWARENESS,
+        channels=[DeliveryChannelEnum.PUSH],
+    )
+    with patch("app.providers.gemini_provider.genai.Client") as client:
+        sdk = client.return_value
+        sdk.models.generate_content.return_value.text = MOCK_GEMINI_JSON_RESPONSE
+        result = await GeminiProvider(api_key="mock-only").generate_campaign(request)
+        assert client.call_args.kwargs["http_options"].retry_options.attempts == 1
+        provider_args = sdk.models.generate_content.call_args.kwargs
+        assert provider_args["config"].response_schema is GeminiDraft
+        assert provider_args["config"].automatic_function_calling.disable is True
+        assert "Template: awareness v1" in provider_args["contents"]
+        assert [variant.channel for variant in result.variants] == [DeliveryChannelEnum.PUSH]
+        assert result.variants[0].char_count <= 100

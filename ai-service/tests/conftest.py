@@ -1,5 +1,6 @@
 """Pytest fixtures and configuration for AI Service tests."""
 from typing import Generator
+import fakeredis
 import pytest
 from fastapi.testclient import TestClient
 
@@ -18,7 +19,7 @@ def override_settings():
         AI_PROVIDER="mock",
         GEMINI_API_KEY="",
         GEMINI_MODEL="gemini-2.5-flash",
-        REDIS_URL="",  # Uses in-memory limiter in tests by default
+        REDIS_URL="",
         GEMINI_RATE_LIMIT_ATTEMPTS=2,
         GEMINI_RATE_LIMIT_WINDOW_SECONDS=60,
         APP_ENV="test",
@@ -29,19 +30,24 @@ def override_settings():
 
 
 @pytest.fixture
-def test_limiter(override_settings):
-    """Isolated in-memory rate limiter for tests."""
-    limiter = RateLimiter(settings=override_settings)
-    limiter.reset_in_memory()
+def redis_server():
+    return fakeredis.FakeServer()
+
+
+@pytest.fixture
+def test_limiter(override_settings, redis_server):
+    """Use a fresh fake Redis per test."""
+    limiter = RateLimiter(settings=override_settings, redis_client=fakeredis.FakeRedis(server=redis_server))
     app.dependency_overrides[get_rate_limiter] = lambda: limiter
     yield limiter
-    limiter.reset_in_memory()
     app.dependency_overrides.pop(get_rate_limiter, None)
 
 
 @pytest.fixture
-def client(test_limiter) -> Generator[TestClient, None, None]:
+def client(test_limiter, override_settings, monkeypatch) -> Generator[TestClient, None, None]:
     """FastAPI TestClient fixture."""
+    monkeypatch.setattr("app.main.get_settings", lambda: override_settings)
+    monkeypatch.setattr("app.main.get_rate_limiter", lambda: test_limiter)
     with TestClient(app) as test_client:
         yield test_client
 

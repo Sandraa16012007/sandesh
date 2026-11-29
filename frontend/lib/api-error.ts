@@ -75,7 +75,7 @@ export function parseApiError(error: unknown): ParsedApiError {
     };
   }
 
-  if (axiosError?.code === "ECONNABORTED") {
+  if (axiosError?.code === "ECONNABORTED" || axiosError?.code === "ETIMEDOUT") {
     return {
       code: "timeout",
       message: "The request timed out. Please try again.",

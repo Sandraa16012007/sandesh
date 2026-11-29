@@ -62,18 +62,18 @@ class TestDashboardSummary:
 
     def test_dashboard_metrics_reflect_database_records(self, admin_user):
         from apps.audience.models import AudienceMember, Gender
-        from apps.campaigns.models import Campaign
-        from apps.masters.models import Language
-        from apps.templates.models import MessageTemplate
+        from apps.campaigns.models import Campaign, CampaignCategory
+        from apps.masters.models import Language, State
+        from apps.templates.models import MessageTemplate, TemplateCategory
         from django.utils import timezone
 
         lang, _ = Language.objects.get_or_create(code="hi", defaults={"name": "Hindi", "native_name": "हिन्दी"})
 
         AudienceMember.objects.create(
-            first_name="Test",
-            last_name="Audience",
+            full_name="Test Audience",
             email="aud@test.gov.in",
             gender=Gender.MALE,
+            state=State.objects.create(code="IN-MH", name="Maharashtra"),
             preferred_language=lang,
             is_active=True,
         )
@@ -81,7 +81,7 @@ class TestDashboardSummary:
         Campaign.objects.create(
             code="CMP-DASH-01",
             title="Dash Camp",
-            category="PUBLIC_HEALTH",
+            category=CampaignCategory.HEALTH_AWARENESS,
             status="APPROVED",
             created_by=admin_user,
             start_at=timezone.now() + timezone.timedelta(days=1),
@@ -91,7 +91,7 @@ class TestDashboardSummary:
         MessageTemplate.objects.create(
             name="Dash Template",
             language=lang,
-            category="PUBLIC_HEALTH",
+            category=TemplateCategory.HEALTH_AWARENESS,
             content="Hello {{recipient_name}}",
             is_active=True,
         )

@@ -50,6 +50,57 @@ DRAFT --submit--> PENDING_APPROVAL --approve--> APPROVED
 
 ## Endpoints
 
+### Saved AI draft versions
+
+All paths below are relative to `/api/v1/campaigns/{id}`.
+
+| Method | Path | Result |
+|---|---|---|
+| POST | `/generate` | 200 with a saved version 1. Existing response fields and action types are supported. |
+| GET | `/generated-content` | 200 with paginated versions, newest first. Supports `page` and `page_size` (maximum 100). |
+| GET | `/generated-content/{content_id}` | 200 with the specified version. IDs from another campaign return 404. |
+| PATCH | `/generated-content/{content_id}` | 201 with a manual successor to the latest version in that lineage. |
+| POST | `/generated-content/{content_id}/regenerate` | 201 with an AI-generated successor to the latest version in that lineage. |
+
+Read endpoints require `campaigns.view`. Writes require `campaigns.manage`
+or `campaigns.create` with campaign ownership. Writes on a campaign outside
+`DRAFT` return 400. A revision or regeneration against a version with an
+existing successor returns 409 `stale_version`.
+
+Each result includes the structured copy, channel variants, placeholders, provider,
+and model, plus `id`, `campaign_id`, `generation_request_id`, `author_id`,
+`created_at`, `status` (`DRAFT`), `operation`, `version` and `parent_id`.
+FastAPI also supplies `prompt_type` and `prompt_version`. A version 1 has a
+null parent. Each successor retains its parent and increases the version by one.
+
+Generation accepts optional `instructions`, `tone`, `channels`, and
+`prompt_type`. Channel choices are `EMAIL`, `SMS`, `WHATSAPP`, `PUSH` and `WEB`.
+The default set is Email, SMS and WhatsApp. Prompt styles are `awareness`,
+`announcement`, `emergency_alert`, `educational_notice`, and
+`organizational_update`. The campaign category determines the default style.
+The existing `/generate` route accepts `action_type` values `generate`,
+`regenerate`, `shorten` and `expand`, and starts a new lineage for each
+successful request. The explicit regenerate endpoint inherits generation
+options from the parent and uses the current campaign brief. Send `{}` to
+reuse those options or supply overrides.
+
+Manual revision accepts any subset of `campaign_title`, `subject`, `content`
+and `variants`, with at least one field required. Supplying `variants` replaces
+the variant list. Each variant takes `channel`, `content` and optional
+`subject`, which is required for Email. SMS and Push bodies allow up to 160
+and 100 characters respectively. The API recalculates variant counts and
+placeholders. Manual revisions use no AI quota.
+
+For safe retries, send an `Idempotency-Key` with each write (1–128 printable
+ASCII characters without spaces). Keys are scoped to the authenticated author
+and campaign. A matching successful request replays the original version and
+status code. Reusing the key for another payload or operation returns 409
+`idempotency_conflict`. Omitting the key starts a new operation. Upstream
+failures leave no saved version and the same key can be retried. Quota
+exhaustion returns 429 with `Retry-After`. An unavailable quota store returns
+503. Missing draft tables return 503 `draft_storage_unavailable` before a
+provider call. Django propagates upstream errors without automatically retrying.
+
 ### `GET /api/v1/campaigns`
 
 Paginated list (`page`, `page_size` up to 100).

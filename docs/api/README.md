@@ -150,6 +150,10 @@ lifecycle, payloads, filters, and error codes.*
 | `POST` | `/api/v1/campaigns/{id}/revert-to-draft` | `APPROVED → DRAFT`; `reason` required |
 | `POST` | `/api/v1/campaigns/{id}/cancel` | `DRAFT`/`PENDING_APPROVAL`/`APPROVED → CANCELLED`; `reason` required |
 | `GET` | `/api/v1/campaigns/{id}/history` | Paginated status timeline (actor/action/reason/timestamp) |
+| `POST` | `/api/v1/campaigns/{id}/generate` | Generate and save a draft version |
+| `GET` | `/api/v1/campaigns/{id}/generated-content` | List saved draft versions |
+| `GET` / `PATCH` | `/api/v1/campaigns/{id}/generated-content/{content_id}` | Retrieve a version or save a manual successor |
+| `POST` | `/api/v1/campaigns/{id}/generated-content/{content_id}/regenerate` | Generate and save an AI successor |
 | `GET` / `POST` | `/api/v1/campaigns/{id}/templates` | List or link a message template (Day 5 integration point) |
 | `PATCH` / `DELETE` | `/api/v1/campaigns/{id}/templates/{template_id}` | Set default or unlink (draft only) |
 

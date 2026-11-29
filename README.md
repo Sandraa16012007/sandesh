@@ -105,7 +105,7 @@ For comprehensive guides, refer to the `docs/` directory:
 
 ---
 
-## AI Content Generation & Infrastructure (Milestone 2, Day 1)
+## AI Content Generation (Milestone 2, Days 1–2)
 
 SANDESH integrates an isolated generative AI microservice (`ai-service`) with the core Django backend and Next.js frontend to assist campaign managers in authoring targeted public communication.
 
@@ -116,15 +116,20 @@ SANDESH integrates an isolated generative AI microservice (`ai-service`) with th
 - **Campaign AI Endpoint (`POST /api/v1/campaigns/{id}/generate`)**:
   - Gated by `campaigns.create` / `campaigns.manage` permissions and creator ownership.
   - Allowed **strictly for `DRAFT` status campaigns** (rejects non-drafts with HTTP 400).
-  - Sends minimal non-personal campaign context (title, category, objectives, target segment name); **zero citizen PII** is transmitted.
+  - Sends the campaign brief and target segment name. Audience member records are excluded.
   - Returns structured multi-channel variants (Subject, Email, SMS, WhatsApp) with extracted placeholders (`{{recipient_name}}`, `{{district}}`, etc.).
   - Preserves immutable audit trails with action `campaign.ai_generate`.
-  - Content returned as an **unsaved draft preview** — does not mutate campaign status, create templates, or schedule delivery.
-- **Frontend "Generate with AI" Panel (`/campaigns/[id]`)**:
-  - Located directly within the campaign detail workspace under the "Generate with AI" tab.
-  - Features prompt input, tone selection pills (`Informative`, `Urgent`, `Formal`, `Casual`, `Empathetic`), channel toggles (`Email`, `SMS`, `WhatsApp`), and quick action buttons (**Shorten**, **Expand**, **Regenerate**).
-  - Fully editable inline preview with character counters and copy-to-clipboard buttons.
-  - Resilient UI handling loading spinners, duplicate submission prevention, and 429 countdown timers from `Retry-After` headers.
+  - Saves generated copy as a draft version with author and prompt provenance. Campaign users can list, retrieve, revise and explicitly regenerate saved versions through the [Campaign API](docs/api/campaigns.md#saved-ai-draft-versions).
+  - Supports optional idempotency keys on draft writes and English prompt templates for awareness, announcements, emergencies, education and organizational updates.
+  - Apply migration `campaigns.0003_generation_drafts` with `docker compose exec backend python manage.py migrate`.
+- **AI Content Studio (`/ai-studio`)**:
+  - Open from the sidebar or use **Open AI Content Studio** on a campaign detail page to preselect that campaign.
+  - Choose a content type and channel hint, add optional instructions, and generate a saved draft. Use version history to review past drafts, edit the current version, or explicitly regenerate it.
+  - The studio loads saved drafts without spending Gemini quota. Generation pauses when Gemini returns a quota limit, and manual revision remains available for editable drafts.
+  - See the [Day 2 studio guide](docs/ai-service.md#62-ai-content-studio-ai-studio) and [sample draft lineage](frontend/features/ai-studio/fixtures/generated-content.json).
+- **Campaign AI panel (`/campaigns/[id]`)**:
+  - The **Generate with AI** tab uses the studio's saved drafts, version history, and editor for that campaign.
+  - The tab also provides tone selection, multi-channel selection, and **Shorten** and **Expand** actions.
 
 ---
 

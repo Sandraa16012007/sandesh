@@ -19,14 +19,8 @@ from __future__ import annotations
 
 from django.db import IntegrityError, transaction
 from django.utils import timezone
-from rest_framework.exceptions import APIException, NotFound, Throttled, ValidationError
 from rest_framework import status
-
-
-class Conflict(APIException):
-    status_code = status.HTTP_409_CONFLICT
-    default_detail = "Conflict."
-    default_code = "invalid_transition"
+from rest_framework.exceptions import APIException, NotFound, Throttled, ValidationError
 
 from apps.audit_logs.constants import AuditAction
 from apps.audit_logs.services import record_audit_event
@@ -41,6 +35,12 @@ from .models import (
 )
 
 ENTITY_TYPE = "campaign"
+
+
+class Conflict(APIException):
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = "Conflict."
+    default_code = "invalid_transition"
 
 # ---------------------------------------------------------------------------
 # Status transition rules (PRD 8.5)
@@ -672,7 +672,6 @@ def unlink_template(
     if not ct:
         raise NotFound("Template is not linked to this campaign.")
     was_default = ct.is_default
-    ct_id = ct.pk
     ct.delete()
     if was_default:
         # Promote another linked template to default automatically (PRD 9.8).
@@ -726,6 +725,7 @@ def generate_campaign_content(
     action_type: str = "generate",
     channels: list[str] | None = None,
     tone: str = "informative",
+    prompt_type: str | None = None,
     actor=None,
     request=None,
 ) -> dict:
@@ -734,10 +734,10 @@ def generate_campaign_content(
 
     Enforces:
     - Campaign must be in DRAFT status.
-    - Minimal non-personal campaign context (no PII sent to AI).
+    - Campaign brief and segment name without audience member records.
     - Internal service-token authentication and explicit timeout.
     - Rate limit propagation (429 Retry-After, no retries).
-    - Unsaved draft preview returned (does NOT modify campaign status, templates, or approval).
+    - Structured response returned to the caller for validation and persistence.
     """
     import json
     import socket
@@ -748,13 +748,13 @@ def generate_campaign_content(
     if campaign.status != CampaignStatus.DRAFT:
         raise ValidationError({"detail": "AI content generation is only allowed for draft campaigns."})
 
-    # 1. Assemble minimal non-personal campaign context
+    # 1. Assemble the campaign brief without querying audience members.
     # Combine title, description, and objectives for rich generation context
     context_parts: list[str] = []
     if campaign.title:
         context_parts.append(f"Title: {campaign.title}")
     if campaign.description and campaign.description.strip():
-        context_parts.append(f"Description: {campaign.description.strip()}")
+        context_parts.append(f"Description: {campaign.description.strip()[:2500]}")
     if campaign.objectives and campaign.objectives.strip():
         context_parts.append(f"Objectives: {campaign.objectives.strip()}")
 
@@ -789,13 +789,15 @@ def generate_campaign_content(
     selected_channels = channels or ["EMAIL", "SMS", "WHATSAPP"]
 
     payload = {
-        "objective": base_objective,
+        "objective": base_objective[:5000],
         "category": campaign.category,
         "audience_profile": audience_profile,
         "channels": selected_channels,
         "tone": tone or "informative",
         "key_points": key_points if key_points else None,
     }
+    if prompt_type is not None:
+        payload["prompt_type"] = prompt_type
 
     # 2. Call FastAPI AI Service with service-token and explicit timeout
     ai_url = f"{getattr(settings, 'AI_SERVICE_URL', 'http://ai-service:8001').rstrip('/')}/v1/generate"
@@ -817,7 +819,7 @@ def generate_campaign_content(
             res_data = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as http_err:
         status_code = http_err.code
-        err_body = http_err.read().decode("utf-8")
+        http_err.close()
         if status_code == 429:
             retry_after_hdr = http_err.headers.get("Retry-After", "60")
             try:
@@ -831,17 +833,18 @@ def generate_campaign_content(
         elif status_code in (401, 403):
             raise AIServiceBadGateway("Failed to authenticate with internal AI service.")
         elif status_code in (400, 422):
-            raise ValidationError({"detail": f"AI service rejected request payload: {err_body}"})
+            raise ValidationError({"detail": "AI service rejected the generation input."})
         elif status_code == 503:
             raise AIServiceUnavailable("AI content generation service is temporarily unavailable.")
         else:
-            raise AIServiceBadGateway(f"AI service returned error HTTP {status_code}: {err_body}")
+            raise AIServiceBadGateway()
+    except ValueError as exc:
+        raise AIServiceBadGateway() from exc
     except (urllib.error.URLError, TimeoutError, socket.timeout) as net_err:
         if isinstance(getattr(net_err, "reason", None), socket.timeout) or isinstance(net_err, TimeoutError):
             raise AIServiceTimeout("AI service request timed out.")
         raise AIServiceBadGateway("Could not connect to internal AI service.")
 
-    # 3. Record audit event (unsaved generation preview)
     record_audit_event(
         action=AuditAction.CAMPAIGN_AI_GENERATE,
         actor=actor,

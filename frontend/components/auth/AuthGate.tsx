@@ -13,6 +13,7 @@ import {
 interface AuthGateProps {
   children: React.ReactNode;
   permission?: PermissionCode | string | string[];
+  returnTo?: string;
 }
 
 /**
@@ -46,7 +47,7 @@ function AuthLoading() {
   );
 }
 
-export function AuthGate({ children, permission }: AuthGateProps) {
+export function AuthGate({ children, permission, returnTo }: AuthGateProps) {
   const router = useRouter();
   const pathname = usePathname();
   const { status, isAuthenticated, user } = useAppSelector((state) => state.auth);
@@ -61,9 +62,9 @@ export function AuthGate({ children, permission }: AuthGateProps) {
   useEffect(() => {
     if (status !== "unauthenticated") return;
 
-    const returnUrl = encodeURIComponent(pathname || "/dashboard");
+    const returnUrl = encodeURIComponent(returnTo || pathname || "/dashboard");
     router.replace(`/login?next=${returnUrl}`);
-  }, [status, pathname, router]);
+  }, [status, pathname, router, returnTo]);
 
   useEffect(() => {
     // Wait until the profile (and therefore permissions) is hydrated. During

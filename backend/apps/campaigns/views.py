@@ -11,7 +11,7 @@ entry (see apps.campaigns.services).
 from __future__ import annotations
 
 from django.db.models import Q
-from drf_spectacular.utils import OpenApiResponse, extend_schema
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.pagination import PageNumberPagination
@@ -23,22 +23,24 @@ from apps.accounts.permissions import (
     HasCampaignsView,
 )
 from .filters import CampaignFilter
-from .models import Campaign
+from .generation import DraftStorageUnavailable, get_generated_content, is_missing_draft_storage, save_generated_content
+from .models import Campaign, GenerationRequest
 from .permissions import CanApproveCampaign, CanManageCampaign, CanSubmitCampaign
 from .serializers import (
     CampaignDetailSerializer,
     CampaignGenerateRequestSerializer,
-    CampaignGenerateResponseSerializer,
+    CampaignGenerationOptionsSerializer,
     CampaignListSerializer,
     CampaignStatusLogSerializer,
     CampaignWriteSerializer,
+    DraftRevisionSerializer,
+    GeneratedContentSerializer,
 )
 from .services import (
     approve_campaign,
     cancel_campaign,
     create_campaign,
     delete_campaign,
-    generate_campaign_content,
     link_template,
     reject_campaign,
     revert_campaign,
@@ -46,6 +48,11 @@ from .services import (
     submit_for_approval,
     unlink_template,
     update_campaign,
+)
+
+IDEMPOTENCY_HEADER = OpenApiParameter(
+    "Idempotency-Key", str, OpenApiParameter.HEADER,
+    description="Optional replay key scoped to the authenticated user and campaign (1–128 ASCII characters without spaces).",
 )
 
 
@@ -59,6 +66,11 @@ class CampaignViewSet(viewsets.GenericViewSet):
     queryset = Campaign.objects.all().select_related("segment", "created_by")
     pagination_class = CampaignPagination
     filterset_class = CampaignFilter
+
+    def handle_exception(self, exc):
+        if is_missing_draft_storage(exc):
+            exc = DraftStorageUnavailable()
+        return super().handle_exception(exc)
 
     def get_permissions(self):
         if self.action in {"list", "retrieve", "history", "templates", "preview"}:
@@ -77,7 +89,9 @@ class CampaignViewSet(viewsets.GenericViewSet):
             return [HasCampaignsManage(), CanApproveCampaign()]
         if self.action in {"create"}:
             return [HasCampaignsCreate()]
-        if self.action in {"update", "partial_update", "destroy", "generate"}:
+        if self.action in {"generate", "revise_generated_content", "regenerate"}:
+            return [CanManageCampaign()]
+        if self.action in {"update", "partial_update", "destroy"}:
             return [HasCampaignsCreate(), CanManageCampaign()]
         return [HasCampaignsView()]
 
@@ -424,14 +438,16 @@ class CampaignViewSet(viewsets.GenericViewSet):
 
     @extend_schema(
         summary="Generate campaign content with AI",
-        description="Generates draft campaign copy and channel variants using AI. DRAFT campaigns only.",
+        description="Generates and saves a new draft lineage with AI. DRAFT campaigns only.",
+        parameters=[IDEMPOTENCY_HEADER],
         request=CampaignGenerateRequestSerializer,
         responses={
-            200: CampaignGenerateResponseSerializer,
+            200: GeneratedContentSerializer,
             400: OpenApiResponse(description="Validation error or non-draft campaign."),
             401: OpenApiResponse(description="Not authenticated."),
             403: OpenApiResponse(description="Permission denied."),
             404: OpenApiResponse(description="Campaign not found."),
+            409: OpenApiResponse(description="Idempotency key conflict."),
             429: OpenApiResponse(description="Rate limit exceeded (maximum 2 attempts per rolling 60s)."),
             502: OpenApiResponse(description="AI service unreachable or returned error."),
             503: OpenApiResponse(description="AI service temporarily unavailable."),
@@ -440,19 +456,66 @@ class CampaignViewSet(viewsets.GenericViewSet):
     )
     @action(detail=True, methods=["post"], url_path="generate")
     def generate(self, request, pk=None):
-        campaign = self.get_object()
-        serializer = CampaignGenerateRequestSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        validated = serializer.validated_data
-
-        result = generate_campaign_content(
-            campaign,
-            instructions=validated.get("instructions", ""),
-            action_type=validated.get("action_type", "generate"),
-            channels=validated.get("channels"),
-            tone=validated.get("tone", "informative"),
-            actor=request.user,
-            request=request,
+        return self._save_generated_content(
+            request, GenerationRequest.Operation.GENERATE, CampaignGenerateRequestSerializer
         )
-        return Response(result, status=status.HTTP_200_OK)
 
+    @extend_schema(
+        summary="List saved campaign draft versions",
+        filters=False,
+        responses={200: GeneratedContentSerializer(many=True)},
+    )
+    def generated_content(self, request, pk=None):
+        campaign = self.get_object()
+        versions = campaign.generated_content.select_related("generation_request")
+        page = self.paginate_queryset(versions)
+        return self.get_paginated_response(GeneratedContentSerializer(page, many=True).data)
+
+    @extend_schema(summary="Retrieve a saved campaign draft version", responses={200: GeneratedContentSerializer})
+    def retrieve_generated_content(self, request, pk=None, content_id=None):
+        return Response(GeneratedContentSerializer(get_generated_content(self.get_object(), content_id)).data)
+
+    @extend_schema(
+        summary="Save a manual revision of the latest draft version",
+        parameters=[IDEMPOTENCY_HEADER],
+        request=DraftRevisionSerializer,
+        responses={
+            201: GeneratedContentSerializer,
+            400: OpenApiResponse(description="Invalid revision or campaign status."),
+            409: OpenApiResponse(description="Stale version or idempotency key conflict."),
+        },
+    )
+    def revise_generated_content(self, request, pk=None, content_id=None):
+        return self._save_generated_content(
+            request, GenerationRequest.Operation.REVISE, DraftRevisionSerializer, content_id
+        )
+
+    @extend_schema(
+        summary="Regenerate the latest draft version with AI",
+        parameters=[IDEMPOTENCY_HEADER],
+        request=CampaignGenerationOptionsSerializer,
+        responses={
+            201: GeneratedContentSerializer,
+            400: OpenApiResponse(description="Invalid options or campaign status."),
+            409: OpenApiResponse(description="Stale version or idempotency key conflict."),
+            429: OpenApiResponse(description="Gemini quota exhausted. See Retry-After."),
+            502: OpenApiResponse(description="AI service unreachable or invalid response."),
+            503: OpenApiResponse(description="AI service temporarily unavailable."),
+            504: OpenApiResponse(description="AI service timed out."),
+        },
+    )
+    def regenerate(self, request, pk=None, content_id=None):
+        return self._save_generated_content(
+            request, GenerationRequest.Operation.REGENERATE, CampaignGenerationOptionsSerializer, content_id,
+            partial=True,
+        )
+
+    def _save_generated_content(self, request, operation, serializer_class, content_id=None, *, partial=False):
+        campaign = self.get_object()
+        serializer = serializer_class(data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        result = save_generated_content(
+            campaign, operation=operation, options=serializer.validated_data, content_id=content_id, request=request
+        )
+        response_status = status.HTTP_200_OK if content_id is None else status.HTTP_201_CREATED
+        return Response(GeneratedContentSerializer(result).data, status=response_status)

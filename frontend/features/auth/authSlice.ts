@@ -1,6 +1,5 @@
 import { createSlice, createAsyncThunk, PayloadAction } from "@reduxjs/toolkit";
 import { UserProfile, UserSummary } from "@/types/auth";
-import { getMeApi } from "@/api/auth";
 
 export type AuthStatus = "initializing" | "authenticated" | "unauthenticated";
 
@@ -37,6 +36,7 @@ export const fetchCurrentUser = createAsyncThunk<
   { rejectValue: string }
 >("auth/fetchCurrentUser", async (_, { rejectWithValue }) => {
   try {
+    const { getMeApi } = await import("@/api/auth");
     const profile = await getMeApi();
     return profile;
   } catch (err: unknown) {

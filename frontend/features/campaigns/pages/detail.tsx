@@ -38,6 +38,7 @@ import {
 } from "@/features/campaigns/constants";
 import { CampaignTemplatesTab } from "@/features/campaigns/components/campaign-templates-tab";
 import { CampaignAiPanel } from "@/features/campaigns/components/campaign-ai-panel";
+import { studioText } from "@/il8n/en/ai-studio";
 
 type CampaignAction =
   | "submit"
@@ -196,6 +197,13 @@ export default function CampaignDetailPage() {
                 </div>
 
                 <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <Link
+                    href={`/ai-studio?campaign=${campaign.id}`}
+                    className="inline-flex items-center gap-2 rounded-md border border-[#E9E2FB] bg-[#F5F3FF] px-4 py-2.5 text-sm font-semibold text-[#6D4FD3] transition-colors hover:bg-[#E9E2FB]"
+                  >
+                    <SparklesIcon size={16} />
+                    {studioText.open}
+                  </Link>
                   <button
                     type="button"
                     onClick={() => {
@@ -464,7 +472,6 @@ export default function CampaignDetailPage() {
               ) : (
                 <CampaignAiPanel
                   campaign={campaign}
-                  canEdit={Boolean(permissions.canEdit)}
                 />
               )}
 

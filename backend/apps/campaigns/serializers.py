@@ -5,12 +5,15 @@ from __future__ import annotations
 
 from rest_framework import serializers
 
+from apps.templates.services import VALID_PLACEHOLDERS, extract_placeholders
+
 from .models import (
     Campaign,
     CampaignCategory,
     CampaignStatus,
     CampaignStatusLog,
-    CampaignTemplate,
+    GeneratedContent,
+    GenerationRequest,
 )
 
 
@@ -256,8 +259,11 @@ class CampaignWriteSerializer(serializers.Serializer):
         return attrs
 
 
-class CampaignGenerateRequestSerializer(serializers.Serializer):
-    """Payload for POST /api/v1/campaigns/{id}/generate (PRD Milestone 2 Phase 2)."""
+CHANNELS = ["EMAIL", "SMS", "WHATSAPP", "PUSH", "WEB"]
+PROMPT_TYPES = ["awareness", "announcement", "emergency_alert", "educational_notice", "organizational_update"]
+
+
+class CampaignGenerationOptionsSerializer(serializers.Serializer):
 
     instructions = serializers.CharField(
         required=False,
@@ -266,18 +272,11 @@ class CampaignGenerateRequestSerializer(serializers.Serializer):
         max_length=1000,
         help_text="Optional prompt/guidance to focus or refine generation.",
     )
-    action_type = serializers.ChoiceField(
-        choices=["generate", "regenerate", "shorten", "expand"],
-        required=False,
-        default="generate",
-        help_text="Type of generation action: generate, regenerate, shorten, or expand.",
-    )
     channels = serializers.ListField(
-        child=serializers.ChoiceField(
-            choices=["EMAIL", "SMS", "WHATSAPP", "PUSH", "WEB"]
-        ),
+        child=serializers.ChoiceField(choices=CHANNELS),
         required=False,
         default=["EMAIL", "SMS", "WHATSAPP"],
+        max_length=len(CHANNELS),
         help_text="Target channels to generate variants for.",
     )
     tone = serializers.CharField(
@@ -287,28 +286,133 @@ class CampaignGenerateRequestSerializer(serializers.Serializer):
         max_length=50,
         help_text="Desired communication tone.",
     )
+    prompt_type = serializers.ChoiceField(choices=PROMPT_TYPES, required=False)
+
+    def validate_channels(self, value):
+        if len(value) != len(set(value)):
+            raise serializers.ValidationError("Each channel may be requested once.")
+        return value or ["EMAIL", "SMS", "WHATSAPP"]
 
 
-class ChannelVariantSerializer(serializers.Serializer):
+class CampaignGenerateRequestSerializer(CampaignGenerationOptionsSerializer):
+    """Payload for the existing campaign generation endpoint."""
+
+    action_type = serializers.ChoiceField(
+        choices=["generate", "regenerate", "shorten", "expand"],
+        required=False,
+        default="generate",
+    )
+
+
+class DraftVariantSerializer(serializers.Serializer):
+    channel = serializers.ChoiceField(choices=CHANNELS)
+    subject = serializers.CharField(allow_null=True, allow_blank=True, required=False, max_length=200)
+    content = serializers.CharField(max_length=10000, trim_whitespace=False)
+
+    def validate_content(self, value):
+        if not value.strip():
+            raise serializers.ValidationError("Content cannot be blank.")
+        return value
+
+
+class DraftRevisionSerializer(serializers.Serializer):
+    campaign_title = serializers.CharField(max_length=200, required=False)
+    subject = serializers.CharField(max_length=200, required=False)
+    content = serializers.CharField(max_length=10000, trim_whitespace=False, required=False)
+    variants = DraftVariantSerializer(many=True, required=False, max_length=len(CHANNELS))
+
+    def validate_content(self, value):
+        if not value.strip():
+            raise serializers.ValidationError("Content cannot be blank.")
+        return value
+
+    def validate_variants(self, variants):
+        channels = {item["channel"] for item in variants}
+        if len(channels) != len(variants):
+            raise serializers.ValidationError("Each channel may appear once.")
+        for variant in variants:
+            channel = variant["channel"]
+            max_length = {"SMS": 160, "PUSH": 100}.get(channel, 10000)
+            if len(variant["content"]) > max_length:
+                raise serializers.ValidationError(f"{channel} content may have at most {max_length} characters.")
+            if channel == "EMAIL" and not variant.get("subject"):
+                raise serializers.ValidationError("EMAIL requires a subject.")
+        return variants
+
+    def validate(self, attrs):
+        unknown_fields = self.initial_data.keys() - self.fields.keys()
+        if unknown_fields:
+            raise serializers.ValidationError({key: "Unknown field." for key in sorted(unknown_fields)})
+        if not attrs:
+            raise serializers.ValidationError("Supply at least one field to revise.")
+        return attrs
+
+
+class ChannelVariantSerializer(DraftVariantSerializer):
     """Channel-specific message variant returned by AI service."""
 
-    channel = serializers.CharField()
-    subject = serializers.CharField(allow_null=True, required=False)
-    content = serializers.CharField()
-    char_count = serializers.IntegerField()
+    char_count = serializers.IntegerField(min_value=0)
 
 
 class CampaignGenerateResponseSerializer(serializers.Serializer):
     """Response payload for campaign AI generation."""
 
-    campaign_title = serializers.CharField()
-    subject = serializers.CharField()
-    content = serializers.CharField()
-    variants = ChannelVariantSerializer(many=True)
+    campaign_title = serializers.CharField(max_length=200)
+    subject = serializers.CharField(max_length=200)
+    content = serializers.CharField(max_length=10000, trim_whitespace=False)
+    variants = ChannelVariantSerializer(many=True, max_length=len(CHANNELS))
     placeholders = serializers.ListField(child=serializers.CharField())
-    category = serializers.CharField()
-    estimated_reading_time_seconds = serializers.IntegerField()
-    provider = serializers.CharField()
-    model = serializers.CharField()
+    category = serializers.ChoiceField(choices=CampaignCategory.choices)
+    estimated_reading_time_seconds = serializers.IntegerField(min_value=1)
+    provider = serializers.CharField(max_length=100)
+    model = serializers.CharField(max_length=200)
     metadata = serializers.DictField(required=False)
+    prompt_type = serializers.ChoiceField(choices=PROMPT_TYPES, required=False)
+    prompt_version = serializers.CharField(max_length=32, required=False)
+
+    def normalize_content(self, data):
+        texts = [data["campaign_title"], data["subject"], data["content"]]
+        data["variants"] = [dict(variant) for variant in data["variants"]]
+        for variant in data["variants"]:
+            variant["char_count"] = len(variant["content"])
+            texts.extend((variant.get("subject"), variant["content"]))
+        placeholders = set(extract_placeholders("\n".join(text for text in texts if text)))
+        unknown = placeholders - VALID_PLACEHOLDERS
+        if unknown:
+            raise serializers.ValidationError({"content": f"Unknown placeholders: {', '.join(sorted(unknown))}."})
+        data["placeholders"] = sorted(placeholders)
+        return data
+
+    def validate(self, attrs):
+        if not attrs["content"].strip():
+            raise serializers.ValidationError({"content": "Content cannot be blank."})
+        if len({item["channel"] for item in attrs["variants"]}) != len(attrs["variants"]):
+            raise serializers.ValidationError({"variants": "Each channel may appear once."})
+        return self.normalize_content(attrs)
+
+
+class GeneratedContentSerializer(CampaignGenerateResponseSerializer):
+    id = serializers.IntegerField(read_only=True)
+    campaign_id = serializers.IntegerField(read_only=True)
+    generation_request_id = serializers.IntegerField(read_only=True)
+    author_id = serializers.IntegerField(read_only=True, allow_null=True)
+    parent_id = serializers.IntegerField(read_only=True, allow_null=True)
+    version = serializers.IntegerField(read_only=True)
+    status = serializers.ChoiceField(choices=GeneratedContent.Status.choices, read_only=True)
+    operation = serializers.ChoiceField(choices=GenerationRequest.Operation.choices, read_only=True)
+    created_at = serializers.DateTimeField(read_only=True)
+
+    def to_representation(self, instance):
+        return super().to_representation({
+            **instance.payload,
+            "id": instance.pk,
+            "campaign_id": instance.campaign_id,
+            "generation_request_id": instance.generation_request_id,
+            "author_id": instance.generation_request.author_id,
+            "parent_id": instance.parent_id,
+            "version": instance.version,
+            "status": instance.status,
+            "operation": instance.generation_request.operation,
+            "created_at": instance.created_at,
+        })
 

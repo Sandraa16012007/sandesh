@@ -1,114 +1,64 @@
-"""
-Rate limiting tests:
-Atomic rolling limit of 2 Gemini API attempts per rolling 60 seconds.
-Returns 429 with Retry-After header.
-No automatic retries.
-"""
-import time
+"""Exercise the real Lua script in fake Redis and the mocked Gemini API route."""
+from unittest.mock import AsyncMock
+
 import fakeredis
-from fastapi import status
-from app.config import Settings
-from app.limiter import RateLimiter, enforce_gemini_rate_limit, get_rate_limiter
-from app.main import app
+
+from app.limiter import RateLimiter
 from app.providers.gemini_provider import GeminiProvider
 
 
-def test_in_memory_rate_limiter_two_attempts():
-    """Verify in-memory rate limiter allows exactly 2 attempts, then blocks the 3rd."""
-    settings = Settings(
-        REDIS_URL="",
-        GEMINI_RATE_LIMIT_ATTEMPTS=2,
-        GEMINI_RATE_LIMIT_WINDOW_SECONDS=60,
-    )
-    limiter = RateLimiter(settings=settings)
-    limiter.reset_in_memory()
-
-    # 1st attempt -> Allowed
-    allowed, remaining, retry_after = limiter.check_and_record_attempt()
-    assert allowed is True
-    assert remaining == 1
-    assert retry_after == 0
-
-    # 2nd attempt -> Allowed
-    allowed, remaining, retry_after = limiter.check_and_record_attempt()
-    assert allowed is True
-    assert remaining == 0
-    assert retry_after == 0
-
-    # 3rd attempt -> Blocked (429)
-    allowed, remaining, retry_after = limiter.check_and_record_attempt()
-    assert allowed is False
-    assert remaining == 0
-    assert retry_after > 0
-    assert retry_after <= 60
+PAYLOAD = {"objective": "Notify residents about water service.", "category": "PUBLIC_AWARENESS"}
 
 
-def test_redis_lua_sliding_window_rate_limiter():
-    """Verify atomic Lua script rolling rate limiter on simulated Redis (fakeredis)."""
-    fake_server = fakeredis.FakeServer()
-    fake_client = fakeredis.FakeRedis(server=fake_server)
+def test_workers_share_the_same_rolling_window(override_settings):
+    server = fakeredis.FakeServer()
+    first = fakeredis.FakeRedis(server=server)
+    second = fakeredis.FakeRedis(server=server)
+    worker_one = RateLimiter(override_settings, first)
+    worker_two = RateLimiter(override_settings, second)
+    key = "test:ratelimit"
 
-    settings = Settings(
-        GEMINI_RATE_LIMIT_ATTEMPTS=2,
-        GEMINI_RATE_LIMIT_WINDOW_SECONDS=60,
-    )
-    limiter = RateLimiter(settings=settings, redis_client=fake_client)
+    assert worker_one.check_and_record_attempt(key) == (True, 1, 0)
+    assert worker_two.check_and_record_attempt(key) == (True, 0, 0)
+    allowed, remaining, retry_after = worker_one.check_and_record_attempt(key)
+    assert not allowed and remaining == 0 and 0 < retry_after <= 60
 
-    # 1st attempt -> Allowed
-    allowed, remaining, retry_after = limiter.check_and_record_attempt(key="test:ratelimit")
-    assert allowed is True
-    assert remaining == 1
-    assert retry_after == 0
-
-    # 2nd attempt -> Allowed
-    allowed, remaining, retry_after = limiter.check_and_record_attempt(key="test:ratelimit")
-    assert allowed is True
-    assert remaining == 0
-    assert retry_after == 0
-
-    # 3rd attempt -> Exhausted (0 remaining, retry_after > 0)
-    allowed, remaining, retry_after = limiter.check_and_record_attempt(key="test:ratelimit")
-    assert allowed is False
-    assert remaining == 0
-    assert retry_after > 0
-    assert retry_after <= 60
+    oldest = first.zrange(key, 0, 0)[0]
+    now, _ = first.time()
+    first.zadd(key, {oldest: now - 60})
+    assert worker_two.check_and_record_attempt(key) == (True, 0, 0)
+    assert first.zcard(key) == 2
 
 
-def test_rate_limit_http_429_with_retry_after(client, auth_headers):
-    """
-    Test that when Gemini provider is configured and 2 attempts have occurred,
-    the 3rd attempt returns 429 Too Many Requests with 'Retry-After' header.
-    """
-    # Configure Gemini provider with dummy key and isolated limiter
-    gemini_settings = Settings(
-        AI_SERVICE_TOKEN="test-token",
-        AI_PROVIDER="gemini",
-        GEMINI_API_KEY="dummy-test-key",
-        GEMINI_MODEL="gemini-2.5-flash",
-        GEMINI_RATE_LIMIT_ATTEMPTS=2,
-        GEMINI_RATE_LIMIT_WINDOW_SECONDS=60,
-        APP_ENV="test",
-    )
+def test_failed_gemini_attempts_count_and_errors_do_not_retry(client, auth_headers, override_settings, monkeypatch):
+    override_settings.AI_PROVIDER = "gemini"
+    override_settings.GEMINI_API_KEY = "mock-only"
+    provider_call = AsyncMock(side_effect=RuntimeError("mock provider failure"))
+    monkeypatch.setattr(GeminiProvider, "generate_campaign", provider_call)
 
-    limiter = RateLimiter(settings=gemini_settings)
-    limiter.reset_in_memory()
+    assert client.post("/v1/generate", json=PAYLOAD).status_code == 401
+    assert client.post("/v1/generate", json={**PAYLOAD, "channels": ["SMS", "SMS"]}, headers=auth_headers).status_code == 422
+    assert provider_call.await_count == 0
+    assert client.post("/v1/generate", json=PAYLOAD, headers=auth_headers).status_code == 503
+    assert client.post("/v1/generate", json=PAYLOAD, headers=auth_headers).status_code == 503
+    response = client.post("/v1/generate", json=PAYLOAD, headers=auth_headers)
+    assert response.status_code == 429
+    assert 0 < int(response.headers["Retry-After"]) <= 60
+    assert provider_call.await_count == 2
 
-    # Pre-consume 2 attempts in limiter
-    limiter.check_and_record_attempt()
-    limiter.check_and_record_attempt()
 
-    # Verify the 3rd attempt via API triggers HTTP 429
-    app.dependency_overrides[get_rate_limiter] = lambda: limiter
+def test_redis_outage_blocks_gemini_but_mock_remains_available(
+    client, auth_headers, redis_server, override_settings, monkeypatch
+):
+    redis_server.connected = False
+    override_settings.AI_PROVIDER = "gemini"
+    override_settings.GEMINI_API_KEY = "mock-only"
+    provider_call = AsyncMock()
+    monkeypatch.setattr(GeminiProvider, "generate_campaign", provider_call)
 
-    try:
-        from fastapi import HTTPException
-        import pytest
-        with pytest.raises(HTTPException) as exc_info:
-            enforce_gemini_rate_limit(limiter)
+    assert client.post("/v1/generate", json=PAYLOAD, headers=auth_headers).status_code == 503
+    provider_call.assert_not_called()
+    assert client.get("/health").json()["status"] == "degraded"
 
-        assert exc_info.value.status_code == status.HTTP_429_TOO_MANY_REQUESTS
-        assert "Retry-After" in exc_info.value.headers
-        retry_val = int(exc_info.value.headers["Retry-After"])
-        assert retry_val > 0 and retry_val <= 60
-    finally:
-        app.dependency_overrides.pop(get_rate_limiter, None)
+    override_settings.AI_PROVIDER = "mock"
+    assert client.post("/v1/generate", json=PAYLOAD, headers=auth_headers).status_code == 200

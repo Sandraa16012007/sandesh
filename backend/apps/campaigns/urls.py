@@ -24,6 +24,11 @@ campaign_reject = CampaignViewSet.as_view({"post": "reject"})
 campaign_revert = CampaignViewSet.as_view({"post": "revert_to_draft"})
 campaign_cancel = CampaignViewSet.as_view({"post": "cancel"})
 campaign_generate = CampaignViewSet.as_view({"post": "generate"})
+campaign_generated_content = CampaignViewSet.as_view({"get": "generated_content"})
+campaign_generated_content_detail = CampaignViewSet.as_view(
+    {"get": "retrieve_generated_content", "patch": "revise_generated_content"}
+)
+campaign_regenerate = CampaignViewSet.as_view({"post": "regenerate"})
 campaign_history = CampaignViewSet.as_view({"get": "history"})
 campaign_preview = CampaignViewSet.as_view({"post": "preview"})
 campaign_templates = CampaignViewSet.as_view({"get": "templates", "post": "link_template"})
@@ -44,6 +49,17 @@ urlpatterns = [
     path("/<int:pk>/revert-to-draft", campaign_revert, name="campaign-revert"),
     path("/<int:pk>/cancel", campaign_cancel, name="campaign-cancel"),
     path("/<int:pk>/generate", campaign_generate, name="campaign-generate"),
+    path("/<int:pk>/generated-content", campaign_generated_content, name="campaign-generated-content"),
+    path(
+        "/<int:pk>/generated-content/<int:content_id>",
+        campaign_generated_content_detail,
+        name="campaign-generated-content-detail",
+    ),
+    path(
+        "/<int:pk>/generated-content/<int:content_id>/regenerate",
+        campaign_regenerate,
+        name="campaign-regenerate",
+    ),
     path("/<int:pk>/history", campaign_history, name="campaign-history"),
     path("/<int:pk>/templates", campaign_templates, name="campaign-templates"),
     path(

@@ -1004,6 +1004,224 @@ paths:
           description: ''
         '409':
           description: invalid_transition
+  /api/v1/campaigns/{id}/generate:
+    post:
+      operationId: campaigns_generate_create
+      description: Generates and saves a new draft lineage with AI. DRAFT campaigns
+        only.
+      summary: Generate campaign content with AI
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional replay key scoped to the authenticated user and campaign
+          (1–128 ASCII characters without spaces).
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CampaignGenerateRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CampaignGenerateRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CampaignGenerateRequestRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeneratedContent'
+          description: ''
+        '400':
+          description: Validation error or non-draft campaign.
+        '401':
+          description: Not authenticated.
+        '403':
+          description: Permission denied.
+        '404':
+          description: Campaign not found.
+        '409':
+          description: Idempotency key conflict.
+        '429':
+          description: Rate limit exceeded (maximum 2 attempts per rolling 60s).
+        '502':
+          description: AI service unreachable or returned error.
+        '503':
+          description: AI service temporarily unavailable.
+        '504':
+          description: AI service timed out.
+  /api/v1/campaigns/{id}/generated-content:
+    get:
+      operationId: campaigns_generated_content_list
+      summary: List saved campaign draft versions
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - campaigns
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedGeneratedContentList'
+          description: ''
+  /api/v1/campaigns/{id}/generated-content/{content_id}:
+    get:
+      operationId: campaigns_generated_content_retrieve
+      summary: Retrieve a saved campaign draft version
+      parameters:
+      - in: path
+        name: content_id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeneratedContent'
+          description: ''
+    patch:
+      operationId: campaigns_generated_content_partial_update
+      summary: Save a manual revision of the latest draft version
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional replay key scoped to the authenticated user and campaign
+          (1–128 ASCII characters without spaces).
+      - in: path
+        name: content_id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedDraftRevisionRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedDraftRevisionRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedDraftRevisionRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeneratedContent'
+          description: ''
+        '400':
+          description: Invalid revision or campaign status.
+        '409':
+          description: Stale version or idempotency key conflict.
+  /api/v1/campaigns/{id}/generated-content/{content_id}/regenerate:
+    post:
+      operationId: campaigns_generated_content_regenerate_create
+      summary: Regenerate the latest draft version with AI
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional replay key scoped to the authenticated user and campaign
+          (1–128 ASCII characters without spaces).
+      - in: path
+        name: content_id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CampaignGenerationOptionsRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CampaignGenerationOptionsRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CampaignGenerationOptionsRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeneratedContent'
+          description: ''
+        '400':
+          description: Invalid options or campaign status.
+        '409':
+          description: Stale version or idempotency key conflict.
+        '429':
+          description: Gemini quota exhausted. See Retry-After.
+        '502':
+          description: AI service unreachable or invalid response.
+        '503':
+          description: AI service temporarily unavailable.
+        '504':
+          description: AI service timed out.
   /api/v1/campaigns/{id}/history:
     get:
       operationId: campaigns_history_list
@@ -4408,6 +4626,299 @@ components:
         * `INVITED` - Invited
         * `ACTIVE` - Active
         * `DEACTIVATED` - Deactivated
+    ActionTypeEnum:
+      enum:
+      - generate
+      - regenerate
+      - shorten
+      - expand
+      type: string
+      description: |-
+        * `generate` - generate
+        * `regenerate` - regenerate
+        * `shorten` - shorten
+        * `expand` - expand
+    CampaignGenerateRequestRequest:
+      type: object
+      description: Payload for the existing campaign generation endpoint.
+      properties:
+        instructions:
+          type: string
+          default: ''
+          description: Optional prompt/guidance to focus or refine generation.
+          maxLength: 1000
+        channels:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChannelsEnum'
+          default:
+          - EMAIL
+          - SMS
+          - WHATSAPP
+          description: Target channels to generate variants for.
+          maxItems: 5
+        tone:
+          type: string
+          default: informative
+          description: Desired communication tone.
+          maxLength: 50
+        prompt_type:
+          $ref: '#/components/schemas/PromptTypeEnum'
+        action_type:
+          allOf:
+          - $ref: '#/components/schemas/ActionTypeEnum'
+          default: generate
+    CampaignGenerationOptionsRequest:
+      type: object
+      properties:
+        instructions:
+          type: string
+          default: ''
+          description: Optional prompt/guidance to focus or refine generation.
+          maxLength: 1000
+        channels:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChannelsEnum'
+          default:
+          - EMAIL
+          - SMS
+          - WHATSAPP
+          description: Target channels to generate variants for.
+          maxItems: 5
+        tone:
+          type: string
+          default: informative
+          description: Desired communication tone.
+          maxLength: 50
+        prompt_type:
+          $ref: '#/components/schemas/PromptTypeEnum'
+    ChannelEnum:
+      enum:
+      - EMAIL
+      - SMS
+      - WHATSAPP
+      - PUSH
+      - WEB
+      type: string
+      description: |-
+        * `EMAIL` - EMAIL
+        * `SMS` - SMS
+        * `WHATSAPP` - WHATSAPP
+        * `PUSH` - PUSH
+        * `WEB` - WEB
+    ChannelVariant:
+      type: object
+      description: Channel-specific message variant returned by AI service.
+      properties:
+        channel:
+          $ref: '#/components/schemas/ChannelEnum'
+        subject:
+          type: string
+          nullable: true
+          maxLength: 200
+        content:
+          type: string
+          maxLength: 10000
+        char_count:
+          type: integer
+          minimum: 0
+      required:
+      - channel
+      - char_count
+      - content
+    ChannelsEnum:
+      enum:
+      - EMAIL
+      - SMS
+      - WHATSAPP
+      - PUSH
+      - WEB
+      type: string
+      description: |-
+        * `EMAIL` - EMAIL
+        * `SMS` - SMS
+        * `WHATSAPP` - WHATSAPP
+        * `PUSH` - PUSH
+        * `WEB` - WEB
+    DraftVariantRequest:
+      type: object
+      properties:
+        channel:
+          $ref: '#/components/schemas/ChannelEnum'
+        subject:
+          type: string
+          nullable: true
+          maxLength: 200
+        content:
+          type: string
+          minLength: 1
+          maxLength: 10000
+      required:
+      - channel
+      - content
+    GeneratedContent:
+      type: object
+      description: Response payload for campaign AI generation.
+      properties:
+        campaign_title:
+          type: string
+          maxLength: 200
+        subject:
+          type: string
+          maxLength: 200
+        content:
+          type: string
+          maxLength: 10000
+        variants:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChannelVariant'
+        placeholders:
+          type: array
+          items:
+            type: string
+        category:
+          $ref: '#/components/schemas/CategoryEnum'
+        estimated_reading_time_seconds:
+          type: integer
+          minimum: 1
+        provider:
+          type: string
+          maxLength: 100
+        model:
+          type: string
+          maxLength: 200
+        metadata:
+          type: object
+          additionalProperties: {}
+        prompt_type:
+          $ref: '#/components/schemas/PromptTypeEnum'
+        prompt_version:
+          type: string
+          maxLength: 32
+        id:
+          type: integer
+          readOnly: true
+        campaign_id:
+          type: integer
+          readOnly: true
+        generation_request_id:
+          type: integer
+          readOnly: true
+        author_id:
+          type: integer
+          readOnly: true
+          nullable: true
+        parent_id:
+          type: integer
+          readOnly: true
+          nullable: true
+        version:
+          type: integer
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/GeneratedContentStatusEnum'
+          readOnly: true
+        operation:
+          allOf:
+          - $ref: '#/components/schemas/OperationEnum'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - author_id
+      - campaign_id
+      - campaign_title
+      - category
+      - content
+      - created_at
+      - estimated_reading_time_seconds
+      - generation_request_id
+      - id
+      - model
+      - operation
+      - parent_id
+      - placeholders
+      - provider
+      - status
+      - subject
+      - variants
+      - version
+    GeneratedContentStatusEnum:
+      enum:
+      - DRAFT
+      type: string
+      description: '* `DRAFT` - Draft'
+    OperationEnum:
+      enum:
+      - generate
+      - regenerate
+      - revise
+      type: string
+      description: |-
+        * `generate` - Generate
+        * `regenerate` - Regenerate
+        * `revise` - Manual revision
+    PaginatedGeneratedContentList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/GeneratedContent'
+    PatchedDraftRevisionRequest:
+      type: object
+      properties:
+        campaign_title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        subject:
+          type: string
+          minLength: 1
+          maxLength: 200
+        content:
+          type: string
+          minLength: 1
+          maxLength: 10000
+        variants:
+          type: array
+          items:
+            $ref: '#/components/schemas/DraftVariantRequest'
+    PromptTypeEnum:
+      enum:
+      - awareness
+      - announcement
+      - emergency_alert
+      - educational_notice
+      - organizational_update
+      type: string
+      description: |-
+        * `awareness` - awareness
+        * `announcement` - announcement
+        * `emergency_alert` - emergency_alert
+        * `educational_notice` - educational_notice
+        * `organizational_update` - organizational_update
   securitySchemes:
     jwtAuth:
       type: http

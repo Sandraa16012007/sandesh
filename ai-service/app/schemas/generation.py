@@ -5,8 +5,9 @@ from __future__ import annotations
 
 import re
 from enum import Enum
-from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field, field_validator
+from typing import Annotated, Any, Dict, List, Literal, Optional
+
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 
 class CampaignCategoryEnum(str, Enum):
@@ -27,12 +28,25 @@ class DeliveryChannelEnum(str, Enum):
     WEB = "WEB"
 
 
+class PromptType(str, Enum):
+    AWARENESS = "awareness"
+    ANNOUNCEMENT = "announcement"
+    EMERGENCY_ALERT = "emergency_alert"
+    EDUCATIONAL_NOTICE = "educational_notice"
+    ORGANIZATIONAL_UPDATE = "organizational_update"
+
+
+ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+MessageText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=10000)]
+KeyPoint = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1100)]
+
+
 class AudienceProfile(BaseModel):
     """Audience demographics and targeting parameters."""
-    target_group: Optional[str] = Field(None, description="e.g. Farmers, Senior Citizens, Youth, Students")
-    location: Optional[str] = Field(None, description="e.g. State, District, Municipality")
-    language: Optional[str] = Field("en", description="Target language code (English 'en' for Phase 1)")
-    additional_context: Optional[str] = Field(None, description="Extra demographic context")
+    target_group: Optional[str] = Field(None, max_length=200, description="e.g. Farmers, Senior Citizens, Youth, Students")
+    location: Optional[str] = Field(None, max_length=200, description="e.g. State, District, Municipality")
+    language: Literal["en"] | None = Field("en", description="English source-language code")
+    additional_context: Optional[str] = Field(None, max_length=1000, description="Extra demographic context")
 
 
 class GenerateCampaignRequest(BaseModel):
@@ -40,7 +54,7 @@ class GenerateCampaignRequest(BaseModel):
     objective: str = Field(
         ...,
         min_length=5,
-        max_length=1000,
+        max_length=5000,
         description="Clear communication objective or purpose of the campaign",
         examples=["Notify residents about free polio vaccination camps this Sunday at all community health centers."],
     )
@@ -49,20 +63,24 @@ class GenerateCampaignRequest(BaseModel):
         description="SANDESH campaign category",
         examples=[CampaignCategoryEnum.HEALTH_AWARENESS],
     )
+    prompt_type: PromptType | None = Field(None, description="Optional prompt style. Defaults to the campaign category.")
     audience_profile: Optional[AudienceProfile] = Field(
         default=None,
         description="Target audience characteristics and location",
     )
-    channels: Optional[List[DeliveryChannelEnum]] = Field(
+    channels: List[DeliveryChannelEnum] = Field(
         default=[DeliveryChannelEnum.EMAIL, DeliveryChannelEnum.SMS, DeliveryChannelEnum.WHATSAPP],
+        max_length=len(DeliveryChannelEnum),
         description="Channels to generate tailored message variants for",
     )
     tone: Optional[str] = Field(
         "informative",
+        max_length=50,
         description="Tone of communication: informative, urgent, empathetic, formal, or encouraging",
     )
-    key_points: Optional[List[str]] = Field(
+    key_points: Optional[List[KeyPoint]] = Field(
         default=None,
+        max_length=10,
         description="Specific actionable points to highlight in the message",
         examples=[["Date: Sunday, Nov 30", "Time: 9 AM - 4 PM", "Bring child's immunization card"]],
     )
@@ -76,21 +94,48 @@ class GenerateCampaignRequest(BaseModel):
         return stripped
 
 
-class ChannelVariant(BaseModel):
+    @field_validator("channels", mode="before")
+    @classmethod
+    def default_channels(cls, value):
+        if value is None or value == []:
+            return [DeliveryChannelEnum.EMAIL, DeliveryChannelEnum.SMS, DeliveryChannelEnum.WHATSAPP]
+        return value
+
+    @field_validator("channels")
+    @classmethod
+    def unique_channels(cls, channels):
+        if len(channels) != len(set(channels)):
+            raise ValueError("Each channel may be requested once.")
+        return channels
+
+
+class DraftVariant(BaseModel):
     """A tailored message variant for a specific delivery channel."""
     channel: DeliveryChannelEnum = Field(..., description="Target delivery channel")
-    subject: Optional[str] = Field(None, description="Subject line for Email or title for Push/Web")
-    content: str = Field(..., description="Message body formatted for channel constraints")
-    char_count: int = Field(..., description="Character count of content")
+    subject: Optional[ShortText] = Field(None, description="Subject line for Email or title for Push/Web")
+    content: MessageText = Field(..., description="Message body formatted for channel constraints")
 
 
-class GenerateCampaignResponse(BaseModel):
+class ChannelVariant(DraftVariant):
+    char_count: int = Field(..., ge=0, description="Character count of content")
+
+
+class DraftCopy(BaseModel):
+    campaign_title: ShortText = Field(..., description="Suggested concise campaign title")
+    subject: ShortText = Field(..., description="Primary headline or email subject line")
+    content: MessageText = Field(..., description="Primary English campaign message body with {{placeholders}}")
+
+
+class GeminiDraft(DraftCopy):
+    variants: list[DraftVariant] = Field(default_factory=list, max_length=len(DeliveryChannelEnum))
+    estimated_reading_time_seconds: int | None = Field(None, ge=1)
+
+
+class GenerateCampaignResponse(DraftCopy):
     """Response payload for POST /v1/generate."""
-    campaign_title: str = Field(..., description="Suggested concise campaign title")
-    subject: str = Field(..., description="Primary headline or email subject line")
-    content: str = Field(..., description="Primary English campaign message body with {{placeholders}}")
     variants: List[ChannelVariant] = Field(
         default_factory=list,
+        max_length=len(DeliveryChannelEnum),
         description="Tailored variants for requested delivery channels",
     )
     placeholders: List[str] = Field(
@@ -100,10 +145,13 @@ class GenerateCampaignResponse(BaseModel):
     category: CampaignCategoryEnum = Field(..., description="Campaign category")
     estimated_reading_time_seconds: int = Field(
         ...,
+        ge=1,
         description="Estimated reading time in seconds",
     )
     provider: str = Field(..., description="Provider used (gemini or mock)")
     model: str = Field(..., description="Model identifier used")
+    prompt_type: PromptType
+    prompt_version: str
     metadata: Dict[str, Any] = Field(
         default_factory=dict,
         description="Execution metadata including tokens, generation latency, etc.",
