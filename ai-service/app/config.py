@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     AI_TRANSLATION_CONCURRENCY: int = Field(1, ge=1, le=1)
     AI_TRANSLATION_EN_INDIC_REVISION: str = "main"
     AI_TRANSLATION_INDIC_EN_REVISION: str = "main"
+    AI_SENTIMENT_USE_MODEL: bool = True
 
     # Gemini settings
     GEMINI_API_KEY: Optional[str] = None

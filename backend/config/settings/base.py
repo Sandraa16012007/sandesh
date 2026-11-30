@@ -275,6 +275,8 @@ AI_TRANSLATION_LANGUAGE_TIMEOUT_SECONDS = min(600, max(1, config(
 )))
 AI_TRANSLATION_PROVIDER = config("AI_TRANSLATION_PROVIDER", default="indictrans2")
 AI_TRANSLATION_EN_INDIC_REVISION = config("AI_TRANSLATION_EN_INDIC_REVISION", default="main")
+AI_TRANSLATION_INDIC_EN_REVISION = config("AI_TRANSLATION_INDIC_EN_REVISION", default="main")
+AI_SENTIMENT_USE_MODEL = config("AI_SENTIMENT_USE_MODEL", default=True, cast=bool)
 
 CELERY_TASK_ROUTES = {"campaigns.translate_job_step": {"queue": "translation"}}
 CELERY_BEAT_SCHEDULE = {

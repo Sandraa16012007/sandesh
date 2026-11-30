@@ -6,9 +6,11 @@ import { parseApiError, type ParsedApiError } from "@/lib/api-error";
 import { AI_GENERATION_TIMEOUT_MS } from "@/lib/api-timeouts";
 import type { Campaign, CampaignParams, PaginatedCampaign } from "@/types/campaigns";
 import type {
-  CampaignTranslation, DraftPage, DraftRevision, GeneratedDraft, StudioGenerationOptions,
+  CampaignTranslation, ContentAnalysis, DraftPage, DraftRevision, GeneratedDraft, OptimizationOptions,
+  OptimizationPage, OptimizedDraft, PersonalizationPage, PersonalizedDraft, StudioGenerationOptions,
   TranslationJob, TranslationLanguage, TranslationPage, TranslationReview, TranslationRevision,
 } from "@/types/ai-studio";
+import type { PaginatedSegment, SegmentParams } from "@/types/segments";
 
 export interface StudioApiError extends ParsedApiError {
   retryAfter?: number;
@@ -45,19 +47,24 @@ const draftCollection = (campaignId: number) => `/campaigns/${campaignId}/genera
 const draftUrl = ({ campaignId, draftId }: DraftRef) => `${draftCollection(campaignId)}/${draftId}`;
 const draftHistoryTag = (id: number) => ({ type: "DraftHistory" as const, id });
 const translationHistoryTag = (id: number) => ({ type: "TranslationHistory" as const, id });
+const personalizationTag = (id: number) => ({ type: "Personalizations" as const, id });
+const optimizationTag = (id: number) => ({ type: "Optimizations" as const, id });
 const translationUrl = (source: DraftRef) => `${draftUrl(source)}/translations`;
 const writeHeaders = (idempotencyKey: string) => ({ "Idempotency-Key": idempotencyKey });
 
 export const aiStudioApi = createApi({
   reducerPath: "aiStudioApi",
   baseQuery: axiosQuery,
-  tagTypes: ["DraftHistory", "TranslationHistory"],
+  tagTypes: ["DraftHistory", "TranslationHistory", "Personalizations", "Optimizations"],
   endpoints: (build) => ({
     studioCampaigns: build.query<PaginatedCampaign, CampaignParams>({
       query: (params) => ({ url: "/campaigns", params }),
     }),
     studioCampaign: build.query<Campaign, number>({
       query: (id) => ({ url: `/campaigns/${id}` }),
+    }),
+    studioSegments: build.query<PaginatedSegment, SegmentParams>({
+      query: (params) => ({ url: "/segments", params: { ...params, is_active: true } }),
     }),
     studioDraft: build.query<GeneratedDraft, DraftRef>({
       query: (ref) => ({ url: draftUrl(ref) }),
@@ -145,6 +152,41 @@ export const aiStudioApi = createApi({
       invalidatesTags: (result, error, { campaignId }) => result || error?.status === 409 || !error?.status
         ? [translationHistoryTag(campaignId), ...(error?.status === 409 ? [draftHistoryTag(campaignId)] : [])] : [],
     }),
+    personalizationHistory: build.infiniteQuery<PersonalizationPage, DraftRef, number>({
+      infiniteQueryOptions: {
+        initialPageParam: 1,
+        getNextPageParam: (lastPage, _pages, page) => lastPage.next ? page + 1 : undefined,
+      },
+      query: ({ queryArg, pageParam }) => ({ url: `${draftUrl(queryArg)}/personalizations`, params: { page: pageParam } }),
+      providesTags: (_result, _error, { draftId }) => [personalizationTag(draftId)],
+    }),
+    personalizeDraft: build.mutation<{ results: PersonalizedDraft[] }, DraftRef & { segmentIds: number[] }>({
+      query: ({ segmentIds, ...ref }) => ({
+        url: `${draftUrl(ref)}/personalizations`, method: "POST", data: { segment_ids: segmentIds },
+        timeout: AI_GENERATION_TIMEOUT_MS,
+      }),
+      invalidatesTags: (result, error, { campaignId, draftId }) => result || error?.status === 409 || !error?.status
+        ? [personalizationTag(draftId), draftHistoryTag(campaignId)] : [],
+    }),
+    analyzeCopy: build.query<ContentAnalysis, DraftRef>({
+      query: (ref) => ({ url: `${draftUrl(ref)}/sentiment`, method: "POST", data: {}, timeout: AI_GENERATION_TIMEOUT_MS }),
+    }),
+    optimizationHistory: build.infiniteQuery<OptimizationPage, DraftRef, number>({
+      infiniteQueryOptions: {
+        initialPageParam: 1,
+        getNextPageParam: (lastPage, _pages, page) => lastPage.next ? page + 1 : undefined,
+      },
+      query: ({ queryArg, pageParam }) => ({ url: `${draftUrl(queryArg)}/optimizations`, params: { page: pageParam } }),
+      providesTags: (_result, _error, { draftId }) => [optimizationTag(draftId)],
+    }),
+    optimizeCopy: build.mutation<OptimizedDraft, DraftRef & DraftWrite & { options: OptimizationOptions }>({
+      query: ({ idempotencyKey, options, ...ref }) => ({
+        url: `${draftUrl(ref)}/optimizations`, method: "POST", data: options,
+        timeout: AI_GENERATION_TIMEOUT_MS, headers: writeHeaders(idempotencyKey),
+      }),
+      invalidatesTags: (result, error, { campaignId, draftId }) => result || error?.status === 409 || !error?.status
+        ? [optimizationTag(draftId), draftHistoryTag(campaignId)] : [],
+    }),
   }),
 });
 
@@ -160,4 +202,10 @@ export const {
   useTranslateDraftMutation,
   useReviseTranslationMutation,
   useReviewTranslationMutation,
+  useStudioSegmentsQuery,
+  usePersonalizationHistoryInfiniteQuery,
+  usePersonalizeDraftMutation,
+  useLazyAnalyzeCopyQuery,
+  useOptimizationHistoryInfiniteQuery,
+  useOptimizeCopyMutation,
 } = aiStudioApi;

@@ -28,6 +28,7 @@ from app.schemas.generation import (
     GenerateCampaignRequest,
     GenerateCampaignResponse,
 )
+from app.schemas.tone import GeminiStyleSelection
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +81,26 @@ class GeminiProvider(BaseLLMProvider):
         if not response or not response.text:
             raise RuntimeError("Empty response received from Gemini API.")
         return response.text
+
+    def choose_style_rules(self, category: str, language: str, edits: dict[str, str]) -> list[str]:
+        """Choose from a bounded catalogue without exposing the draft or audience data."""
+        response = self.client.models.generate_content(
+            model=self._model_name,
+            contents=json.dumps({"category": category, "language": language, "eligible_edits": edits}),
+            config=types.GenerateContentConfig(
+                system_instruction="Select applicable style edits for this campaign category. Return only eligible edit IDs.",
+                temperature=0,
+                max_output_tokens=512,
+                response_mime_type="application/json",
+                response_schema=GeminiStyleSelection,
+                http_options=types.HttpOptions(timeout=15000, retry_options=types.HttpRetryOptions(attempts=1)),
+                automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+            ),
+        )
+        selection = GeminiStyleSelection.model_validate_json(response.text or "").rules
+        if len(selection) != len(set(selection)) or not set(selection) <= edits.keys():
+            raise ValueError("Gemini returned invalid style edit IDs.")
+        return [code for code in edits if code in selection]
 
     async def generate_campaign(
         self, request: GenerateCampaignRequest

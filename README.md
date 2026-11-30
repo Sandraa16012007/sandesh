@@ -141,6 +141,18 @@ Day 3 Phase 2 adds the **Translations** tab to AI Content Studio. Select an Engl
 
 Translation runs as durable background jobs through the dedicated `translation-worker` Compose service. Apply campaign migration `0006_translation_jobs` and recreate the AI service to switch off auto-reload. The Studio resumes job progress after refresh. See [translation operations](docs/ai-service.md#translation-operations).
 
+## Audience personalization (Milestone 2, Day 4 Phase 1)
+
+Campaign editors can create audience-specific versions of a saved English draft for up to ten active segments in one request. The local engine adapts the tone, wording, and presentation using coarse audience groups. Each version records the exact source revision, segment, and rules used. Local personalization works with either generation provider and uses zero Gemini quota.
+
+Rebuild Django and FastAPI, then apply campaign migration `0007_audience_personalization`. This phase is available through the campaign API. See the [setup and API example](docs/api/campaigns.md#draft-personalizations).
+
+### Sentiment and tone optimization (Day 4 Phase 2)
+
+Open **AI Content Studio → Personalization** to create audience variations, inspect translations, and analyze saved English, Hindi, Malayalam, Bengali, or Marathi copy. The workspace shows sentiment with its limitations, five separately explained tone signals, and suggested edits. Campaign editors can save `OPTIMIZED` versions and compare them with the copy they started from. Reports are for human review and carry no approval decision.
+
+Apply migration `0008_content_tone_optimization`. Provision the pinned multilingual model once for native-language sentiment inference. The local rules also run without model weights. See the [setup, model evaluation and limitations](docs/ai-service.md#sentiment-and-tone-optimization) and the [API contract](docs/api/campaigns.md#copy-analysis-and-optimization).
+
 ---
 
 ## Authentication & Accounts Module (PRD Section 4.5, 8.2, 9.2, 10.3, 12.1)

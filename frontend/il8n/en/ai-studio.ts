@@ -25,7 +25,6 @@ export const studioText = {
     quality: "Quality & Review",
   },
   future: {
-    personalization: "Previewing messages with recipient placeholders will be available here in a later milestone.",
     quality: "Quality checks and content review will be available here in a later milestone.",
   },
   compose: "Draft setup",

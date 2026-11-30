@@ -16,6 +16,7 @@ import { InlineAlert } from "@/features/users/components/inline-alert";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { studioText as text } from "@/il8n/en/ai-studio";
 import { ContentWorkspace } from "./content-workspace";
+import { PersonalizationWorkspace } from "./personalization-workspace";
 import { fieldClass, panelClass } from "./styles";
 import { TranslationWorkspace } from "./translation-workspace";
 
@@ -26,11 +27,12 @@ export function AiStudioPage() {
   const params = useSearchParams();
   const campaignId = Number(params.get("campaign"));
   const selection = Number.isSafeInteger(campaignId) && campaignId > 0 ? campaignId : null;
-  const openTranslations = params.get("tab") === "translations";
+  const tab = params.get("tab");
+  const initialTab = tab === "translations" || tab === "personalization" ? tab : "content";
   const returnTo = new URLSearchParams();
   if (selection) returnTo.set("campaign", String(selection));
-  if (openTranslations) {
-    returnTo.set("tab", "translations");
+  if (initialTab !== "content") returnTo.set("tab", initialTab);
+  if (initialTab === "translations") {
     for (const key of ["source", "job"]) {
       const value = Number(params.get(key));
       if (Number.isSafeInteger(value) && value > 0) returnTo.set(key, String(value));
@@ -38,14 +40,14 @@ export function AiStudioPage() {
   }
   return (
     <AuthGate permission="campaigns.view" returnTo={returnTo.size ? `/ai-studio?${returnTo}` : "/ai-studio"}>
-      <Studio selection={selection} openTranslations={openTranslations} />
+      <Studio selection={selection} initialTab={initialTab} />
     </AuthGate>
   );
 }
 
-function Studio({ selection, openTranslations }: { selection: number | null; openTranslations: boolean }) {
+function Studio({ selection, initialTab }: { selection: number | null; initialTab: Tab }) {
   const [query, setQuery] = useState({ search: "", page: 1 });
-  const [tab, setTab] = useState<Tab>(openTranslations ? "translations" : "content");
+  const [tab, setTab] = useState<Tab>(initialTab);
 
   const search = useDebouncedValue(query.search.trim());
   const campaigns = useStudioCampaignsQuery({ search, page: query.page });
@@ -56,7 +58,7 @@ function Studio({ selection, openTranslations }: { selection: number | null; ope
   function updateLocation(value: string, activeTab: Tab) {
     const params = new URLSearchParams();
     if (value) params.set("campaign", value);
-    if (activeTab === "translations") params.set("tab", activeTab);
+    if (activeTab === "translations" || activeTab === "personalization") params.set("tab", activeTab);
     window.history.replaceState(null, "", params.size ? `/ai-studio?${params}` : "/ai-studio");
   }
 
@@ -196,19 +198,25 @@ function Studio({ selection, openTranslations }: { selection: number | null; ope
             <p className={panelClass} role="status">{text.campaignLoading}</p>
           ))}
         </section>
-        {(["personalization", "quality"] as const).map((value) => (
-          <section
-            key={value}
-            role="tabpanel"
-            id={`studio-panel-${value}`}
-            aria-labelledby={`studio-tab-${value}`}
-            hidden={tab !== value}
-            className={panelClass}
-          >
-            <h2 className="font-semibold">{text.tabLabels[value]}</h2>
-            <p className="mt-1 text-sm text-[#5B607A]">{text.future[value]}</p>
-          </section>
-        ))}
+        <section role="tabpanel" id="studio-panel-personalization" aria-labelledby="studio-tab-personalization"
+          hidden={tab !== "personalization"}>
+          {tab === "personalization" && (!selection ? (
+            <p className={`${panelClass} text-sm text-[#5B607A]`}>{text.chooseDescription}</p>
+          ) : selected.isError ? (
+            <InlineAlert tone="error" title={text.selectedCampaignError}>
+              <Button variant="outline" size="sm" onClick={() => void selected.refetch()}>{text.retry}</Button>
+            </InlineAlert>
+          ) : campaign ? (
+            <PersonalizationWorkspace key={campaign.id} campaign={campaign} />
+          ) : (
+            <p className={panelClass} role="status">{text.campaignLoading}</p>
+          ))}
+        </section>
+        <section role="tabpanel" id="studio-panel-quality" aria-labelledby="studio-tab-quality" hidden={tab !== "quality"}
+          className={panelClass}>
+          <h2 className="font-semibold">{text.tabLabels.quality}</h2>
+          <p className="mt-1 text-sm text-[#5B607A]">{text.future.quality}</p>
+        </section>
       </div>
     </AppShell>
   );

@@ -15,6 +15,7 @@ from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
@@ -22,11 +23,18 @@ from apps.accounts.permissions import (
     HasCampaignsCreate,
     HasCampaignsManage,
     HasCampaignsView,
+    HasSegmentsView,
 )
 from .filters import CampaignFilter
 from .generation import DraftStorageUnavailable, get_generated_content, is_missing_draft_storage, save_generated_content
 from .models import Campaign, GenerationRequest
 from .permissions import CanApproveCampaign, CanManageCampaign, CanSubmitCampaign
+from .personalization import save_personalizations
+from .personalization_serializers import (
+    CampaignPersonalizationBatchSerializer,
+    CampaignPersonalizationRequestSerializer,
+    PersonalizedContentSerializer,
+)
 from .serializers import (
     CampaignDetailSerializer,
     CampaignGenerateRequestSerializer,
@@ -50,6 +58,8 @@ from .services import (
     unlink_template,
     update_campaign,
 )
+from .tone import analyze_copy, get_review_content, save_optimization
+from .tone_serializers import ContentAnalysisSerializer, OptimizationRequestSerializer, OptimizedContentSerializer
 from .translation_serializers import (
     CampaignTranslationRequestSerializer,
     CampaignTranslationSerializer,
@@ -101,8 +111,11 @@ class CampaignViewSet(viewsets.GenericViewSet):
             return [HasCampaignsManage(), CanApproveCampaign()]
         if self.action in {"create"}:
             return [HasCampaignsCreate()]
+        if self.action == "personalize_generated_content":
+            return [CanManageCampaign(), HasSegmentsView()]
         if self.action in {
             "generate", "revise_generated_content", "regenerate", "translate_generated_content", "revise_draft_translation",
+            "optimize_generated_content",
         }:
             return [CanManageCampaign()]
         if self.action in {"update", "partial_update", "destroy"}:
@@ -481,13 +494,87 @@ class CampaignViewSet(viewsets.GenericViewSet):
     )
     def generated_content(self, request, pk=None):
         campaign = self.get_object()
-        versions = campaign.generated_content.filter(translation_source__isnull=True).select_related("generation_request")
+        versions = campaign.generated_content.filter(
+            translation_source__isnull=True, personalization_source__isnull=True, optimization_source__isnull=True,
+        ).select_related("generation_request")
         page = self.paginate_queryset(versions)
         return self.get_paginated_response(GeneratedContentSerializer(page, many=True).data)
 
     @extend_schema(summary="Retrieve a saved campaign draft version", responses={200: GeneratedContentSerializer})
     def retrieve_generated_content(self, request, pk=None, content_id=None):
         return Response(GeneratedContentSerializer(get_generated_content(self.get_object(), content_id)).data)
+
+    @extend_schema(
+        summary="Generate audience variations of the latest saved draft",
+        request=CampaignPersonalizationRequestSerializer,
+        responses={
+            201: CampaignPersonalizationBatchSerializer,
+            400: OpenApiResponse(description="Invalid request or campaign status."),
+            403: OpenApiResponse(description="Permission denied."),
+            404: OpenApiResponse(description="Campaign or source draft not found."),
+            409: OpenApiResponse(description="Source draft is stale."),
+            502: OpenApiResponse(description="AI service unreachable or returned an invalid batch."),
+            503: OpenApiResponse(description="AI service temporarily unavailable."),
+            504: OpenApiResponse(description="AI service timed out."),
+        },
+    )
+    def personalize_generated_content(self, request, pk=None, content_id=None):
+        campaign = self.get_object()
+        serializer = CampaignPersonalizationRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        versions = save_personalizations(campaign, content_id, actor=request.user, **serializer.validated_data)
+        data = CampaignPersonalizationBatchSerializer({"results": versions}).data
+        return Response(data, status=status.HTTP_201_CREATED)
+
+    @extend_schema(
+        summary="List saved audience versions for a source draft",
+        filters=False,
+        responses={200: PersonalizedContentSerializer(many=True)},
+    )
+    def list_draft_personalizations(self, request, pk=None, content_id=None):
+        source = get_generated_content(self.get_object(), content_id)
+        page = self.paginate_queryset(source.personalizations.select_related("generation_request"))
+        return self.get_paginated_response(PersonalizedContentSerializer(page, many=True).data)
+
+    @extend_schema(summary="Analyze the primary copy of a saved revision", request=None,
+                   responses={200: ContentAnalysisSerializer})
+    def analyze_generated_content(self, request, pk=None, content_id=None):
+        content = get_review_content(self.get_object(), content_id)
+        if request.data != {}:
+            raise ValidationError({"detail": "Analysis uses the saved revision. Use an empty request body."})
+        data = ContentAnalysisSerializer(analyze_copy(content)).data
+        return Response(data, headers={"Cache-Control": "no-store"})
+
+    @extend_schema(summary="List optimization versions for a saved revision", filters=False,
+                   responses={200: OptimizedContentSerializer(many=True)})
+    def list_optimizations(self, request, pk=None, content_id=None):
+        source = get_review_content(self.get_object(), content_id, source_only=True)
+        versions = source.optimizations.select_related("generation_request", "optimization_source", "parent")
+        page = self.paginate_queryset(versions)
+        return self.get_paginated_response(OptimizedContentSerializer(page, many=True).data)
+
+    @extend_schema(
+        summary="Save a new optimization or manual copy revision",
+        parameters=[IDEMPOTENCY_HEADER],
+        request=OptimizationRequestSerializer,
+        responses={
+            201: OptimizedContentSerializer,
+            400: OpenApiResponse(description="Invalid copy, no applicable changes, or campaign is not a draft."),
+            403: OpenApiResponse(description="Campaign edit permission denied."),
+            404: OpenApiResponse(description="Campaign or source revision not found."),
+            409: OpenApiResponse(description="Source or parent is stale, or idempotency key already used."),
+            429: OpenApiResponse(description="Shared Gemini quota exhausted. See Retry-After."),
+            502: OpenApiResponse(description="AI service returned an invalid response."),
+            503: OpenApiResponse(description="Requested service unavailable."),
+            504: OpenApiResponse(description="Service request timed out."),
+        },
+    )
+    def optimize_generated_content(self, request, pk=None, content_id=None):
+        campaign = self.get_object()
+        serializer = OptimizationRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        result = save_optimization(campaign, content_id, serializer.validated_data, request)
+        return Response(OptimizedContentSerializer(result).data, status=status.HTTP_201_CREATED)
 
     @extend_schema(
         summary="Translate a saved English draft",

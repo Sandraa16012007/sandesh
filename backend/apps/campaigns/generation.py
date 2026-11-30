@@ -31,7 +31,16 @@ def get_generated_content(campaign, content_id):
         campaign.generated_content.select_related("generation_request"),
         pk=content_id,
         translation_source__isnull=True,
+        personalization_source__isnull=True,
+        optimization_source__isnull=True,
     )
+
+
+def get_idempotency_key(request):
+    key = request.headers.get("Idempotency-Key")
+    if key is not None and not re.fullmatch(r"[!-~]{1,128}", key):
+        raise ValidationError({"idempotency_key": "Use 1 to 128 printable ASCII characters without spaces."})
+    return key
 
 
 @transaction.atomic
@@ -42,9 +51,7 @@ def save_generated_content(campaign, *, operation, options, content_id=None, req
     if campaign.status != CampaignStatus.DRAFT:
         raise ValidationError({"detail": "AI content generation and revision are only allowed for draft campaigns."})
 
-    key = request.headers.get("Idempotency-Key")
-    if key is not None and not re.fullmatch(r"[!-~]{1,128}", key):
-        raise ValidationError({"idempotency_key": "Use 1 to 128 printable ASCII characters without spaces."})
+    key = get_idempotency_key(request)
     parameters = {"parent_id": content_id, **options}
     if key is not None:
         previous = campaign.generation_requests.select_related("result").filter(

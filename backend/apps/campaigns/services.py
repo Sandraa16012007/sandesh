@@ -25,6 +25,7 @@ from rest_framework.exceptions import APIException, NotFound, Throttled, Validat
 from apps.audit_logs.constants import AuditAction
 from apps.audit_logs.services import record_audit_event
 from apps.segments.models import Segment
+from apps.segments.profiles import build_audience_profile
 
 from .models import (
     Campaign,
@@ -734,7 +735,7 @@ def generate_campaign_content(
 
     Enforces:
     - Campaign must be in DRAFT status.
-    - Campaign brief and segment name without audience member records.
+    - Campaign brief and a coarse audience group without audience member records.
     - Internal service-token authentication and explicit timeout.
     - Rate limit propagation (429 Retry-After, no retries).
     - Structured response returned to the caller for validation and persistence.
@@ -748,7 +749,7 @@ def generate_campaign_content(
     if campaign.status != CampaignStatus.DRAFT:
         raise ValidationError({"detail": "AI content generation is only allowed for draft campaigns."})
 
-    # 1. Assemble the campaign brief without querying audience members.
+    # 1. Assemble the campaign brief and use only an aggregate audience profile.
     # Combine title, description, and objectives for rich generation context
     context_parts: list[str] = []
     if campaign.title:
@@ -782,7 +783,7 @@ def generate_campaign_content(
     audience_profile = None
     if campaign.segment:
         audience_profile = {
-            "target_group": campaign.segment.name,
+            "target_group": build_audience_profile(campaign.segment)["group"].replace("_", " "),
             "language": "en",
         }
 

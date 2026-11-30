@@ -29,6 +29,11 @@ campaign_generated_content_detail = CampaignViewSet.as_view(
     {"get": "retrieve_generated_content", "patch": "revise_generated_content"}
 )
 campaign_regenerate = CampaignViewSet.as_view({"post": "regenerate"})
+campaign_personalizations = CampaignViewSet.as_view({
+    "get": "list_draft_personalizations", "post": "personalize_generated_content",
+})
+campaign_sentiment = CampaignViewSet.as_view({"post": "analyze_generated_content"})
+campaign_optimizations = CampaignViewSet.as_view({"get": "list_optimizations", "post": "optimize_generated_content"})
 campaign_translations = CampaignViewSet.as_view({
     "get": "list_draft_translations", "post": "translate_generated_content",
 })
@@ -68,6 +73,13 @@ urlpatterns = [
         campaign_regenerate,
         name="campaign-regenerate",
     ),
+    path(
+        "/<int:pk>/generated-content/<int:content_id>/personalizations",
+        campaign_personalizations,
+        name="campaign-personalizations",
+    ),
+    path("/<int:pk>/generated-content/<int:content_id>/sentiment", campaign_sentiment, name="campaign-sentiment"),
+    path("/<int:pk>/generated-content/<int:content_id>/optimizations", campaign_optimizations, name="campaign-optimizations"),
     path(
         "/<int:pk>/generated-content/<int:content_id>/translations",
         campaign_translations,

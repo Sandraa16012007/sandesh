@@ -101,6 +101,61 @@ exhaustion returns 429 with `Retry-After`. An unavailable quota store returns
 503. Missing draft tables return 503 `draft_storage_unavailable` before a
 provider call. Django propagates upstream errors without automatically retrying.
 
+### Draft personalizations
+
+Base path `/api/v1/campaigns/{id}/generated-content/{content_id}/personalizations`
+
+| Method | Behavior |
+| --- | --- |
+| `POST` | Create one variation per requested active segment, in request order. Requires `segments.view` and `campaigns.create` for the campaign owner or `campaigns.manage` for any campaign. The campaign must be `DRAFT` and the source must be the latest revision of its English draft chain with the current campaign category. |
+| `GET` | List saved variations and their revisions for the specified source, including history for superseded sources. Requires `campaigns.view`. Uses standard campaign pagination. |
+
+Supply one to ten unique saved segment IDs. `method` defaults to `local` and accepts `local` for this phase. The requested segments specify the audience for the copy and leave the campaign's delivery target intact.
+
+```json
+{
+  "segment_ids": [12, 34],
+  "method": "local"
+}
+```
+
+HTTP 201 returns `{"results": [...]}` with one `GeneratedContent` representation per segment. Each item adds `personalization_source_id`, `source_version`, `source_hash`, `segment_id`, `audience_profile` (`group` and `basis`), and `method`. Its `status` is `PERSONALIZED`, its `operation` is `personalize`, and `metadata` identifies the rules version and changed fields. `version` starts at 1 for each source and segment. A subsequent successful POST adds a revision with `parent_id` pointing to the previous variation for that source and segment. Selecting a newer source starts a new history. Saved variations are available from this endpoint.
+
+The batch is atomic. Invalid input, archived or missing segments, and non-draft campaigns return 400. Missing or out-of-scope sources return 404. A superseded draft or a source from a previous campaign category returns 409. AI service failures return 502, 503, or 504. The caller can retry a failed request explicitly.
+
+#### Setup and first request
+
+1. From the repository root, rebuild the services and apply the backend migrations.
+
+   ```bash
+   docker compose up -d --build backend ai-service
+   docker compose exec backend python manage.py migrate
+   ```
+
+2. Use the existing `AI_SERVICE_URL` and `AI_SERVICE_TOKEN` configuration. Local mode requires no model download or API key. For an installation without occupation master data, run `docker compose exec backend python manage.py seed_masters` before creating occupation-based segment filters.
+3. Save an English draft in a `DRAFT` campaign, create active segments with different filters, and collect their IDs. Use the latest draft ID as `content_id`.
+4. Send the POST with an authorized user's `Authorization: Bearer <access-token>` header and `Content-Type: application/json`. Compare the returned copy and profiles, then GET the same path to verify the saved history.
+
+For the internal contract and profile rules, see the [AI service personalization guide](../ai-service.md#audience-personalization).
+
+### Copy analysis and optimization
+
+Base path `/api/v1/campaigns/{id}/generated-content/{content_id}`. The Django API derives the copy, category, and language from the saved revision. The caller supplies the revision ID and any permitted editing options.
+
+| Method and path | Behavior |
+| --- | --- |
+| `POST /sentiment` | Send an empty body or `{}`. Analyzes the primary subject and body of a saved draft, audience variation, translation, or optimization. Requires `campaigns.view`. |
+| `GET /optimizations` | Lists paginated comparison history for the specified draft, variation, or translation. Requires `campaigns.view`. |
+| `POST /optimizations` | Saves an immutable `OPTIMIZED` version. Requires a `DRAFT` campaign and an owner with `campaigns.create` or a user with `campaigns.manage`. The source and any upstream draft must be current and match the campaign category. |
+
+Analysis returns `content_id`, `source_hash`, `language`, `rules_version`, `cached`, `sentiment`, `tone`, `suggestions`, and `limitations`. The sentiment finding identifies its method and analysis language. Only the multilingual model emits an `uncalibrated_model_score`. Tone findings give the level, detected evidence, and guidance for urgency, formality, clarity, empathy, and actionable language. Django caches reports by revision, source hash, and analyzer profile. Fallback results expire after 10 minutes so a later request can try the model again.
+
+Send `{}` or `{"method":"local"}` to apply available local style rules. `{"method":"gemini"}` explicitly requests one provider call to select from eligible style edits. For a manual edit, send `{"method":"manual","parent_id":42,"copy":{"subject":"Updated subject","content":"Updated body"}}`. Omit `parent_id` when creating the first optimization from the original selected copy. Manual editing preserves each field’s original placeholders and enforces copy length limits. Channel variants are outside this phase’s optimization scope.
+
+HTTP 201 returns the saved copy and a structured `comparison`, including `before_content_id`, `before`, `after`, and `changed_fields`. Automated edits also include `before_tone` and `after_tone`. Sentiment analysis of either revision is available through `/sentiment`. The source link, source hash, and source version are retained. Optimization branches carry no review decision. Use an `Idempotency-Key` for explicit write retries. A matching successful request returns the same version.
+
+Invalid inputs, no applicable edits, or a non-draft campaign return 400. A stale source or manual parent and conflicting replay keys return 409. Explicit Gemini quota exhaustion returns 429 with `Retry-After`. Upstream failures return 502, 503, or 504. See the [model and Studio setup](../ai-service.md#sentiment-and-tone-optimization).
+
 ### Draft translations
 
 Base path `/api/v1/campaigns/{id}/generated-content/{content_id}/translations`

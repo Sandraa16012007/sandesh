@@ -1167,6 +1167,217 @@ paths:
           description: Invalid revision or campaign status.
         '409':
           description: Stale version or idempotency key conflict.
+  /api/v1/campaigns/{id}/generated-content/{content_id}/personalizations:
+    get:
+      operationId: campaigns_generated_content_personalizations_list
+      summary: List saved audience versions for a source draft
+      parameters:
+      - in: path
+        name: content_id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - campaigns
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPersonalizedContentList'
+          description: ''
+    post:
+      operationId: campaigns_generated_content_personalizations_create
+      summary: Generate audience variations of the latest saved draft
+      parameters:
+      - in: path
+        name: content_id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CampaignPersonalizationRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CampaignPersonalizationRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CampaignPersonalizationRequestRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignPersonalizationBatch'
+          description: ''
+        '400':
+          description: Invalid request or campaign status.
+        '403':
+          description: Permission denied.
+        '404':
+          description: Campaign or source draft not found.
+        '409':
+          description: Source draft is stale.
+        '502':
+          description: AI service unreachable or returned an invalid batch.
+        '503':
+          description: AI service temporarily unavailable.
+        '504':
+          description: AI service timed out.
+  /api/v1/campaigns/{id}/generated-content/{content_id}/optimizations:
+    get:
+      operationId: campaigns_generated_content_optimizations_list
+      summary: List optimization versions for a saved revision
+      parameters:
+      - in: path
+        name: content_id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - campaigns
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedOptimizedContentList'
+          description: ''
+    post:
+      operationId: campaigns_generated_content_optimizations_create
+      summary: Save a new optimization or manual copy revision
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional replay key scoped to the authenticated user and campaign
+          (1–128 ASCII characters without spaces).
+      - in: path
+        name: content_id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OptimizationRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/OptimizationRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/OptimizationRequestRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OptimizedContent'
+          description: ''
+        '400':
+          description: Invalid copy, no applicable changes, or campaign is not a draft.
+        '403':
+          description: Campaign edit permission denied.
+        '404':
+          description: Campaign or source revision not found.
+        '409':
+          description: Source or parent is stale, or idempotency key already used.
+        '429':
+          description: Shared Gemini quota exhausted. See Retry-After.
+        '502':
+          description: AI service returned an invalid response.
+        '503':
+          description: Requested service unavailable.
+        '504':
+          description: Service request timed out.
+  /api/v1/campaigns/{id}/generated-content/{content_id}/sentiment:
+    post:
+      operationId: campaigns_generated_content_sentiment_create
+      summary: Analyze the primary copy of a saved revision
+      parameters:
+      - in: path
+        name: content_id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContentAnalysis'
+          description: ''
   /api/v1/campaigns/{id}/generated-content/{content_id}/regenerate:
     post:
       operationId: campaigns_generated_content_regenerate_create
@@ -4851,18 +5062,642 @@ components:
     GeneratedContentStatusEnum:
       enum:
       - DRAFT
+      - PERSONALIZED
+      - OPTIMIZED
       type: string
-      description: '* `DRAFT` - Draft'
+      description: |-
+        * `DRAFT` - Draft
+        * `PERSONALIZED` - Personalized
+        * `OPTIMIZED` - Optimized
     OperationEnum:
       enum:
       - generate
       - regenerate
       - revise
+      - translate
+      - personalize
+      - optimize
       type: string
       description: |-
         * `generate` - Generate
         * `regenerate` - Regenerate
         * `revise` - Manual revision
+        * `translate` - Translation
+        * `personalize` - Personalization
+        * `optimize` - Tone optimization
+    AnalysisLanguageEnum:
+      enum:
+      - en
+      - hi
+      - ml
+      - bn
+      - mr
+      type: string
+      description: |-
+        * `en` - en
+        * `hi` - hi
+        * `ml` - ml
+        * `bn` - bn
+        * `mr` - mr
+    ChangedFieldsEnum:
+      enum:
+      - subject
+      - content
+      type: string
+      description: |-
+        * `subject` - subject
+        * `content` - content
+    ConfidenceKindEnum:
+      enum:
+      - uncalibrated_model_score
+      type: string
+      description: '* `uncalibrated_model_score` - uncalibrated_model_score'
+    ContentAnalysis:
+      type: object
+      properties:
+        rules_version:
+          $ref: '#/components/schemas/RulesVersionEnum'
+        language:
+          $ref: '#/components/schemas/AnalysisLanguageEnum'
+        sentiment:
+          $ref: '#/components/schemas/SentimentFinding'
+        tone:
+          $ref: '#/components/schemas/ToneReport'
+        suggestions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Suggestion'
+        limitations:
+          type: array
+          items:
+            type: string
+            maxLength: 300
+          maxItems: 10
+        content_id:
+          type: integer
+        source_hash:
+          type: string
+        cached:
+          type: boolean
+      required:
+      - cached
+      - content_id
+      - language
+      - limitations
+      - rules_version
+      - sentiment
+      - source_hash
+      - suggestions
+      - tone
+    CopyComparison:
+      type: object
+      properties:
+        before_content_id:
+          type: integer
+        before:
+          $ref: '#/components/schemas/PrimaryCopy'
+        after:
+          $ref: '#/components/schemas/PrimaryCopy'
+        changed_fields:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChangedFieldsEnum'
+        before_tone:
+          allOf:
+          - $ref: '#/components/schemas/ToneReport'
+          nullable: true
+        after_tone:
+          allOf:
+          - $ref: '#/components/schemas/ToneReport'
+          nullable: true
+      required:
+      - after
+      - after_tone
+      - before
+      - before_content_id
+      - before_tone
+      - changed_fields
+    LabelEnum:
+      enum:
+      - positive
+      - negative
+      - neutral
+      - mixed
+      - undetermined
+      type: string
+      description: |-
+        * `positive` - positive
+        * `negative` - negative
+        * `neutral` - neutral
+        * `mixed` - mixed
+        * `undetermined` - undetermined
+    LevelEnum:
+      enum:
+      - low
+      - moderate
+      - high
+      - undetermined
+      type: string
+      description: |-
+        * `low` - low
+        * `moderate` - moderate
+        * `high` - high
+        * `undetermined` - undetermined
+    MethodE24Enum:
+      enum:
+      - local
+      - gemini
+      - manual
+      type: string
+      description: |-
+        * `local` - local
+        * `gemini` - gemini
+        * `manual` - manual
+    OptimizationRequestRequest:
+      type: object
+      properties:
+        method:
+          allOf:
+          - $ref: '#/components/schemas/MethodE24Enum'
+          default: local
+        parent_id:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+        copy:
+          $ref: '#/components/schemas/PrimaryCopyRequest'
+    OptimizedContent:
+      type: object
+      description: Response payload for campaign AI generation.
+      properties:
+        campaign_title:
+          type: string
+          maxLength: 200
+        subject:
+          type: string
+          maxLength: 200
+        content:
+          type: string
+          maxLength: 10000
+        variants:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChannelVariant'
+        placeholders:
+          type: array
+          items:
+            type: string
+        category:
+          $ref: '#/components/schemas/CategoryEnum'
+        estimated_reading_time_seconds:
+          type: integer
+          minimum: 1
+        provider:
+          type: string
+          maxLength: 100
+        model:
+          type: string
+          maxLength: 200
+        metadata:
+          type: object
+          additionalProperties: {}
+        prompt_type:
+          $ref: '#/components/schemas/PromptTypeEnum'
+        prompt_version:
+          type: string
+          maxLength: 32
+        id:
+          type: integer
+          readOnly: true
+        campaign_id:
+          type: integer
+          readOnly: true
+        generation_request_id:
+          type: integer
+          readOnly: true
+        author_id:
+          type: integer
+          readOnly: true
+          nullable: true
+        parent_id:
+          type: integer
+          readOnly: true
+          nullable: true
+        version:
+          type: integer
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/GeneratedContentStatusEnum'
+          readOnly: true
+        operation:
+          allOf:
+          - $ref: '#/components/schemas/OperationEnum'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        optimization_source_id:
+          type: integer
+          readOnly: true
+        source_version:
+          type: integer
+          readOnly: true
+        source_hash:
+          type: string
+          readOnly: true
+        language:
+          allOf:
+          - $ref: '#/components/schemas/AnalysisLanguageEnum'
+          readOnly: true
+        method:
+          allOf:
+          - $ref: '#/components/schemas/MethodE24Enum'
+          readOnly: true
+        comparison:
+          allOf:
+          - $ref: '#/components/schemas/CopyComparison'
+          readOnly: true
+      required:
+      - author_id
+      - campaign_id
+      - campaign_title
+      - category
+      - comparison
+      - content
+      - created_at
+      - estimated_reading_time_seconds
+      - generation_request_id
+      - id
+      - language
+      - method
+      - model
+      - operation
+      - optimization_source_id
+      - parent_id
+      - placeholders
+      - provider
+      - source_hash
+      - source_version
+      - status
+      - subject
+      - variants
+      - version
+    PaginatedOptimizedContentList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/OptimizedContent'
+    PrimaryCopy:
+      type: object
+      properties:
+        subject:
+          type: string
+          maxLength: 10000
+        content:
+          type: string
+          maxLength: 10000
+      required:
+      - content
+      - subject
+    PrimaryCopyRequest:
+      type: object
+      properties:
+        subject:
+          type: string
+          minLength: 1
+          maxLength: 10000
+        content:
+          type: string
+          minLength: 1
+          maxLength: 10000
+      required:
+      - content
+      - subject
+    RulesVersionEnum:
+      enum:
+      - 1
+      type: integer
+      description: '* `1` - 1'
+    SentimentFinding:
+      type: object
+      properties:
+        label:
+          $ref: '#/components/schemas/LabelEnum'
+        method:
+          $ref: '#/components/schemas/SentimentFindingMethodEnum'
+        confidence:
+          type: number
+          format: double
+          maximum: 1
+          minimum: 0
+          nullable: true
+        confidence_kind:
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/ConfidenceKindEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        model:
+          type: string
+          nullable: true
+          maxLength: 200
+        revision:
+          type: string
+          nullable: true
+          maxLength: 64
+        analysis_language:
+          $ref: '#/components/schemas/AnalysisLanguageEnum'
+        limitations:
+          type: array
+          items:
+            type: string
+            maxLength: 300
+          maxItems: 10
+      required:
+      - analysis_language
+      - confidence
+      - confidence_kind
+      - label
+      - limitations
+      - method
+      - model
+      - revision
+    SentimentFindingMethodEnum:
+      enum:
+      - multilingual_model
+      - english_rules
+      - translated_english_rules
+      - unavailable
+      type: string
+      description: |-
+        * `multilingual_model` - multilingual_model
+        * `english_rules` - english_rules
+        * `translated_english_rules` - translated_english_rules
+        * `unavailable` - unavailable
+    Suggestion:
+      type: object
+      properties:
+        code:
+          type: string
+          maxLength: 60
+        guidance:
+          type: string
+          maxLength: 300
+        auto_applicable:
+          type: boolean
+      required:
+      - auto_applicable
+      - code
+      - guidance
+    ToneFinding:
+      type: object
+      properties:
+        level:
+          $ref: '#/components/schemas/LevelEnum'
+        evidence:
+          type: string
+          maxLength: 300
+        guidance:
+          type: string
+          maxLength: 300
+      required:
+      - evidence
+      - guidance
+      - level
+    ToneReport:
+      type: object
+      properties:
+        urgency:
+          $ref: '#/components/schemas/ToneFinding'
+        formality:
+          $ref: '#/components/schemas/ToneFinding'
+        clarity:
+          $ref: '#/components/schemas/ToneFinding'
+        empathy:
+          $ref: '#/components/schemas/ToneFinding'
+        actionable_language:
+          $ref: '#/components/schemas/ToneFinding'
+      required:
+      - actionable_language
+      - clarity
+      - empathy
+      - formality
+      - urgency
+    AudienceProfile:
+      type: object
+      properties:
+        group:
+          type: string
+          readOnly: true
+        basis:
+          allOf:
+          - $ref: '#/components/schemas/BasisEnum'
+          readOnly: true
+      required:
+      - basis
+      - group
+    BasisEnum:
+      enum:
+      - segment_filter
+      - aggregate
+      - general
+      type: string
+      description: |-
+        * `segment_filter` - segment_filter
+        * `aggregate` - aggregate
+        * `general` - general
+    CampaignPersonalizationBatch:
+      type: object
+      properties:
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/PersonalizedContent'
+      required:
+      - results
+    CampaignPersonalizationRequestRequest:
+      type: object
+      properties:
+        segment_ids:
+          type: array
+          items:
+            type: integer
+            maximum: 9223372036854775807
+            minimum: 1
+            format: int64
+          maxItems: 10
+          minItems: 1
+        method:
+          allOf:
+          - $ref: '#/components/schemas/MethodEnum'
+          default: local
+      required:
+      - segment_ids
+    MethodEnum:
+      enum:
+      - local
+      type: string
+      description: '* `local` - local'
+    PaginatedPersonalizedContentList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/PersonalizedContent'
+    PersonalizedContent:
+      type: object
+      description: Response payload for campaign AI generation.
+      properties:
+        campaign_title:
+          type: string
+          maxLength: 200
+        subject:
+          type: string
+          maxLength: 200
+        content:
+          type: string
+          maxLength: 10000
+        variants:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChannelVariant'
+        placeholders:
+          type: array
+          items:
+            type: string
+        category:
+          $ref: '#/components/schemas/CategoryEnum'
+        estimated_reading_time_seconds:
+          type: integer
+          minimum: 1
+        provider:
+          type: string
+          maxLength: 100
+        model:
+          type: string
+          maxLength: 200
+        metadata:
+          type: object
+          additionalProperties: {}
+        prompt_type:
+          $ref: '#/components/schemas/PromptTypeEnum'
+        prompt_version:
+          type: string
+          maxLength: 32
+        id:
+          type: integer
+          readOnly: true
+        campaign_id:
+          type: integer
+          readOnly: true
+        generation_request_id:
+          type: integer
+          readOnly: true
+        author_id:
+          type: integer
+          readOnly: true
+          nullable: true
+        parent_id:
+          type: integer
+          readOnly: true
+          nullable: true
+        version:
+          type: integer
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/GeneratedContentStatusEnum'
+          readOnly: true
+        operation:
+          allOf:
+          - $ref: '#/components/schemas/OperationEnum'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        personalization_source_id:
+          type: integer
+          readOnly: true
+        source_version:
+          type: integer
+          readOnly: true
+        source_hash:
+          type: string
+          readOnly: true
+        segment_id:
+          type: integer
+          readOnly: true
+        audience_profile:
+          allOf:
+          - $ref: '#/components/schemas/AudienceProfile'
+          readOnly: true
+        method:
+          allOf:
+          - $ref: '#/components/schemas/MethodEnum'
+          readOnly: true
+      required:
+      - audience_profile
+      - author_id
+      - campaign_id
+      - campaign_title
+      - category
+      - content
+      - created_at
+      - estimated_reading_time_seconds
+      - generation_request_id
+      - id
+      - method
+      - model
+      - operation
+      - parent_id
+      - personalization_source_id
+      - placeholders
+      - provider
+      - segment_id
+      - source_hash
+      - source_version
+      - status
+      - subject
+      - variants
+      - version
     PaginatedGeneratedContentList:
       type: object
       required:

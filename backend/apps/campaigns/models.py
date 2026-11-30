@@ -303,6 +303,8 @@ class GenerationRequest(models.Model):
         REGENERATE = "regenerate", "Regenerate"
         REVISE = "revise", "Manual revision"
         TRANSLATE = "translate", "Translation"
+        PERSONALIZE = "personalize", "Personalization"
+        OPTIMIZE = "optimize", "Tone optimization"
 
     campaign = models.ForeignKey(Campaign, on_delete=models.CASCADE, related_name="generation_requests")
     author = models.ForeignKey(
@@ -328,6 +330,8 @@ class GeneratedContent(models.Model):
 
     class Status(models.TextChoices):
         DRAFT = "DRAFT", "Draft"
+        PERSONALIZED = "PERSONALIZED", "Personalized"
+        OPTIMIZED = "OPTIMIZED", "Optimized"
 
     class ReviewStatus(models.TextChoices):
         PENDING = "pending", "Pending review"
@@ -342,11 +346,17 @@ class GeneratedContent(models.Model):
         "self", on_delete=models.CASCADE, null=True, blank=True, related_name="next_version"
     )
     version = models.PositiveIntegerField(default=1)
-    status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.DRAFT)
     payload = models.JSONField()
     created_at = models.DateTimeField(auto_now_add=True)
     translation_source = models.ForeignKey(
         "self", on_delete=models.CASCADE, null=True, blank=True, related_name="translations",
+    )
+    personalization_source = models.ForeignKey(
+        "self", on_delete=models.CASCADE, null=True, blank=True, related_name="personalizations",
+    )
+    optimization_source = models.ForeignKey(
+        "self", on_delete=models.CASCADE, null=True, blank=True, related_name="optimizations",
     )
     source_version = models.PositiveIntegerField(null=True, blank=True)
     source_hash = models.CharField(max_length=64, blank=True, default="")
@@ -369,6 +379,18 @@ class GeneratedContent(models.Model):
                 condition=models.Q(parent__isnull=True),
             ),
         ]
+
+
+class ContentAnalysis(models.Model):
+    """A local diagnostic report for an immutable generated-content revision."""
+
+    content = models.ForeignKey(GeneratedContent, on_delete=models.CASCADE, related_name="analysis_reports")
+    fingerprint = models.CharField(max_length=64)
+    report = models.JSONField()
+    expires_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["content", "fingerprint"], name="uniq_content_analysis_profile")]
 
 
 class TranslationJob(models.Model):

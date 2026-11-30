@@ -52,10 +52,14 @@ def resolve_translation_profile():
     raise AIServiceUnavailable("The local translation model profile is unavailable.")
 
 
-def source_state(source):
+def source_fingerprint(source):
     payload = json.dumps(source.payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def source_state(source):
     superseded = GeneratedContent.objects.filter(parent=source).exists()
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest(), source.version, superseded
+    return source_fingerprint(source), source.version, superseded
 
 
 def draft_texts(payload):

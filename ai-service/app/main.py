@@ -12,6 +12,8 @@ from app.config import get_settings
 from app.limiter import get_rate_limiter
 from app.routers.generate import router as generate_router
 from app.routers.health import router as health_router
+from app.routers.personalize import router as personalize_router
+from app.routers.tone import router as tone_router
 from app.routers.translate import router as translate_router
 
 logging.basicConfig(
@@ -63,6 +65,8 @@ app.add_middleware(
 app.include_router(health_router)
 app.include_router(generate_router)
 app.include_router(translate_router)
+app.include_router(personalize_router)
+app.include_router(tone_router)
 
 
 @app.exception_handler(Exception)

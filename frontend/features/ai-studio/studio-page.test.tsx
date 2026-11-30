@@ -12,7 +12,9 @@ import { clearAuth, setAuthTokens } from "@/features/auth/authSlice";
 import { store } from "@/lib/store";
 import { CampaignAiPanel } from "@/features/campaigns/components/campaign-ai-panel";
 import { router } from "@/test/setup";
-import type { CampaignTranslation, GeneratedDraft, TranslationJob } from "@/types/ai-studio";
+import type {
+  CampaignTranslation, ContentAnalysis, GeneratedDraft, OptimizedDraft, PersonalizedDraft, ToneReport, TranslationJob,
+} from "@/types/ai-studio";
 import type { Campaign } from "@/types/campaigns";
 import drafts from "./fixtures/generated-content.json";
 import { AiStudioPage } from "./studio-page";
@@ -26,6 +28,7 @@ const campaign = {
   id: 7,
   title: "Community library notice",
   code: "CMP-2026-00007",
+  category: "ORGANIZATIONAL_ANNOUNCEMENT",
   category_display: "Organizational Announcement",
   status: "DRAFT",
   status_display: "Draft",
@@ -37,7 +40,7 @@ const profile = {
   full_name: "Studio Author",
   role: "COMMUNICATION_TEAM" as const,
   status: "ACTIVE" as const,
-  permissions: ["campaigns.view", "campaigns.create"],
+  permissions: ["campaigns.view", "campaigns.create", "segments.view"],
 };
 
 function response(data: unknown, status = 200, headers = {}) {
@@ -61,15 +64,22 @@ function mockApi({
   current = campaign as Partial<Campaign>,
   mutation,
   translation,
+  review,
 }: {
   saved?: GeneratedDraft[];
   current?: Partial<Campaign>;
   mutation?: (config: AxiosRequestConfig) => AxiosResponse | Promise<AxiosResponse>;
   translation?: (config: AxiosRequestConfig) => AxiosResponse | Promise<AxiosResponse>;
+  review?: (config: AxiosRequestConfig) => AxiosResponse | Promise<AxiosResponse>;
 } = {}) {
   let versions = [...saved];
   const request = vi.spyOn(apiClient, "request");
   request.mockImplementation(async (config) => {
+    if (config.url === "/segments" || /\/(personalizations|sentiment|optimizations)$/.test(config.url || "")) {
+      if (review) return review(config);
+      if (!config.method) return response({ results: [], count: 0, next: null, previous: null });
+      throw new Error(`Unexpected personalization request to ${config.url}`);
+    }
     if (config.url?.includes("/translations")) {
       if (translation) return translation(config);
       if (config.url.includes("/jobs")) return response({ job: null });
@@ -154,6 +164,89 @@ describe("AI Content Studio", () => {
     expect(screen.getByRole("tabpanel", { name: "Personalization" })).toBeVisible();
     fireEvent.click(screen.getByRole("tab", { name: "Quality & Review" }));
     expect(screen.getByRole("tabpanel", { name: "Quality & Review" })).toBeVisible();
+    expect(writes(request)).toEqual([]);
+  });
+
+  it("generates a variation, analyzes its tone, compares local edits, and saves another revision", async () => {
+    window.history.replaceState(null, "", "/ai-studio?campaign=7&tab=personalization");
+    const personalized: PersonalizedDraft = {
+      ...original, id: 300, status: "PERSONALIZED", operation: "personalize", personalization_source_id: original.id,
+      source_version: 1, source_hash: "a".repeat(64), segment_id: 12, method: "local",
+      audience_profile: { group: "students", basis: "segment_filter" }, content: "Please utilize the library schedule.",
+    };
+    const finding = { level: "moderate", evidence: "One example cue.", guidance: "Review approved instructions." } as const;
+    const tone: ToneReport = { urgency: finding, formality: finding, clarity: finding, empathy: finding, actionable_language: finding };
+    const report: ContentAnalysis = {
+      content_id: personalized.id, cached: false, language: "en", source_hash: "a".repeat(64), rules_version: 1,
+      sentiment: { label: "neutral", method: "english_rules", confidence: null, confidence_kind: null,
+        model: "rules", revision: null, analysis_language: "en", limitations: ["Heuristic without a confidence score."] },
+      tone, limitations: ["Writing signals for human review."],
+      suggestions: [{ code: "plain_use", guidance: "Replace utilize with use.", auto_applicable: true }],
+    };
+    const after = { subject: personalized.subject, content: "Please use the library schedule." };
+    const first: OptimizedDraft = {
+      ...original, ...after, id: 301, status: "OPTIMIZED", operation: "optimize", optimization_source_id: personalized.id,
+      source_version: 1, source_hash: "b".repeat(64), language: "en", method: "local",
+      comparison: { before_content_id: personalized.id, before: { subject: personalized.subject, content: personalized.content },
+        after, changed_fields: ["content"], before_tone: tone, after_tone: tone },
+    };
+    let variants: PersonalizedDraft[] = [];
+    let revisions: OptimizedDraft[] = [];
+    const list = (results: unknown[]) => response({ results, count: results.length, next: null, previous: null });
+    const request = mockApi({ review(config) {
+      if (config.url === "/segments") return list([{ id: 12, name: "Student segment" }]);
+      if (config.url?.endsWith("/personalizations")) {
+        if (config.method === "POST") {
+          variants = [personalized];
+          return response({ results: variants }, 201);
+        }
+        return list(variants);
+      }
+      if (config.url?.endsWith("/sentiment")) return response(report);
+      if (config.method !== "POST") return list(revisions);
+      if (config.data.method === "local") revisions = [first];
+      else revisions = [{ ...first, ...config.data.copy, id: 302, version: 2, parent_id: first.id, method: "manual",
+        comparison: { before_content_id: first.id, before: after, after: config.data.copy,
+          changed_fields: ["subject"], before_tone: null, after_tone: null } }, ...revisions];
+      return response(revisions[0], 201);
+    } });
+
+    render(studio());
+    const panel = await screen.findByRole("tabpanel", { name: "Personalization" });
+    const controls = within(panel);
+    fireEvent.click(await controls.findByRole("checkbox", { name: "Student segment" }));
+    fireEvent.click(controls.getByRole("button", { name: "Generate variations" }));
+    expect(await controls.findByText(personalized.content)).toBeVisible();
+    fireEvent.click(controls.getByRole("button", { name: "Analyze copy" }));
+    expect(await controls.findByText("neutral sentiment")).toBeVisible();
+    expect(controls.getByText("Replace utilize with use.")).toBeVisible();
+    const local = await controls.findByRole("button", { name: "Apply local style edits" });
+    fireEvent.click(local);
+    expect(await controls.findByText(after.content)).toBeVisible();
+    expect(controls.getByRole("heading", { name: /^Before$/ })).toBeVisible();
+    expect(controls.getByText(personalized.content)).toBeVisible();
+    await waitFor(() => expect(controls.getByRole("button", { name: "Edit copy" })).toBeEnabled());
+    fireEvent.click(controls.getByRole("button", { name: "Edit copy" }));
+    fireEvent.change(controls.getByLabelText("Subject"), { target: { value: "Library schedule update" } });
+    fireEvent.click(controls.getByRole("button", { name: "Save revision" }));
+    expect(await controls.findByText("Library schedule update")).toBeVisible();
+    expect(controls.getByRole("combobox", { name: "Optimization version" })).toHaveValue("302");
+    fireEvent.change(controls.getByRole("combobox", { name: "Optimization version" }), { target: { value: "301" } });
+    expect(controls.getByRole("combobox", { name: "Optimization version" })).toHaveValue("301");
+    expect(writes(request).map(({ data }) => data)).toEqual([
+      { segment_ids: [12] }, {}, { method: "local" },
+      { method: "manual", parent_id: first.id, copy: { ...after, subject: "Library schedule update" } },
+    ]);
+  });
+
+  it("opens the personalization tab for a campaign reader without enabling edits", async () => {
+    window.history.replaceState(null, "", "/ai-studio?campaign=7&tab=personalization");
+    store.dispatch(setAuthTokens({ accessToken: "reader", user: { ...profile, permissions: ["campaigns.view"] } }));
+    const request = mockApi();
+    render(studio());
+    expect(await screen.findByRole("button", { name: "Analyze copy" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Generate variations" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Apply local style edits" })).not.toBeInTheDocument();
     expect(writes(request)).toEqual([]);
   });
 

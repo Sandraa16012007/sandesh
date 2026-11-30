@@ -2,6 +2,68 @@
 
 This document provides a comprehensive operational and architectural reference for the SANDESH **AI Service** (`ai-service`), introduced in **Milestone 2, Day 1 — Phase 1: AI Infrastructure**.
 
+## Audience personalization
+
+`POST /v1/personalize` accepts the existing internal `X-Service-Token` or service bearer token. Django supplies a campaign `category`, the shared `texts` map from the saved English draft, and one to ten ordered `audiences`. Each profile contains only an allowlisted `group` and a `basis` of `segment_filter`, `aggregate`, or `general`. `method` defaults to `local`.
+
+- `texts` includes `campaign_title`, `subject`, `content`, and any existing channel fields such as `SMS.content` or `EMAIL.subject`. Titles and subjects allow up to 200 characters each. Bodies allow up to 10,000 characters each. The full map allows up to 62,000 characters.
+- Django derives groups from unambiguous occupation or broad age filters. For other segments it counts occupations among active, consented members who match the rules and have not globally opted out. An aggregate group needs at least ten matching members and at least 80% of the eligible segment. Other segments use the general profile. Raw filters, segment names, IDs, exact counts, and recipient records stay in Django.
+- Local rules use category-specific wording and audience-specific reading prompts, with plain-language substitutions for selected groups. They retain the source's factual details, links, placeholders, and instructions. Emergency copy is preserved verbatim. SMS and push changes fit within 160 and 100 characters respectively, with an allowance to preserve existing legacy copy.
+- HTTP 200 returns `method`, `rules_version`, and ordered `results` with a one-based `target` index and a complete `texts` map for each profile. Errors use 401 for authentication and 422 for invalid input. The endpoint runs inside FastAPI without external provider calls or Gemini quota usage.
+
+See the [campaign API and setup](api/campaigns.md#draft-personalizations) for storage, version history, and permissions.
+
+## Sentiment and tone optimization
+
+### Set up and try the Studio
+
+1. From the repository root, rebuild the services and apply the migrations through `0008_content_tone_optimization`.
+
+   ```bash
+   docker compose up -d --build backend ai-service
+   docker compose exec backend python manage.py migrate
+   ```
+
+2. Provision the pinned local sentiment checkpoint once, then verify it offline. The checkpoint is public and stored in the existing shared model volume. Keep `AI_SENTIMENT_USE_MODEL=true` in the shared `.env` to prefer it.
+
+   ```bash
+   docker compose run --rm --no-deps -e HF_HUB_OFFLINE=0 ai-service python -m app.sentiment_setup download
+   docker compose run --rm --no-deps ai-service python -m app.sentiment_setup verify
+   ```
+
+3. Start the frontend using the normal project setup. Open **AI Content Studio → Personalization** in a draft campaign with saved English copy. Select the source, generate variations for active segments, or select an existing translation. Select **Analyze copy** to see sentiment, tone cues and suggestions. An English message beginning with `Please utilize …` exercises a local vocabulary edit.
+4. Select **Apply local style edits**, compare before and after, then select **Edit copy** to save a manual revision. Use **Optimization version** to select an earlier result. Campaign approval remains an explicit action in the campaign workflow.
+5. For a fallback-only deployment, set `AI_SENTIMENT_USE_MODEL=false` and recreate `backend` and `ai-service`. English analysis uses deterministic rules. Hindi, Malayalam, Bengali and Marathi use the same rules after local English translation when the real IndicTrans2 reverse checkpoint is available. Without a usable translation, sentiment is reported as `undetermined` while native-language tone cues remain available. Use the [IndicTrans2 provisioning steps](#local-translation-backend) for the translation fallback.
+
+### Model evaluation and limitations
+
+The selected checkpoint is the Apache-2.0 **CBX Indic Sentiment Classifier 36M**, pinned to `f93ae7ff24e19fbb3866549c36c712f2fb31db6b`. It has about 36.5 million parameters and a 146 MB safetensors file. The adapter runs on CPU with the existing PyTorch 2.8 and Transformers 4.51 dependencies. It reads the pinned tokenizer and weights locally without loading repository code. [Publisher model card and evaluation](https://huggingface.co/CobuildX-AI/cbx-indic-sentiment-classifier-36M)
+
+| Language | Publisher real-text macro F1 | Local CPU smoke result |
+| --- | ---: | --- |
+| English | 0.68 | Positive |
+| Hindi | 0.68 | Neutral |
+| Malayalam | 0.72 | Positive |
+| Bengali | 0.86 | Negative |
+| Marathi | 0.70 | Neutral |
+
+The local check used one illustrative sample per language, with the pinned file checksum matching the publisher manifest. Observed single-sample inference was about 68–138 ms after load on the Windows test machine. The publisher’s real-text benchmark uses LLM-assigned labels on general web, social and review text. Its results and SANDESH’s smoke checks establish coverage and runtime behavior. Campaign-domain accuracy, calibration, and suitability still require human evaluation.
+
+- The model reads at most 256 tokens. The report identifies truncation and presents the top score as uncalibrated. Sarcasm, mixed sentiment, code mixing and institutional context can shift results.
+- English rules match a small lexicon with basic negation and provide no numeric confidence. The Indic fallback translates a sample of up to 1,200 characters and can lose tone in translation. Mock translations do not feed the fallback.
+- Native tone rules measure language-specific text cues and sentence length. Low cue counts can reflect wording, dialect, or code mixing. The five findings are independent and carry category-specific guidance. Neither their levels nor sentiment establish factual accuracy, safety, compliance, or suitability for approval.
+- Automated local edits affect the primary subject and body. They include narrow English wording substitutions and spacing cleanup. Emergency copy goes through human editing so its instructions stay exact. Indic-language automatic edits are limited to spacing. Manual edits can revise either primary field in all five languages.
+
+### Internal API and quota
+
+The service-token-protected `POST /v1/sentiment` and `POST /v1/optimize` use `{"category":"PUBLIC_AWARENESS","language":"en","copy":{"subject":"Notice","content":"…"}}`. Analysis returns separate sentiment, tone, suggestion and limitation objects. Optimization returns rewritten `copy`, applied rule IDs, and before/after tone. Django handles report caching and storage.
+
+Local mode uses zero Gemini quota. With `AI_PROVIDER=gemini` and a configured key, `method: "gemini"` sends the category, language, and a bounded catalogue of eligible edit IDs and descriptions in one call. Campaign text, placeholders and audience details stay local. Gemini chooses from these IDs and FastAPI applies the fixed edits. The call uses the shared rolling 2 RPM limit, a 15-second provider deadline, and one SDK attempt. An unavailable or invalid provider result returns an error. See the [Django API](api/campaigns.md#copy-analysis-and-optimization) for permissions and error codes.
+
+### Verification
+
+Django passed 449 tests, with one PostgreSQL row-lock test skipped under SQLite. FastAPI passed 83 tests, including model and fallback contracts across all five languages, category-aware diagnostics, and the shared Gemini quota. The frontend passed 98 tests, including variation generation, analysis, before/after comparison, manual editing, version selection and reader permissions.
+
 ## Local translation backend
 
 Day 3 Phase 1 uses the [En→Indic distilled 200M model](https://huggingface.co/ai4bharat/indictrans2-en-indic-dist-200M) and the [Indic→En distilled 200M model](https://huggingface.co/ai4bharat/indictrans2-indic-en-dist-200M) on CPU. The FastAPI endpoint accepts English (`en`), Hindi (`hi`), Malayalam (`ml`), Bengali (`bn`), and Marathi (`mr`). For different Indic source and target languages it translates through English. Same-language requests return the original text.
@@ -428,7 +490,7 @@ saved versions. Draft owners with `campaigns.create` and users with
   **Generate** and **Regenerate** spend Gemini quota. On a 429, both controls wait
   for `Retry-After`, while manual revision remains available. Retrying the same
   write after a transient failure reuses its idempotency key.
-- **Translations**, **Personalization**, and **Quality & Review** are placeholders.
+- **Translations** and **Personalization** are available for saved drafts. **Quality & Review** is a placeholder.
 
 The campaign detail **Generate with AI** tab uses the same saved drafts,
 editor, history cache, and quota countdown as the studio. A generation already

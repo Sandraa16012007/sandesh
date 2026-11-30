@@ -403,7 +403,10 @@ class GeneratedContentSerializer(CampaignGenerateResponseSerializer):
     created_at = serializers.DateTimeField(read_only=True)
 
     def to_representation(self, instance):
-        return super().to_representation({
+        return super().to_representation(self.content_fields(instance))
+
+    def content_fields(self, instance):
+        return {
             **instance.payload,
             "id": instance.pk,
             "campaign_id": instance.campaign_id,
@@ -414,5 +417,5 @@ class GeneratedContentSerializer(CampaignGenerateResponseSerializer):
             "status": instance.status,
             "operation": instance.generation_request.operation,
             "created_at": instance.created_at,
-        })
+        }
 

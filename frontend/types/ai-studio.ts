@@ -88,3 +88,72 @@ export interface TranslationReview {
   review_status: Exclude<TranslationReviewStatus, "pending">;
   review_notes: string;
 }
+
+export type AnalysisLanguage = "en" | TranslationLanguage;
+export type PrimaryCopy = Pick<GeneratedDraft, "subject" | "content">;
+
+export interface PersonalizedDraft extends Omit<GeneratedDraft, "status" | "operation"> {
+  status: "PERSONALIZED";
+  operation: "personalize";
+  personalization_source_id: number;
+  source_version: number;
+  source_hash: string;
+  segment_id: number;
+  audience_profile: { group: string; basis: "general" | "aggregate" | "segment_filter" };
+  method: "local";
+}
+
+export type PersonalizationPage = Omit<DraftPage, "results"> & { results: PersonalizedDraft[] };
+
+export interface ToneFinding {
+  level: "low" | "moderate" | "high" | "undetermined";
+  evidence: string;
+  guidance: string;
+}
+
+export type ToneReport = Record<"urgency" | "formality" | "clarity" | "empathy" | "actionable_language", ToneFinding>;
+
+export interface ContentAnalysis {
+  content_id: number;
+  source_hash: string;
+  cached: boolean;
+  rules_version: number;
+  language: AnalysisLanguage;
+  sentiment: {
+    label: "positive" | "neutral" | "negative" | "mixed" | "undetermined";
+    method: "multilingual_model" | "english_rules" | "translated_english_rules" | "unavailable";
+    confidence: number | null;
+    confidence_kind: "uncalibrated_model_score" | null;
+    model: string | null;
+    revision: string | null;
+    analysis_language: AnalysisLanguage;
+    limitations: string[];
+  };
+  tone: ToneReport;
+  suggestions: { code: string; guidance: string; auto_applicable: boolean }[];
+  limitations: string[];
+}
+
+export type OptimizationOptions =
+  | { method: "local" | "gemini" }
+  | { method: "manual"; parent_id?: number; copy: PrimaryCopy };
+
+export interface OptimizedDraft extends Omit<GeneratedDraft, "status" | "operation"> {
+  status: "OPTIMIZED";
+  operation: "optimize";
+  optimization_source_id: number;
+  source_version: number;
+  source_hash: string;
+  language: AnalysisLanguage;
+  method: OptimizationOptions["method"];
+  comparison: {
+    before_content_id: number;
+    before: PrimaryCopy;
+    after: PrimaryCopy;
+    changed_fields: (keyof PrimaryCopy)[];
+    before_tone: ToneReport | null;
+    after_tone: ToneReport | null;
+  };
+}
+
+export type OptimizationPage = Omit<DraftPage, "results"> & { results: OptimizedDraft[] };
