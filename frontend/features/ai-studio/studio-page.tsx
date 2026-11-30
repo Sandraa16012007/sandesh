@@ -16,38 +16,26 @@ import { InlineAlert } from "@/features/users/components/inline-alert";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { studioText as text } from "@/il8n/en/ai-studio";
 import { ContentWorkspace } from "./content-workspace";
+import { positiveId, readStudioPins, studioHref, studioTab, studioTabs as tabs, type StudioTab } from "./location";
 import { PersonalizationWorkspace } from "./personalization-workspace";
+import { QualityWorkspace } from "./quality-workspace";
 import { fieldClass, panelClass } from "./styles";
 import { TranslationWorkspace } from "./translation-workspace";
 
-type Tab = keyof typeof text.tabLabels;
-const tabs = Object.keys(text.tabLabels) as Tab[];
-
 export function AiStudioPage() {
   const params = useSearchParams();
-  const campaignId = Number(params.get("campaign"));
-  const selection = Number.isSafeInteger(campaignId) && campaignId > 0 ? campaignId : null;
-  const tab = params.get("tab");
-  const initialTab = tab === "translations" || tab === "personalization" ? tab : "content";
-  const returnTo = new URLSearchParams();
-  if (selection) returnTo.set("campaign", String(selection));
-  if (initialTab !== "content") returnTo.set("tab", initialTab);
-  if (initialTab === "translations") {
-    for (const key of ["source", "job"]) {
-      const value = Number(params.get(key));
-      if (Number.isSafeInteger(value) && value > 0) returnTo.set(key, String(value));
-    }
-  }
+  const selection = positiveId(params.get("campaign"));
+  const tab = studioTab(params.get("tab"));
+  const pins = readStudioPins(params);
   return (
-    <AuthGate permission="campaigns.view" returnTo={returnTo.size ? `/ai-studio?${returnTo}` : "/ai-studio"}>
-      <Studio selection={selection} initialTab={initialTab} />
+    <AuthGate permission="campaigns.view" returnTo={studioHref(selection, tab, pins)}>
+      <Studio selection={selection} tab={tab} pins={pins} />
     </AuthGate>
   );
 }
 
-function Studio({ selection, initialTab }: { selection: number | null; initialTab: Tab }) {
+function Studio({ selection, tab, pins }: { selection: number | null; tab: StudioTab; pins: ReturnType<typeof readStudioPins> }) {
   const [query, setQuery] = useState({ search: "", page: 1 });
-  const [tab, setTab] = useState<Tab>(initialTab);
 
   const search = useDebouncedValue(query.search.trim());
   const campaigns = useStudioCampaignsQuery({ search, page: query.page });
@@ -55,19 +43,11 @@ function Studio({ selection, initialTab }: { selection: number | null; initialTa
   const options = campaigns.currentData?.results ?? [];
   const campaign = selected.currentData;
 
-  function updateLocation(value: string, activeTab: Tab) {
-    const params = new URLSearchParams();
-    if (value) params.set("campaign", value);
-    if (activeTab === "translations" || activeTab === "personalization") params.set("tab", activeTab);
-    window.history.replaceState(null, "", params.size ? `/ai-studio?${params}` : "/ai-studio");
+  function selectTab(value: StudioTab) {
+    window.history.replaceState(null, "", studioHref(selection, value, pins));
   }
 
-  function selectTab(value: Tab) {
-    setTab(value);
-    updateLocation(selection ? String(selection) : "", value);
-  }
-
-  function handleTabKeys(event: KeyboardEvent<HTMLButtonElement>, current: Tab) {
+  function handleTabKeys(event: KeyboardEvent<HTMLButtonElement>, current: StudioTab) {
     const index = tabs.indexOf(current);
     const positions: Record<string, number> = {
       ArrowLeft: (index + tabs.length - 1) % tabs.length,
@@ -109,7 +89,8 @@ function Studio({ selection, initialTab }: { selection: number | null; initialTa
             </label>
             <label className="block min-w-0 text-sm font-semibold">
               {text.campaign}
-              <select className={fieldClass} value={selection ?? ""} onChange={(event) => updateLocation(event.target.value, tab)}>
+              <select className={fieldClass} value={selection ?? ""}
+                onChange={(event) => window.history.replaceState(null, "", studioHref(positiveId(event.target.value), tab))}>
                 <option value="">{text.chooseCampaign}</option>
                 {selection && !options.some(({ id }) => selection === id) && (
                   <option value={selection}>{campaign ? `${campaign.code} · ${campaign.title}` : `#${selection}`}</option>
@@ -182,6 +163,7 @@ function Studio({ selection, initialTab }: { selection: number | null; initialTa
             <ContentWorkspace
               key={campaign.id}
               campaign={campaign}
+              sourceId={pins.source}
             />
           )}
         </section>
@@ -207,15 +189,24 @@ function Studio({ selection, initialTab }: { selection: number | null; initialTa
               <Button variant="outline" size="sm" onClick={() => void selected.refetch()}>{text.retry}</Button>
             </InlineAlert>
           ) : campaign ? (
-            <PersonalizationWorkspace key={campaign.id} campaign={campaign} />
+            <PersonalizationWorkspace key={campaign.id} campaign={campaign} sourceId={pins.source}
+              analysisId={pins.analysis} optimizationId={pins.optimization} />
           ) : (
             <p className={panelClass} role="status">{text.campaignLoading}</p>
           ))}
         </section>
-        <section role="tabpanel" id="studio-panel-quality" aria-labelledby="studio-tab-quality" hidden={tab !== "quality"}
-          className={panelClass}>
-          <h2 className="font-semibold">{text.tabLabels.quality}</h2>
-          <p className="mt-1 text-sm text-[#5B607A]">{text.future.quality}</p>
+        <section role="tabpanel" id="studio-panel-quality" aria-labelledby="studio-tab-quality" hidden={tab !== "quality"}>
+          {tab === "quality" && (!selection ? (
+            <p className={`${panelClass} text-sm text-[#5B607A]`}>{text.chooseDescription}</p>
+          ) : selected.isError ? (
+            <InlineAlert tone="error" title={text.selectedCampaignError}>
+              <Button variant="outline" size="sm" onClick={() => void selected.refetch()}>{text.retry}</Button>
+            </InlineAlert>
+          ) : campaign ? (
+            <QualityWorkspace key={campaign.id} campaign={campaign} copyId={pins.copy ?? pins.source ?? null} />
+          ) : (
+            <p className={panelClass} role="status">{text.campaignLoading}</p>
+          ))}
         </section>
       </div>
     </AppShell>

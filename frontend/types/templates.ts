@@ -21,6 +21,7 @@ export interface MessageTemplate {
   subject: string;
   content: string;
   is_active: boolean;
+  requires_content_review?: boolean;
   created_by: number | null;
   created_by_name: string;
   created_at: string;

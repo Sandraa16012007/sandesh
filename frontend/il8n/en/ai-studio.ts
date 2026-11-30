@@ -24,9 +24,6 @@ export const studioText = {
     personalization: "Personalization",
     quality: "Quality & Review",
   },
-  future: {
-    quality: "Quality checks and content review will be available here in a later milestone.",
-  },
   compose: "Draft setup",
   composeHelp: "Generate starts a new draft. Regenerate creates a new version of the selected draft.",
   readOnly: "Read-only workspace",

@@ -1,4 +1,5 @@
 import type { ChannelVariant, GenerateCampaignContentResponse } from "./campaigns";
+import type { ChannelHint } from "./templates";
 
 export type StudioPromptType =
   | "awareness"
@@ -157,3 +158,73 @@ export interface OptimizedDraft extends Omit<GeneratedDraft, "status" | "operati
 }
 
 export type OptimizationPage = Omit<DraftPage, "results"> & { results: OptimizedDraft[] };
+
+export interface StudioPage<T> {
+  count: number;
+  next: string | null;
+  previous: string | null;
+  results: T[];
+}
+
+export type ReviewCandidate = PrimaryCopy & {
+  id: number;
+  version: number;
+  kind: "DRAFT" | "TRANSLATION" | "PERSONALIZATION" | "OPTIMIZATION";
+  language: string;
+  campaign_title: string;
+  variants: Omit<ChannelVariant, "char_count">[];
+  stale: boolean;
+  created_at: string;
+  translation_review_status: TranslationReviewStatus | null;
+  translation_source_id: number | null;
+  translation_id: number | null;
+};
+
+export type QualitySeverity = "PASS" | "WARNING" | "BLOCKED";
+export interface QualityFinding {
+  code: string;
+  status: QualitySeverity;
+  field: string;
+  reason: string;
+  recommendation: string;
+}
+
+export interface ContentReview {
+  id: number;
+  content_id: number;
+  content_version: number;
+  status: "CHECKED" | "PENDING_REVIEW" | "APPROVED" | "CHANGES_REQUESTED";
+  stale: boolean;
+  checked_at: string;
+  submitted_by: number | null;
+  submitted_at: string | null;
+  submission_comment: string;
+  reviewed_by: number | null;
+  reviewed_at: string | null;
+  reviewer_comment: string;
+  report: { language: string; status: QualitySeverity; policy_fingerprint: string; findings: QualityFinding[] };
+}
+
+export interface ContentReviewEvent {
+  id: number;
+  action: "content.quality_check" | "content.review_submit" | "content.review_approve" | "content.review_reject"
+    | "content.review_template_link";
+  actor_id: number | null;
+  review_id: number;
+  created_at: string;
+  template_id: number | null;
+}
+
+export type ReviewedTemplateInput = ({ name: string } | { template_id: number }) & {
+  channel_hint: ChannelHint;
+  is_default: boolean;
+};
+
+export interface ReviewedTemplateLink {
+  content_review_id: number;
+  template_id: number;
+  template_name: string;
+  language: string;
+  language_name: string;
+  is_default: boolean;
+}

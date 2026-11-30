@@ -9,13 +9,13 @@ render them in IST.
 | Action | Permission | Notes |
 |---|---|---|
 | List, detail, history, linked templates | `campaigns.view` | All authenticated roles |
-| Create | `campaigns.create` | ADMIN, CAMPAIGN_MANAGER |
-| Update, delete | `campaigns.create` + ownership | ADMIN, or the creator (CAMPAIGN_MANAGER); draft only |
+| Create | `campaigns.create` | All active roles |
+| Update, delete | `campaigns.create` + ownership or `campaigns.manage` | Draft only |
 | Submit | `campaigns.create` | Creator/manager |
 | Approve, reject, revert, cancel | `campaigns.manage` | ADMIN / CAMPAIGN_MANAGER approver |
 | Link / set-default / unlink template | `campaigns.manage` | Draft only |
 
-`COMMUNICATION_TEAM` is read-only.
+`COMMUNICATION_TEAM` can create campaigns and edit or submit its own drafts.
 
 ## Status machine
 
@@ -100,6 +100,33 @@ failures leave no saved version and the same key can be retried. Quota
 exhaustion returns 429 with `Retry-After`. An unavailable quota store returns
 503. Missing draft tables return 503 `draft_storage_unavailable` before a
 provider call. Django propagates upstream errors without automatically retrying.
+
+### Quality screening and content review
+
+Routes are relative to `/api/v1/campaigns/{id}/generated-content/{content_id}` and use the existing Django JWT. The content ID identifies the exact saved draft, translation, personalization or optimization version. Check and submit require campaign ownership with `campaigns.create`, or `campaigns.manage`. Decisions and template linkage require `campaigns.manage`. Template creation also requires `templates.write`. All writes here require a `DRAFT` campaign.
+
+| Method | Path | Request and result |
+|---|---|---|
+| POST | `/quality-check` | Empty body or `{}`. Screens the saved title, subject, body and all variants. Returns 201 with a new report, or 200 with the existing current review. |
+| GET | `/reviews` | Requires `campaigns.view`. Paginated review history, newest first, with a `stale` flag for each report. |
+| GET | `/review-audit` | Requires `campaigns.view`. Paginated events for this version, with action, review ID, actor ID, timestamp and optional template ID. |
+| POST | `/reviews/{review_id}/submit` | Optional `{"comment":"..."}`. Moves a current `CHECKED` report with `PASS` or `WARNING` to `PENDING_REVIEW`. |
+| POST | `/reviews/{review_id}/approve` | Optional `{"comment":"..."}`. Moves a current pending report to `APPROVED`. Reviewers should resolve or verify warnings before deciding. |
+| POST | `/reviews/{review_id}/reject` | Required nonblank `{"comment":"..."}`. Moves a current pending report to `CHANGES_REQUESTED`. Save and screen a new revision to resubmit. |
+| GET | `/reviews/{review_id}/template?channel_hint=ANY` | Requires `campaigns.manage`. Returns a paginated list of active templates that match the approved copy exactly. |
+| POST | `/reviews/{review_id}/template` | Returns 201 and the campaign template link. Send either `{"name":"Library notice"}` to create a reusable template or `{"template_id":42}` to link an existing matching template. |
+
+Review responses include `id`, `content_id`, `content_version`, `status`, `stale`, `checked_at`, `submitted_by`, `submitted_at`, `submission_comment`, `reviewed_by`, `reviewed_at`, `reviewer_comment`, and `report`. The report includes the language, policy fingerprint and overall `PASS`, `WARNING`, or `BLOCKED` status. Findings carry `code`, `status`, `field`, `reason` and `recommendation`. Comments allow up to 2,000 characters. Audit entries record IDs and actions and omit copy and comments.
+
+The collection `GET /api/v1/campaigns/{id}/generated-content/review-candidates` lists drafts, translations, personalizations and optimizations. Add `/{content_id}` to open a specific version. Both require `campaigns.view`. The response includes saved copy, kind, version, language, staleness and translation acceptance metadata. The scoped review audit omits email, IP address, copy and comments. The platform audit log requires `audit.view`.
+
+Template creation defaults to `ANY` and uses the reviewed primary subject and body. Set `channel_hint` to `EMAIL`, `SMS` or `WHATSAPP` to use the corresponding reviewed variant. An existing template's channel is used when omitted. Existing templates must be active and match the reviewed language, category, channel and normalized copy. Optional `is_default` uses existing campaign rules. A campaign accepts one linked template per language.
+
+Publish translations and their optimizations after a campaign manager accepts the exact translation in the Translations workflow. A pending or rejected translation returns 409 `translation_review_required`. Templates created from AI reviews carry `requires_content_review` and must be attached through a current approved review. Ordinary templates remain reusable through the standard attachment endpoint. Template reads include `language_code` for locale matching alongside the existing language ID.
+
+IDs outside the campaign, version or review scope return **404**. Missing permissions return **403**. A superseded revision or source, a changed policy, or a report replaced by a new check returns **409** on affected writes. Blocked reports, invalid review transitions and conflicting templates also return **409**. The standard error envelope distinguishes `stale_version`, `stale_quality_report`, `quality_blocked`, `invalid_review_state`, `content_review_required` and `reviewed_template_mismatch`. Bad upstream reports and policy mismatches return **502**.
+
+After linking approved AI copy, submit and approve the campaign through the existing campaign endpoints. Both recheck the reviewed link against the current report and live template. If a review became stale, check and approve the current copy and replace the stale link on a draft campaign. If the campaign is already pending, reject it back to draft first. Campaign approval freezes the template and audience snapshots. Content screening provides risk signals for a human reviewer. [FastAPI endpoint and deployment policy](../ai-service.md#quality-and-compliance-screening)
 
 ### Draft personalizations
 

@@ -5,7 +5,6 @@ Milestone 2, Day 1: AI Infrastructure.
 from contextlib import asynccontextmanager
 import logging
 from fastapi import FastAPI, Request, status
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import get_settings
@@ -13,6 +12,7 @@ from app.limiter import get_rate_limiter
 from app.routers.generate import router as generate_router
 from app.routers.health import router as health_router
 from app.routers.personalize import router as personalize_router
+from app.routers.quality import router as quality_router
 from app.routers.tone import router as tone_router
 from app.routers.translate import router as translate_router
 
@@ -52,21 +52,13 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS configuration
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
 # Mount Routers
 app.include_router(health_router)
 app.include_router(generate_router)
 app.include_router(translate_router)
 app.include_router(personalize_router)
 app.include_router(tone_router)
+app.include_router(quality_router)
 
 
 @app.exception_handler(Exception)

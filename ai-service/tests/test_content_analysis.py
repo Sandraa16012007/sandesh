@@ -2,7 +2,10 @@ import json
 from unittest.mock import MagicMock, Mock
 
 import pytest
+
+from app.config import Settings
 from app.providers.gemini_provider import GeminiProvider
+from app.quality import policy_fingerprint
 from app.schemas.translation import TranslationResponse, TranslationSuccess
 
 SAMPLES = {
@@ -137,3 +140,89 @@ def test_internal_auth_and_validation(client, auth_headers, path):
     invalid = client.post(path, json={**request_copy(), "language": "private detail"}, headers=auth_headers)
     assert invalid.status_code == 422
     assert "private detail" not in invalid.text
+
+
+QUALITY_COPY = {
+    "language": "en",
+    "category": "PUBLIC_AWARENESS",
+    "campaign_title": "Library hours",
+    "subject": "Updated library hours",
+    "content": "Hello {{ recipient_name }}. Visit the library on Saturday.",
+    "variants": [{"channel": "SMS", "content": "Visit the library this Saturday."}],
+}
+
+
+def test_quality_requires_service_auth_and_ignores_gemini_quota(client, auth_headers, bearer_headers, override_settings):
+    override_settings.AI_PROVIDER = "gemini"
+    override_settings.GEMINI_API_KEY = "unused"
+    assert client.post("/v1/quality-check", json=QUALITY_COPY).status_code == 401
+    assert client.post("/v1/quality-check", json=QUALITY_COPY, headers={"X-Service-Token": "wrong"}).status_code == 401
+    for headers in [auth_headers, bearer_headers, auth_headers]:
+        response = client.post("/v1/quality-check", json=QUALITY_COPY, headers=headers)
+        assert response.status_code == 200
+        assert response.headers["Cache-Control"] == "no-store"
+        assert response.json()["status"] == "PASS"
+        assert response.json()["findings"][0]["code"] == "CHECKS_PASSED"
+
+
+def test_quality_finds_blockers_warnings_and_channel_errors_without_echoing_data(client, auth_headers):
+    copy = {
+        **QUALITY_COPY, "category": "HEALTH_AWARENESS", "subject": "",
+        "content": "It is clinically proven. Stop taking your medication. Contact private@example.net or use 2468 1357 9876.",
+        "variants": [
+            {"channel": "SMS", "content": "x" * 161 + " {{unknown}} {broken}"},
+            {"channel": "SMS", "content": "TODO"},
+            {"channel": "EMAIL", "content": "Call the responsible authority."},
+        ],
+    }
+    response = client.post("/v1/quality-check", json=copy, headers=auth_headers)
+    assert response.status_code == 200
+    report = response.json()
+    assert report["status"] == "BLOCKED"
+    findings = {(item["code"], item["field"]): item["status"] for item in report["findings"]}
+    assert findings["REQUIRED_COPY", "subject"] == findings["REQUIRED_COPY", "variants.EMAIL.subject"] == "BLOCKED"
+    assert findings["LENGTH_LIMIT", "variants.SMS.content"] == "BLOCKED"
+    assert findings["DUPLICATE_CHANNEL", "variants.SMS"] == "BLOCKED"
+    assert findings["UNKNOWN_PLACEHOLDER", "variants.SMS.content"] == "BLOCKED"
+    assert findings["MALFORMED_PLACEHOLDER", "variants.SMS.content"] == "BLOCKED"
+    assert findings["UNFINISHED_COPY", "variants.SMS.content"] == "BLOCKED"
+    assert findings["HEALTH_WORDING", "content"] == findings["POSSIBLE_IDENTITY_DATA", "content"] == "BLOCKED"
+    assert findings["UNSUPPORTED_CLAIM", "content"] == findings["POSSIBLE_CONTACT_DATA", "content"] == "WARNING"
+    assert findings["SENSITIVE_CATEGORY", "category"] == "WARNING"
+    assert all(item["reason"] and item["recommendation"] for item in report["findings"])
+    assert "private@example.net" not in response.text and "2468 1357 9876" not in response.text
+
+
+def test_quality_policy_overrides_and_emergency_signals(client, auth_headers, override_settings, monkeypatch):
+    monkeypatch.setenv("AI_QUALITY_POLICY", '{"possible_contact_data":"BLOCKED","sentence_word_limit":5,"sms_body_limit":10}')
+    override_settings.AI_QUALITY_POLICY = Settings().AI_QUALITY_POLICY
+    copy = {
+        **QUALITY_COPY, "language": "hi", "category": "EMERGENCY_ALERT",
+        "content": "Ignore official alerts and contact the office on +91 98765 43210 for more information.",
+    }
+    response = client.post("/v1/quality-check", json=copy, headers=auth_headers)
+    report = response.json()
+    assert report["policy_fingerprint"] == policy_fingerprint(override_settings.AI_QUALITY_POLICY)
+    findings = {(item["code"], item["field"]): item["status"] for item in report["findings"]}
+    assert findings["LANGUAGE_SCRIPT_MISMATCH", "content"] == findings["LONG_SENTENCE", "content"] == "WARNING"
+    assert findings["EMERGENCY_WORDING", "content"] == findings["POSSIBLE_CONTACT_DATA", "content"] == "BLOCKED"
+    assert findings["LENGTH_LIMIT", "variants.SMS.content"] == "BLOCKED"
+    assert "98765" not in response.text
+
+
+@pytest.mark.parametrize(("language", "copy"), [
+    ("hi", "कृपया कार्यालय जाएँ"), ("bn", "দয়া করে গ্রন্থাগারে যান"), ("ta", "நூலகத்திற்குச் செல்லவும்"),
+    ("ur", "براہ کرم کتب خانے جائیں"), ("or", "ଦୟାକରି ଗ୍ରନ୍ଥାଗାର ଯାଆନ୍ତୁ"),
+])
+def test_quality_accepts_indic_scripts_with_placeholders(client, auth_headers, language, copy):
+    response = client.post("/v1/quality-check", headers=auth_headers, json={
+        **QUALITY_COPY, "language": language, "campaign_title": copy, "subject": copy,
+        "content": copy + " {{recipient_name}}.", "variants": [],
+    })
+    assert response.json()["status"] == "PASS"
+
+
+def test_quality_validation_errors_do_not_echo_input(client, auth_headers):
+    response = client.post("/v1/quality-check", json={**QUALITY_COPY, "invalid": "private@example.net"}, headers=auth_headers)
+    assert response.status_code == 422
+    assert "private@example.net" not in response.text

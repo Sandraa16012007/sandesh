@@ -25,6 +25,7 @@ from apps.accounts.permissions import (
     HasCampaignsView,
     HasSegmentsView,
 )
+from apps.audit_logs.models import AuditLog
 from .filters import CampaignFilter
 from .generation import DraftStorageUnavailable, get_generated_content, is_missing_draft_storage, save_generated_content
 from .models import Campaign, GenerationRequest
@@ -34,6 +35,21 @@ from .personalization_serializers import (
     CampaignPersonalizationBatchSerializer,
     CampaignPersonalizationRequestSerializer,
     PersonalizedContentSerializer,
+)
+from .quality import (
+    check_quality, current_policy, decide_review, link_reviewed_template, matching_reviewed_templates, read_reviews,
+    review_candidate, review_is_current, submit_review,
+)
+from .quality_serializers import (
+    ContentReviewSerializer,
+    MatchingReviewedTemplateSerializer,
+    RequestChangesSerializer,
+    ReviewAuditEventSerializer,
+    ReviewCandidateSerializer,
+    ReviewCommentSerializer,
+    ReviewedTemplateFilterSerializer,
+    ReviewedTemplateInputSerializer,
+    ReviewedTemplateLinkSerializer,
 )
 from .serializers import (
     CampaignDetailSerializer,
@@ -75,6 +91,7 @@ IDEMPOTENCY_HEADER = OpenApiParameter(
     "Idempotency-Key", str, OpenApiParameter.HEADER,
     description="Optional replay key scoped to the authenticated user and campaign (1–128 ASCII characters without spaces).",
 )
+REVIEW_CONFLICT = OpenApiResponse(description="Campaign is locked, the report is stale or blocked, or the review state disallows this action.")
 
 
 class CampaignPagination(PageNumberPagination):
@@ -107,6 +124,10 @@ class CampaignViewSet(viewsets.GenericViewSet):
             "set_default_template",
             "unlink_template",
             "review_draft_translation",
+            "approve_content_review",
+            "reject_content_review",
+            "link_content_review_template",
+            "list_matching_reviewed_templates",
         }:
             return [HasCampaignsManage(), CanApproveCampaign()]
         if self.action in {"create"}:
@@ -116,6 +137,7 @@ class CampaignViewSet(viewsets.GenericViewSet):
         if self.action in {
             "generate", "revise_generated_content", "regenerate", "translate_generated_content", "revise_draft_translation",
             "optimize_generated_content",
+            "check_generated_content_quality", "submit_content_review",
         }:
             return [CanManageCampaign()]
         if self.action in {"update", "partial_update", "destroy"}:
@@ -504,6 +526,117 @@ class CampaignViewSet(viewsets.GenericViewSet):
     def retrieve_generated_content(self, request, pk=None, content_id=None):
         return Response(GeneratedContentSerializer(get_generated_content(self.get_object(), content_id)).data)
 
+    @extend_schema(summary="List saved AI copy available for quality review", filters=False,
+                   responses={200: ReviewCandidateSerializer(many=True)})
+    def list_review_candidates(self, request, pk=None):
+        campaign = self.get_object()
+        candidates = campaign.generated_content.select_related(
+            "optimization_source", "translation_source", "personalization_source", "next_version",
+        )
+        policy = current_policy()
+        page = self.paginate_queryset(candidates)
+        data = ReviewCandidateSerializer([review_candidate(item, campaign, policy) for item in page], many=True).data
+        response = self.get_paginated_response(data)
+        response["Cache-Control"] = "no-store"
+        return response
+
+    @extend_schema(summary="Read saved copy for quality review", responses={200: ReviewCandidateSerializer})
+    def retrieve_review_candidate(self, request, pk=None, content_id=None):
+        campaign = self.get_object()
+        content = get_review_content(campaign, content_id)
+        return Response(ReviewCandidateSerializer(review_candidate(content, campaign, current_policy())).data,
+                        headers={"Cache-Control": "no-store"})
+
+    @extend_schema(summary="List quality review audit events for a copy version", filters=False,
+                   responses={200: ReviewAuditEventSerializer(many=True)})
+    def list_review_audit(self, request, pk=None, content_id=None):
+        campaign = self.get_object()
+        content = get_review_content(campaign, content_id)
+        logs = AuditLog.objects.filter(entity_type="content_review", changes__campaign_id=campaign.pk,
+                                       changes__content_id=content.pk).order_by("-created_at", "-pk")
+        page = self.paginate_queryset(logs)
+        response = self.get_paginated_response(ReviewAuditEventSerializer(page, many=True).data)
+        response["Cache-Control"] = "no-store"
+        return response
+
+    @extend_schema(summary="Check the quality of saved AI copy", request=None,
+                   responses={200: ContentReviewSerializer, 201: ContentReviewSerializer, 409: REVIEW_CONFLICT,
+                              502: OpenApiResponse(description="Quality service failed or returned an incompatible policy.")})
+    def check_generated_content_quality(self, request, pk=None, content_id=None):
+        campaign = self.get_object()
+        if request.data != {}:
+            raise ValidationError({"detail": "Quality screening uses the saved revision. Use an empty request body."})
+        review, created = check_quality(campaign, content_id, request)
+        return self._review_response(review, status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+
+    @extend_schema(summary="List quality reviews for a saved revision", filters=False,
+                   responses={200: ContentReviewSerializer(many=True)})
+    def list_content_reviews(self, request, pk=None, content_id=None):
+        campaign = self.get_object()
+        content = get_review_content(campaign, content_id)
+        reviews, fingerprint, latest_id = read_reviews(campaign, content)
+        page = self.paginate_queryset(reviews)
+        for review in page:
+            review.stale = not review_is_current(review, fingerprint, latest_id)
+        response = self.get_paginated_response(ContentReviewSerializer(page, many=True).data)
+        response["Cache-Control"] = "no-store"
+        return response
+
+    @extend_schema(summary="Submit checked AI copy for human review", request=ReviewCommentSerializer,
+                   responses={200: ContentReviewSerializer, 409: REVIEW_CONFLICT})
+    def submit_content_review(self, request, pk=None, content_id=None, review_id=None):
+        campaign = self.get_object()
+        serializer = ReviewCommentSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        review = submit_review(campaign, content_id, review_id, serializer.validated_data["comment"], request)
+        return self._review_response(review)
+
+    @extend_schema(summary="Approve a pending content review", request=ReviewCommentSerializer,
+                   responses={200: ContentReviewSerializer, 409: REVIEW_CONFLICT})
+    def approve_content_review(self, request, pk=None, content_id=None, review_id=None):
+        return self._decide_content_review(request, content_id, review_id, approve=True)
+
+    @extend_schema(summary="Reject AI copy and request changes", request=RequestChangesSerializer,
+                   responses={200: ContentReviewSerializer, 409: REVIEW_CONFLICT})
+    def reject_content_review(self, request, pk=None, content_id=None, review_id=None):
+        return self._decide_content_review(request, content_id, review_id, approve=False)
+
+    def _decide_content_review(self, request, content_id, review_id, *, approve):
+        campaign = self.get_object()
+        serializer_class = ReviewCommentSerializer if approve else RequestChangesSerializer
+        serializer = serializer_class(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        review = decide_review(campaign, content_id, review_id, serializer.validated_data["comment"], request, approve=approve)
+        return self._review_response(review)
+
+    @staticmethod
+    def _review_response(review, response_status=status.HTTP_200_OK):
+        review.stale = False
+        return Response(ContentReviewSerializer(review).data, status=response_status, headers={"Cache-Control": "no-store"})
+
+    @extend_schema(summary="Create or link a campaign template from approved AI copy",
+                   request=ReviewedTemplateInputSerializer,
+                   responses={201: ReviewedTemplateLinkSerializer,
+                              409: OpenApiResponse(description="Review conflict, mismatched template or duplicate language.")})
+    def link_content_review_template(self, request, pk=None, content_id=None, review_id=None):
+        campaign = self.get_object()
+        serializer = ReviewedTemplateInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        link = link_reviewed_template(campaign, content_id, review_id, serializer.validated_data, request)
+        return Response(ReviewedTemplateLinkSerializer(link).data, status=status.HTTP_201_CREATED)
+
+    @extend_schema(summary="List active templates matching the approved copy",
+                   parameters=[ReviewedTemplateFilterSerializer], filters=False,
+                   responses={200: MatchingReviewedTemplateSerializer(many=True), 409: REVIEW_CONFLICT})
+    def list_matching_reviewed_templates(self, request, pk=None, content_id=None, review_id=None):
+        campaign = self.get_object()
+        content = get_review_content(campaign, content_id)
+        serializer = ReviewedTemplateFilterSerializer(data=request.query_params)
+        serializer.is_valid(raise_exception=True)
+        templates = matching_reviewed_templates(campaign, content, review_id, serializer.validated_data["channel_hint"])
+        page = self.paginate_queryset(templates)
+        return self.get_paginated_response(MatchingReviewedTemplateSerializer(page, many=True).data)
+
     @extend_schema(
         summary="Generate audience variations of the latest saved draft",
         request=CampaignPersonalizationRequestSerializer,
@@ -633,7 +766,7 @@ class CampaignViewSet(viewsets.GenericViewSet):
         serializer = TranslationReviewSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         translation, state = review_translation(
-            campaign, content_id, translation_id, serializer.validated_data, request.user,
+            campaign, content_id, translation_id, serializer.validated_data, request.user, request,
         )
         return Response(CampaignTranslationSerializer(translation, context={"source_state": state}).data)
 

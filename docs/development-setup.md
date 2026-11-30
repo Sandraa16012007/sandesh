@@ -177,6 +177,8 @@ SANDESH supports two API consumption modes:
 
 ## 7. Frontend Commands & Quality Checks
 
+For the isolated Milestone 2 integration run, execute `python scripts/studio_demo.py --backend-regression` from the repository root. The runner starts a temporary PostgreSQL, Redis, Django, FastAPI and Celery stack with mock providers and random test credentials. See [setup and verification report](ai-studio.md).
+
 ```bash
 cd frontend
 

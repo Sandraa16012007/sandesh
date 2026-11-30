@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useSyncExternalStore } from "react";
 import { AxiosError, AxiosHeaders, type AxiosRequestConfig, type AxiosResponse } from "axios";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useSearchParams } from "next/navigation";
@@ -13,7 +13,8 @@ import { store } from "@/lib/store";
 import { CampaignAiPanel } from "@/features/campaigns/components/campaign-ai-panel";
 import { router } from "@/test/setup";
 import type {
-  CampaignTranslation, ContentAnalysis, GeneratedDraft, OptimizedDraft, PersonalizedDraft, ToneReport, TranslationJob,
+  CampaignTranslation, ContentAnalysis, ContentReview, ContentReviewEvent, GeneratedDraft, OptimizedDraft,
+  PersonalizedDraft, ReviewCandidate, ToneReport, TranslationJob,
 } from "@/types/ai-studio";
 import type { Campaign } from "@/types/campaigns";
 import drafts from "./fixtures/generated-content.json";
@@ -65,16 +66,23 @@ function mockApi({
   mutation,
   translation,
   review,
+  quality,
 }: {
   saved?: GeneratedDraft[];
-  current?: Partial<Campaign>;
+  current?: Partial<Campaign> | (() => Partial<Campaign>);
   mutation?: (config: AxiosRequestConfig) => AxiosResponse | Promise<AxiosResponse>;
   translation?: (config: AxiosRequestConfig) => AxiosResponse | Promise<AxiosResponse>;
   review?: (config: AxiosRequestConfig) => AxiosResponse | Promise<AxiosResponse>;
+  quality?: (config: AxiosRequestConfig) => AxiosResponse | Promise<AxiosResponse>;
 } = {}) {
   let versions = [...saved];
   const request = vi.spyOn(apiClient, "request");
   request.mockImplementation(async (config) => {
+    if (/\/(review-candidates|quality-check|reviews|review-audit)(\/|$)/.test(config.url || "")) {
+      if (quality) return quality(config);
+      if (!config.method) return paginated([]);
+      throw new Error(`Unexpected quality request to ${config.url}`);
+    }
     if (config.url === "/segments" || /\/(personalizations|sentiment|optimizations)$/.test(config.url || "")) {
       if (review) return review(config);
       if (!config.method) return response({ results: [], count: 0, next: null, previous: null });
@@ -93,15 +101,31 @@ function mockApi({
       return result;
     }
     if (config.url === "/campaigns") {
-      return response({ results: [current], count: 1, next: null, previous: null });
+      return response({ results: [typeof current === "function" ? current() : current], count: 1, next: null, previous: null });
     }
-    if (config.url === "/campaigns/7") return response(current);
+    if (config.url === "/campaigns/7") return response(typeof current === "function" ? current() : current);
     if (config.url === "/campaigns/7/generated-content") {
       return response({ results: versions, count: versions.length, next: null, previous: null });
     }
+    const draft = versions.find(({ id }) => config.url === `/campaigns/7/generated-content/${id}`);
+    if (draft) return response(draft);
     throw new Error(`Unexpected request to ${config.url}`);
   });
   return request;
+}
+
+function paginated<T>(results: T[]) {
+  return response({ results, count: results.length, next: null, previous: null });
+}
+
+function subscribeToTestLocation(update: () => void) {
+  window.addEventListener("studio-location", update);
+  return () => window.removeEventListener("studio-location", update);
+}
+
+function useTestSearchParams() {
+  const search = useSyncExternalStore(subscribeToTestLocation, () => window.location.search);
+  return new URLSearchParams(search) as ReturnType<typeof useSearchParams>;
 }
 
 function studio() {
@@ -119,9 +143,12 @@ function writes(request: ReturnType<typeof mockApi>) {
 describe("AI Content Studio", () => {
   beforeEach(() => {
     window.history.replaceState(null, "", "/ai-studio?campaign=7");
-    vi.mocked(useSearchParams).mockImplementation(
-      () => new URLSearchParams(window.location.search) as ReturnType<typeof useSearchParams>,
-    );
+    const replace = window.history.replaceState.bind(window.history);
+    vi.spyOn(window.history, "replaceState").mockImplementation((...args) => {
+      replace(...args);
+      window.dispatchEvent(new Event("studio-location"));
+    });
+    vi.mocked(useSearchParams).mockImplementation(useTestSearchParams);
     router.replace.mockClear();
     store.dispatch(setAuthTokens({ accessToken: "studio-test", user: profile }));
   });
@@ -164,6 +191,117 @@ describe("AI Content Studio", () => {
     expect(screen.getByRole("tabpanel", { name: "Personalization" })).toBeVisible();
     fireEvent.click(screen.getByRole("tab", { name: "Quality & Review" }));
     expect(screen.getByRole("tabpanel", { name: "Quality & Review" })).toBeVisible();
+    expect(writes(request)).toEqual([]);
+  });
+
+  it("screens, submits, approves and publishes the selected copy with persisted comments and audit history", async () => {
+    const candidate: ReviewCandidate = {
+      ...original, kind: "DRAFT", language: "en", stale: false, translation_review_status: null,
+      translation_source_id: null, translation_id: null,
+    };
+    let linkedTemplates: Campaign["linked_templates"] = [];
+    const now = "2026-05-01T12:00:00Z";
+    let record: ContentReview | undefined;
+    const audit: ContentReviewEvent[] = [];
+    const add = (action: ContentReviewEvent["action"], templateId: number | null = null) => {
+      audit.unshift({ id: audit.length + 1, action, actor_id: audit.length < 2 ? 1 : 2, review_id: 17, created_at: now, template_id: templateId });
+    };
+    const request = mockApi({ current: () => ({ ...campaign, linked_templates: linkedTemplates }), quality(config) {
+      const url = config.url!;
+      if (url.endsWith("/review-candidates")) return paginated([candidate]);
+      if (url.endsWith(`/review-candidates/${original.id}`)) return response(candidate);
+      if (url.endsWith("/reviews")) return paginated(record ? [record] : []);
+      if (url.endsWith("/review-audit")) return paginated([...audit]);
+      if (url.endsWith("/quality-check")) {
+        record = {
+          id: 17, status: "CHECKED", content_id: original.id, content_version: original.version, stale: false,
+          checked_at: now, submitted_at: null, submitted_by: null, submission_comment: "",
+          reviewed_at: null, reviewed_by: null, reviewer_comment: "",
+          report: { language: "en", status: "WARNING", policy_fingerprint: "a".repeat(64), findings: [
+            { code: "UNSUPPORTED_CLAIM", status: "WARNING", field: "content", reason: "Check the claim.", recommendation: "Verify the source." },
+          ] },
+        };
+        add("content.quality_check");
+        return response(record, 201);
+      }
+      if (url.endsWith("/submit") && record) {
+        record = { ...record, status: "PENDING_REVIEW", submitted_at: now, submitted_by: 1, submission_comment: config.data.comment };
+        add("content.review_submit");
+        return response(record);
+      }
+      if (url.endsWith("/approve") && record) {
+        record = { ...record, status: "APPROVED", reviewed_at: now, reviewed_by: 2, reviewer_comment: config.data.comment };
+        add("content.review_approve");
+        return response(record);
+      }
+      if (url.endsWith("/template") && !config.method) return paginated([{ id: 42, name: "Existing library notice" }]);
+      if (url.endsWith("/template") && record) {
+        const linked = {
+          template_id: 42, template_name: "Existing library notice", content_review_id: record.id,
+          language: "en", language_name: "English", is_default: true, subject_snapshot: "", content_snapshot: "", snapshot_at: null,
+        };
+        linkedTemplates = [linked];
+        add("content.review_template_link", 42);
+        return response(linked, 201);
+      }
+      throw new Error(`Unexpected quality route ${url}`);
+    } });
+    const view = render(studio());
+    fireEvent.click(await screen.findByRole("button", { name: "Open in Quality & Review" }));
+    const panel = within(await screen.findByRole("tabpanel", { name: "Quality & Review" }));
+    expect(window.location.search).toContain(`copy=${original.id}`);
+    const check = await panel.findByRole("button", { name: "Run quality check" });
+    await waitFor(() => expect(check).toBeEnabled());
+    fireEvent.click(check);
+    expect(await panel.findByText("Verify the source.")).toBeVisible();
+    expect(panel.getAllByText("WARNING")).toHaveLength(2);
+    fireEvent.change(panel.getByLabelText("Submission comment (optional)"), { target: { value: "Review the schedule." } });
+    fireEvent.click(panel.getByRole("button", { name: "Submit for review" }));
+    expect(await panel.findByText("Waiting for a campaign manager to decide.")).toBeVisible();
+    expect(panel.queryByRole("button", { name: "Approve content" })).not.toBeInTheDocument();
+    act(() => {
+      store.dispatch(setAuthTokens({ accessToken: "manager-test", user: {
+        ...profile, id: 2, role: "CAMPAIGN_MANAGER", permissions: ["campaigns.view", "campaigns.manage", "templates.write"],
+      } }));
+    });
+    expect(panel.getByRole("button", { name: "Request changes" })).toBeDisabled();
+    fireEvent.change(panel.getByLabelText("Reviewer comment (required to request changes)"), { target: { value: "Confirmed hours." } });
+    fireEvent.click(panel.getByRole("button", { name: "Approve content" }));
+    expect(await panel.findByText("Reviewer comment", { exact: true })).toBeVisible();
+    expect(panel.getByText("Confirmed hours.")).toBeVisible();
+    fireEvent.change(await panel.findByLabelText("Template action"), { target: { value: "existing" } });
+    await panel.findByRole("option", { name: "Existing library notice" });
+    fireEvent.change(panel.getByLabelText("Matching template"), { target: { value: "42" } });
+    fireEvent.click(panel.getByRole("button", { name: "Link template" }));
+    expect(await panel.findByText(/Existing library notice is linked/)).toBeVisible();
+    expect(await panel.findByText("Template linked")).toBeVisible();
+    expect(writes(request).map(({ url }) => url?.split("/").at(-1))).toEqual(["quality-check", "submit", "approve", "template"]);
+    expect(writes(request).at(-1)?.data).toEqual({ template_id: 42, channel_hint: "ANY", is_default: false });
+    view.unmount();
+    render(studio());
+    expect(await screen.findByText("Confirmed hours.")).toBeVisible();
+    expect(writes(request)).toHaveLength(4);
+  });
+
+  it("shows blocked reports and prevents submission and publishing", async () => {
+    window.history.replaceState(null, "", `/ai-studio?campaign=7&tab=quality&copy=${original.id}`);
+    const candidate = { ...original, kind: "DRAFT", language: "en", stale: false, translation_review_status: null };
+    const request = mockApi({ quality(config) {
+      if (config.url?.endsWith("/review-candidates")) return paginated([candidate]);
+      if (config.url?.includes("/review-candidates/")) return response(candidate);
+      if (config.url?.endsWith("/review-audit")) return paginated([]);
+      return paginated([{
+        id: 20, status: "CHECKED", content_id: original.id, content_version: 1, stale: false,
+        checked_at: "2026-05-01T12:00:00Z",
+        report: { status: "BLOCKED", findings: [
+          { code: "POSSIBLE_IDENTITY_DATA", status: "BLOCKED", field: "content", reason: "Possible ID.", recommendation: "Remove identifiers." },
+        ] },
+      }]);
+    } });
+    render(studio());
+    expect(await screen.findByText("Remove identifiers.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Submit for review" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /link template/ })).not.toBeInTheDocument();
     expect(writes(request)).toEqual([]);
   });
 

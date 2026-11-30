@@ -3,10 +3,14 @@ Production settings for SANDESH project.
 """
 from .base import *  # noqa: F401, F403
 from decouple import config
+from django.core.exceptions import ImproperlyConfigured
 
 DEBUG = False
 
 SECRET_KEY = config("DJANGO_SECRET_KEY")
+AI_SERVICE_TOKEN = config("AI_SERVICE_TOKEN")
+if len(AI_SERVICE_TOKEN) < 32 or AI_SERVICE_TOKEN == "sandesh-ai-service-token-dev-secret":
+    raise ImproperlyConfigured("Set a dedicated AI_SERVICE_TOKEN of at least 32 characters in production.")
 
 # Strict security settings
 SESSION_COOKIE_SECURE = True

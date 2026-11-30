@@ -10,6 +10,15 @@ jobs:
   backend-test:
     name: Backend Tests & Quality
     runs-on: ubuntu-latest
+    env:
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: sandesh
+      POSTGRES_USER: sandesh
+      POSTGRES_PASSWORD: sandesh_dev_password
+      REDIS_URL: redis://localhost:6379/0
+      DJANGO_SECRET_KEY: ci-placeholder-django-secret-for-ephemeral-test-db
+      DJANGO_SETTINGS_MODULE: config.settings.dev
     services:
       postgres:
         image: postgres:16
@@ -38,32 +47,52 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r backend/requirements/base.txt -r backend/requirements/local.txt
+          pip install -r backend/requirements/dev.txt
 
       - name: Run Ruff Linter
-        run: |
-          pip install ruff
-          ruff check backend/ || true
+        continue-on-error: true
+        run: ruff check backend/
 
       - name: Run Django System Check & Migrations
-        env:
-          DATABASE_URL: postgres://sandesh:sandesh_dev_password@localhost:5432/sandesh
-          REDIS_URL: redis://localhost:6379/0
-          DJANGO_SECRET_KEY: ci-secret-key-not-for-production
-          DJANGO_SETTINGS_MODULE: config.settings.local
         run: |
           cd backend
           python manage.py check
+          python manage.py makemigrations --check --dry-run
 
       - name: Run Pytest
-        env:
-          DATABASE_URL: postgres://sandesh:sandesh_dev_password@localhost:5432/sandesh
-          REDIS_URL: redis://localhost:6379/0
-          DJANGO_SECRET_KEY: ci-secret-key-not-for-production
-          DJANGO_SETTINGS_MODULE: config.settings.local
         run: |
           cd backend
           pytest -v
+
+  ai-service-test:
+    name: FastAPI Mock Provider Tests
+    runs-on: ubuntu-latest
+    env:
+      AI_PROVIDER: mock
+      AI_TRANSLATION_PROVIDER: mock
+      AI_SENTIMENT_USE_MODEL: "false"
+      GEMINI_API_KEY: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: ai-service/requirements.txt
+      - run: python -m pip install -r requirements.txt
+        working-directory: ai-service
+      - run: python -m pytest -q
+        working-directory: ai-service
+
+  studio-integration:
+    name: Milestone 2 HTTP Integration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python scripts/studio_demo.py
 
   frontend-test:
     name: Frontend Lint, Typecheck & Build
@@ -75,7 +104,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: "npm"
           cache-dependency-path: frontend/package-lock.json
 
@@ -91,7 +120,7 @@ jobs:
         working-directory: frontend
         run: npx tsc --noEmit
 
-      - name: Run Jest Unit Tests
+      - name: Run Vitest
         working-directory: frontend
         run: npm test -- --passWithNoTests
 

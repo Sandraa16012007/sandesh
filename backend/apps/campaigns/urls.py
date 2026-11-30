@@ -34,6 +34,17 @@ campaign_personalizations = CampaignViewSet.as_view({
 })
 campaign_sentiment = CampaignViewSet.as_view({"post": "analyze_generated_content"})
 campaign_optimizations = CampaignViewSet.as_view({"get": "list_optimizations", "post": "optimize_generated_content"})
+campaign_quality_check = CampaignViewSet.as_view({"post": "check_generated_content_quality"})
+campaign_content_reviews = CampaignViewSet.as_view({"get": "list_content_reviews"})
+campaign_review_submit = CampaignViewSet.as_view({"post": "submit_content_review"})
+campaign_review_approve = CampaignViewSet.as_view({"post": "approve_content_review"})
+campaign_review_reject = CampaignViewSet.as_view({"post": "reject_content_review"})
+campaign_review_template = CampaignViewSet.as_view({
+    "get": "list_matching_reviewed_templates", "post": "link_content_review_template",
+})
+campaign_review_candidates = CampaignViewSet.as_view({"get": "list_review_candidates"})
+campaign_review_candidate = CampaignViewSet.as_view({"get": "retrieve_review_candidate"})
+campaign_review_audit = CampaignViewSet.as_view({"get": "list_review_audit"})
 campaign_translations = CampaignViewSet.as_view({
     "get": "list_draft_translations", "post": "translate_generated_content",
 })
@@ -63,6 +74,9 @@ urlpatterns = [
     path("/<int:pk>/cancel", campaign_cancel, name="campaign-cancel"),
     path("/<int:pk>/generate", campaign_generate, name="campaign-generate"),
     path("/<int:pk>/generated-content", campaign_generated_content, name="campaign-generated-content"),
+    path("/<int:pk>/generated-content/review-candidates", campaign_review_candidates, name="campaign-review-candidates"),
+    path("/<int:pk>/generated-content/review-candidates/<int:content_id>",
+         campaign_review_candidate, name="campaign-review-candidate"),
     path(
         "/<int:pk>/generated-content/<int:content_id>",
         campaign_generated_content_detail,
@@ -80,6 +94,17 @@ urlpatterns = [
     ),
     path("/<int:pk>/generated-content/<int:content_id>/sentiment", campaign_sentiment, name="campaign-sentiment"),
     path("/<int:pk>/generated-content/<int:content_id>/optimizations", campaign_optimizations, name="campaign-optimizations"),
+    path("/<int:pk>/generated-content/<int:content_id>/quality-check", campaign_quality_check, name="campaign-quality-check"),
+    path("/<int:pk>/generated-content/<int:content_id>/reviews", campaign_content_reviews, name="campaign-content-reviews"),
+    path("/<int:pk>/generated-content/<int:content_id>/review-audit", campaign_review_audit, name="campaign-review-audit"),
+    path("/<int:pk>/generated-content/<int:content_id>/reviews/<int:review_id>/submit",
+         campaign_review_submit, name="campaign-review-submit"),
+    path("/<int:pk>/generated-content/<int:content_id>/reviews/<int:review_id>/approve",
+         campaign_review_approve, name="campaign-review-approve"),
+    path("/<int:pk>/generated-content/<int:content_id>/reviews/<int:review_id>/reject",
+         campaign_review_reject, name="campaign-review-reject"),
+    path("/<int:pk>/generated-content/<int:content_id>/reviews/<int:review_id>/template",
+         campaign_review_template, name="campaign-review-template"),
     path(
         "/<int:pk>/generated-content/<int:content_id>/translations",
         campaign_translations,

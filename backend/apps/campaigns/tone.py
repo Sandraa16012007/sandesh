@@ -41,7 +41,7 @@ ANALYZER_PROFILE = "tone-v1:cbx-f93ae7ff:english-rules-v1"
 FALLBACK_TTL = timedelta(minutes=10)
 
 
-def request_tone(path, data, serializer_class):
+def request_copy_service(path, data, serializer_class):
     request = http_request(path, json.dumps(data).encode("utf-8"))
     try:
         with urlopen(request, timeout=settings.AI_SERVICE_TIMEOUT_SECONDS) as response:
@@ -55,13 +55,13 @@ def request_tone(path, data, serializer_class):
                     wait = 60
                 raise AIServiceThrottled(wait=wait) from exc
             if exc.code == 503:
-                raise AIServiceUnavailable("The requested analysis or optimization service is unavailable.") from exc
+                raise AIServiceUnavailable("The requested content service is unavailable.") from exc
             if exc.code in (400, 422):
                 raise ValidationError({"detail": "The service rejected the source copy."}) from exc
             raise AIServiceBadGateway() from exc
     except (URLError, TimeoutError) as exc:
         if isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError):
-            raise AIServiceTimeout("The analysis or optimization request timed out.") from exc
+            raise AIServiceTimeout("The content service request timed out.") from exc
         raise AIServiceBadGateway() from exc
     except ValueError as exc:
         raise AIServiceBadGateway() from exc
@@ -97,7 +97,7 @@ def analyze_copy(content):
         return {**record.report, "content_id": content.pk, "source_hash": source_hash, "cached": True}
 
     data = tone_input(content)
-    report = request_tone("sentiment", data, AnalysisPayloadSerializer)
+    report = request_copy_service("sentiment", data, AnalysisPayloadSerializer)
     finding = report["sentiment"]
     modeled = finding["method"] == "multilingual_model"
     confidence = finding["confidence"]
@@ -165,7 +165,7 @@ def save_optimization(campaign, content_id, options, request):
         metadata = {}
     else:
         basis = source
-        result = request_tone("optimize", {**tone_input(source), "method": method}, OptimizationPayloadSerializer)
+        result = request_copy_service("optimize", {**tone_input(source), "method": method}, OptimizationPayloadSerializer)
         if (result["method"] != method or len(result["applied_rules"]) != len(set(result["applied_rules"]))
                 or bool(result["applied_rules"]) != (result["copy"] != primary_copy(source))):
             raise AIServiceBadGateway()

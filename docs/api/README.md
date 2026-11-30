@@ -12,6 +12,7 @@ Welcome to the API documentation for the **SANDESH** targeted messaging platform
 - **Static Schema Export**: `docs/api/openapi.yaml`
 - **Postman Collection**: `docs/api/sandesh-postman-collection.json`
 - **Postman Environment**: `docs/api/sandesh-local.postman_environment.json`
+- **Milestone 2**: [Campaign workflow](campaigns.md), [FastAPI OpenAPI schema](ai-service.openapi.yaml), and [demo instructions](../ai-studio.md)
 
 ---
 

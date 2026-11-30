@@ -1,0 +1,98 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: sandesh
+      POSTGRES_USER: sandesh
+      POSTGRES_PASSWORD: ${M2_DB_PASSWORD}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "sandesh", "-d", "sandesh"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+
+  ai-service:
+    image: ${M2_AI_IMAGE:-sandesh-m2-ai-service:local}
+    build:
+      context: ../ai-service
+      args:
+        INSTALL_LOCAL_MODELS: "false"
+    environment:
+      APP_ENV: test
+      AI_PROVIDER: mock
+      GEMINI_API_KEY: ""
+      AI_TRANSLATION_PROVIDER: mock
+      AI_SENTIMENT_USE_MODEL: "false"
+      AI_SERVICE_TOKEN: ${M2_SERVICE_TOKEN}
+      REDIS_URL: redis://redis:6379/3
+    volumes:
+      - ../ai-service:/app:ro
+    ports:
+      - "127.0.0.1:${M2_AI_PORT}:8001"
+    depends_on:
+      redis:
+        condition: service_started
+
+  backend:
+    image: ${M2_BACKEND_IMAGE:-sandesh-m2-backend:local}
+    build:
+      context: ../backend
+    entrypoint: []
+    command: ["sh", "-c", "python manage.py migrate --noinput && exec python manage.py runserver 0.0.0.0:8000 --noreload"]
+    environment: &backend-environment
+      DJANGO_SETTINGS_MODULE: config.settings.dev
+      DJANGO_SECRET_KEY: ${M2_DJANGO_SECRET}
+      DJANGO_DEBUG: "true"
+      POSTGRES_DB: sandesh
+      POSTGRES_USER: sandesh
+      POSTGRES_PASSWORD: ${M2_DB_PASSWORD}
+      POSTGRES_HOST: db
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      AI_SERVICE_URL: http://ai-service:8001
+      AI_SERVICE_TOKEN: ${M2_SERVICE_TOKEN}
+      AI_TRANSLATION_PROVIDER: mock
+      AI_SENTIMENT_USE_MODEL: "false"
+    volumes:
+      - ../backend:/app:ro
+    ports:
+      - "127.0.0.1:${M2_API_PORT}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      ai-service:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/v1/health/"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  translation-worker:
+    image: ${M2_BACKEND_IMAGE:-sandesh-m2-backend:local}
+    entrypoint: []
+    command: ["celery", "-A", "config", "worker", "-l", "info", "-Q", "translation", "--concurrency=1",
+              "--prefetch-multiplier=1", "--beat", "--schedule=/tmp/translation-beat"]
+    environment: *backend-environment
+    volumes:
+      - ../backend:/app:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  worker:
+    image: ${M2_BACKEND_IMAGE:-sandesh-m2-backend:local}
+    entrypoint: []
+    command: ["celery", "-A", "config", "worker", "-l", "info", "-Q", "celery", "--concurrency=1"]
+    environment: *backend-environment
+    volumes:
+      - ../backend:/app:ro
+    depends_on:
+      backend:
+        condition: service_healthy

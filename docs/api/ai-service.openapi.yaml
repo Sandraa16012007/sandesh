@@ -1,0 +1,1165 @@
+openapi: 3.1.0
+info:
+  title: SANDESH AI Service
+  description: 'FastAPI AI Content Generation and Multilingual Communication Engine
+    for SANDESH.
+
+
+    Provides structured campaign message creation, channel-tailored variants, sentiment-aware
+    adaptation, and multilingual translation for Indian languages.
+
+
+    Features atomic Redis-backed rate limiting (2 Gemini API attempts / rolling 60s)
+    and internal service-token authentication.'
+  version: 1.0.0
+paths:
+  /health:
+    get:
+      tags:
+      - Health
+      summary: Service Health Check
+      description: Check the operational status of the AI service, active AI provider,
+        and Redis connection.
+      operationId: health_check_health_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+  /v1/generate:
+    post:
+      tags:
+      - AI Campaign Generation
+      summary: Generate Campaign Content & Variants
+      description: Generate structured English campaign copy and multi-channel variants
+        (Email, SMS, WhatsApp, Web Push, Web Broadcast) from a high-level objective
+        and category. Secured via internal service token. Atomic Redis rate limiting
+        strictly enforces maximum 2 Gemini API attempts per rolling 60 seconds with
+        no automatic retries.
+      operationId: generate_campaign_v1_generate_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenerateCampaignRequest'
+        required: true
+      responses:
+        '200':
+          description: Campaign content successfully generated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenerateCampaignResponse'
+        '401':
+          description: Missing or invalid internal service authentication token.
+        '422':
+          description: Validation error in request payload.
+        '429':
+          description: Rate limit exceeded (maximum 2 attempts per rolling 60s). Includes
+            Retry-After header.
+        '500':
+          description: Internal server error during LLM generation.
+        '503':
+          description: Upstream AI provider unavailable.
+      security:
+      - APIKeyHeader: []
+      - HTTPBearer: []
+  /v1/translation-profile:
+    get:
+      tags:
+      - Translation
+      summary: Translation Profile
+      operationId: translation_profile_v1_translation_profile_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+      - APIKeyHeader: []
+      - HTTPBearer: []
+  /v1/translate:
+    post:
+      tags:
+      - Translation
+      summary: Translate
+      operationId: translate_v1_translate_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TranslationRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TranslationResponse'
+        '401':
+          description: Invalid service token
+        '422':
+          description: Invalid translation input
+        '503':
+          description: Translation capacity exhausted
+      security:
+      - APIKeyHeader: []
+      - HTTPBearer: []
+  /v1/personalize:
+    post:
+      tags:
+      - Personalization
+      summary: Personalize Draft
+      operationId: personalize_draft_v1_personalize_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PersonalizationRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonalizationResponse'
+        '401':
+          description: Invalid service token
+        '422':
+          description: Invalid personalization input
+      security:
+      - APIKeyHeader: []
+      - HTTPBearer: []
+  /v1/sentiment:
+    post:
+      tags:
+      - Sentiment and tone
+      summary: Sentiment
+      operationId: sentiment_v1_sentiment_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnalysisRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalysisReport'
+        '422':
+          description: Invalid copy or analysis options
+      security:
+      - APIKeyHeader: []
+      - HTTPBearer: []
+  /v1/optimize:
+    post:
+      tags:
+      - Sentiment and tone
+      summary: Optimize
+      operationId: optimize_v1_optimize_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OptimizeRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OptimizeResponse'
+        '422':
+          description: Invalid copy or optimization options
+        '429':
+          description: Shared Gemini quota exhausted
+        '503':
+          description: Explicit Gemini optimization unavailable
+      security:
+      - APIKeyHeader: []
+      - HTTPBearer: []
+  /v1/quality-check:
+    post:
+      tags:
+      - Quality and compliance
+      summary: Quality Check
+      operationId: quality_check_v1_quality_check_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QualityRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QualityReport'
+        '422':
+          description: Invalid quality-check input
+      security:
+      - APIKeyHeader: []
+      - HTTPBearer: []
+components:
+  schemas:
+    AnalysisReport:
+      properties:
+        rules_version:
+          type: integer
+          const: 1
+          title: Rules Version
+          default: 1
+        language:
+          type: string
+          enum:
+          - en
+          - hi
+          - ml
+          - bn
+          - mr
+          title: Language
+        sentiment:
+          $ref: '#/components/schemas/SentimentFinding'
+        tone:
+          $ref: '#/components/schemas/ToneReport'
+        suggestions:
+          items:
+            $ref: '#/components/schemas/Suggestion'
+          type: array
+          title: Suggestions
+        limitations:
+          items:
+            type: string
+          type: array
+          title: Limitations
+      type: object
+      required:
+      - language
+      - sentiment
+      - tone
+      - suggestions
+      - limitations
+      title: AnalysisReport
+    AnalysisRequest:
+      properties:
+        category:
+          $ref: '#/components/schemas/CampaignCategoryEnum'
+        language:
+          type: string
+          enum:
+          - en
+          - hi
+          - ml
+          - bn
+          - mr
+          title: Language
+        copy:
+          $ref: '#/components/schemas/Copy'
+      additionalProperties: false
+      type: object
+      required:
+      - category
+      - language
+      - copy
+      title: AnalysisRequest
+    AudienceProfile:
+      properties:
+        target_group:
+          anyOf:
+          - type: string
+            maxLength: 200
+          - type: 'null'
+          title: Target Group
+          description: e.g. Farmers, Senior Citizens, Youth, Students
+        location:
+          anyOf:
+          - type: string
+            maxLength: 200
+          - type: 'null'
+          title: Location
+          description: e.g. State, District, Municipality
+        language:
+          anyOf:
+          - type: string
+            const: en
+          - type: 'null'
+          title: Language
+          description: English source-language code
+          default: en
+        additional_context:
+          anyOf:
+          - type: string
+            maxLength: 1000
+          - type: 'null'
+          title: Additional Context
+          description: Extra demographic context
+      type: object
+      title: AudienceProfile
+      description: Audience demographics and targeting parameters.
+    CampaignCategoryEnum:
+      type: string
+      enum:
+      - PUBLIC_AWARENESS
+      - HEALTH_AWARENESS
+      - EMERGENCY_ALERT
+      - EDUCATIONAL_NOTIFICATION
+      - ORGANIZATIONAL_ANNOUNCEMENT
+      title: CampaignCategoryEnum
+      description: The 5 standard SANDESH campaign categories (PRD 9.10).
+    ChannelVariant:
+      properties:
+        channel:
+          $ref: '#/components/schemas/DeliveryChannelEnum'
+          description: Target delivery channel
+        subject:
+          anyOf:
+          - type: string
+            maxLength: 200
+            minLength: 1
+          - type: 'null'
+          title: Subject
+          description: Subject line for Email or title for Push/Web
+        content:
+          type: string
+          maxLength: 10000
+          minLength: 1
+          title: Content
+          description: Message body formatted for channel constraints
+        char_count:
+          type: integer
+          minimum: 0.0
+          title: Char Count
+          description: Character count of content
+      type: object
+      required:
+      - channel
+      - content
+      - char_count
+      title: ChannelVariant
+    Copy:
+      properties:
+        subject:
+          type: string
+          maxLength: 10000
+          minLength: 1
+          title: Subject
+        content:
+          type: string
+          maxLength: 10000
+          minLength: 1
+          title: Content
+      additionalProperties: false
+      type: object
+      required:
+      - subject
+      - content
+      title: Copy
+    DeliveryChannelEnum:
+      type: string
+      enum:
+      - EMAIL
+      - SMS
+      - WHATSAPP
+      - PUSH
+      - WEB
+      title: DeliveryChannelEnum
+      description: Supported multi-channel delivery channels.
+    GenerateCampaignRequest:
+      properties:
+        objective:
+          type: string
+          maxLength: 5000
+          minLength: 5
+          title: Objective
+          description: Clear communication objective or purpose of the campaign
+          examples:
+          - Notify residents about free polio vaccination camps this Sunday at all
+            community health centers.
+        category:
+          $ref: '#/components/schemas/CampaignCategoryEnum'
+          description: SANDESH campaign category
+          examples:
+          - HEALTH_AWARENESS
+        prompt_type:
+          anyOf:
+          - $ref: '#/components/schemas/PromptType'
+          - type: 'null'
+          description: Optional prompt style. Defaults to the campaign category.
+        audience_profile:
+          anyOf:
+          - $ref: '#/components/schemas/AudienceProfile'
+          - type: 'null'
+          description: Target audience characteristics and location
+        channels:
+          items:
+            $ref: '#/components/schemas/DeliveryChannelEnum'
+          type: array
+          maxItems: 5
+          title: Channels
+          description: Channels to generate tailored message variants for
+          default:
+          - EMAIL
+          - SMS
+          - WHATSAPP
+        tone:
+          anyOf:
+          - type: string
+            maxLength: 50
+          - type: 'null'
+          title: Tone
+          description: 'Tone of communication: informative, urgent, empathetic, formal,
+            or encouraging'
+          default: informative
+        key_points:
+          anyOf:
+          - items:
+              type: string
+              maxLength: 1100
+              minLength: 1
+            type: array
+            maxItems: 10
+          - type: 'null'
+          title: Key Points
+          description: Specific actionable points to highlight in the message
+          examples:
+          - - 'Date: Sunday, Nov 30'
+            - 'Time: 9 AM - 4 PM'
+            - Bring child's immunization card
+      type: object
+      required:
+      - objective
+      - category
+      title: GenerateCampaignRequest
+      description: Request payload for POST /v1/generate.
+    GenerateCampaignResponse:
+      properties:
+        campaign_title:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Campaign Title
+          description: Suggested concise campaign title
+        subject:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Subject
+          description: Primary headline or email subject line
+        content:
+          type: string
+          maxLength: 10000
+          minLength: 1
+          title: Content
+          description: Primary English campaign message body with {{placeholders}}
+        variants:
+          items:
+            $ref: '#/components/schemas/ChannelVariant'
+          type: array
+          maxItems: 5
+          title: Variants
+          description: Tailored variants for requested delivery channels
+        placeholders:
+          items:
+            type: string
+          type: array
+          title: Placeholders
+          description: List of detected {{placeholders}} used for personalization
+        category:
+          $ref: '#/components/schemas/CampaignCategoryEnum'
+          description: Campaign category
+        estimated_reading_time_seconds:
+          type: integer
+          minimum: 1.0
+          title: Estimated Reading Time Seconds
+          description: Estimated reading time in seconds
+        provider:
+          type: string
+          title: Provider
+          description: Provider used (gemini or mock)
+        model:
+          type: string
+          title: Model
+          description: Model identifier used
+        prompt_type:
+          $ref: '#/components/schemas/PromptType'
+        prompt_version:
+          type: string
+          title: Prompt Version
+        metadata:
+          additionalProperties: true
+          type: object
+          title: Metadata
+          description: Execution metadata including tokens, generation latency, etc.
+      type: object
+      required:
+      - campaign_title
+      - subject
+      - content
+      - category
+      - estimated_reading_time_seconds
+      - provider
+      - model
+      - prompt_type
+      - prompt_version
+      title: GenerateCampaignResponse
+      description: Response payload for POST /v1/generate.
+    HealthResponse:
+      properties:
+        status:
+          type: string
+          title: Status
+          description: Overall service status (healthy or degraded)
+        service:
+          type: string
+          title: Service
+          description: Service identifier
+          default: sandesh-ai-service
+        provider:
+          type: string
+          title: Provider
+          description: Configured active AI provider (gemini or mock)
+        model:
+          type: string
+          title: Model
+          description: Active LLM model identifier
+        redis:
+          type: string
+          title: Redis
+          description: Redis connection status (connected, disconnected, or mocked)
+        version:
+          type: string
+          title: Version
+          description: API version
+          default: 1.0.0
+      type: object
+      required:
+      - status
+      - provider
+      - model
+      - redis
+      title: HealthResponse
+      description: Health check response schema.
+    ModelVersion:
+      properties:
+        id:
+          type: string
+          title: Id
+        revision:
+          type: string
+          title: Revision
+      type: object
+      required:
+      - id
+      - revision
+      title: ModelVersion
+    OptimizeRequest:
+      properties:
+        category:
+          $ref: '#/components/schemas/CampaignCategoryEnum'
+        language:
+          type: string
+          enum:
+          - en
+          - hi
+          - ml
+          - bn
+          - mr
+          title: Language
+        copy:
+          $ref: '#/components/schemas/Copy'
+        method:
+          type: string
+          enum:
+          - local
+          - gemini
+          title: Method
+          default: local
+      additionalProperties: false
+      type: object
+      required:
+      - category
+      - language
+      - copy
+      title: OptimizeRequest
+    OptimizeResponse:
+      properties:
+        rules_version:
+          type: integer
+          const: 1
+          title: Rules Version
+          default: 1
+        method:
+          type: string
+          enum:
+          - local
+          - gemini
+          title: Method
+        model:
+          type: string
+          title: Model
+        copy:
+          $ref: '#/components/schemas/Copy'
+        applied_rules:
+          items:
+            type: string
+          type: array
+          title: Applied Rules
+        before_tone:
+          $ref: '#/components/schemas/ToneReport'
+        after_tone:
+          $ref: '#/components/schemas/ToneReport'
+      type: object
+      required:
+      - method
+      - model
+      - copy
+      - applied_rules
+      - before_tone
+      - after_tone
+      title: OptimizeResponse
+    PersonalizationAudience:
+      properties:
+        group:
+          type: string
+          enum:
+          - general
+          - students
+          - educators
+          - healthcare_workers
+          - farmers
+          - older_adults
+          - young_people
+          - employees
+          title: Group
+        basis:
+          type: string
+          enum:
+          - segment_filter
+          - aggregate
+          - general
+          title: Basis
+      additionalProperties: false
+      type: object
+      required:
+      - group
+      - basis
+      title: PersonalizationAudience
+    PersonalizationRequest:
+      properties:
+        method:
+          type: string
+          const: local
+          title: Method
+          default: local
+        category:
+          $ref: '#/components/schemas/CampaignCategoryEnum'
+        audiences:
+          items:
+            $ref: '#/components/schemas/PersonalizationAudience'
+          type: array
+          maxItems: 10
+          minItems: 1
+          title: Audiences
+        texts:
+          patternProperties:
+            ^(campaign_title|subject|content|(EMAIL|SMS|WHATSAPP|PUSH|WEB)\.(subject|content))$:
+              type: string
+              maxLength: 10000
+              minLength: 1
+          type: object
+          maxProperties: 13
+          minProperties: 3
+          title: Texts
+      additionalProperties: false
+      type: object
+      required:
+      - category
+      - audiences
+      - texts
+      title: PersonalizationRequest
+    PersonalizationResponse:
+      properties:
+        method:
+          type: string
+          const: local
+          title: Method
+          default: local
+        rules_version:
+          type: integer
+          title: Rules Version
+        results:
+          items:
+            $ref: '#/components/schemas/PersonalizationResult'
+          type: array
+          title: Results
+      type: object
+      required:
+      - rules_version
+      - results
+      title: PersonalizationResponse
+    PersonalizationResult:
+      properties:
+        target:
+          type: integer
+          title: Target
+        texts:
+          patternProperties:
+            ^(campaign_title|subject|content|(EMAIL|SMS|WHATSAPP|PUSH|WEB)\.(subject|content))$:
+              type: string
+              maxLength: 10000
+              minLength: 1
+          type: object
+          title: Texts
+      type: object
+      required:
+      - target
+      - texts
+      title: PersonalizationResult
+    PromptType:
+      type: string
+      enum:
+      - awareness
+      - announcement
+      - emergency_alert
+      - educational_notice
+      - organizational_update
+      title: PromptType
+    QualityFinding:
+      properties:
+        code:
+          type: string
+          title: Code
+        status:
+          type: string
+          enum:
+          - PASS
+          - WARNING
+          - BLOCKED
+          title: Status
+        field:
+          type: string
+          title: Field
+        reason:
+          type: string
+          title: Reason
+        recommendation:
+          type: string
+          title: Recommendation
+      type: object
+      required:
+      - code
+      - status
+      - field
+      - reason
+      - recommendation
+      title: QualityFinding
+    QualityReport:
+      properties:
+        language:
+          type: string
+          enum:
+          - en
+          - hi
+          - bn
+          - mr
+          - te
+          - ta
+          - gu
+          - ur
+          - kn
+          - or
+          - ml
+          - pa
+          - as
+          title: Language
+        status:
+          type: string
+          enum:
+          - PASS
+          - WARNING
+          - BLOCKED
+          title: Status
+        policy_fingerprint:
+          type: string
+          title: Policy Fingerprint
+        findings:
+          items:
+            $ref: '#/components/schemas/QualityFinding'
+          type: array
+          title: Findings
+      type: object
+      required:
+      - language
+      - status
+      - policy_fingerprint
+      - findings
+      title: QualityReport
+    QualityRequest:
+      properties:
+        language:
+          type: string
+          enum:
+          - en
+          - hi
+          - bn
+          - mr
+          - te
+          - ta
+          - gu
+          - ur
+          - kn
+          - or
+          - ml
+          - pa
+          - as
+          title: Language
+        category:
+          $ref: '#/components/schemas/CampaignCategoryEnum'
+        campaign_title:
+          type: string
+          maxLength: 10000
+          title: Campaign Title
+          default: ''
+        subject:
+          type: string
+          maxLength: 10000
+          title: Subject
+          default: ''
+        content:
+          type: string
+          maxLength: 10000
+          title: Content
+          default: ''
+        variants:
+          items:
+            $ref: '#/components/schemas/QualityVariant'
+          type: array
+          maxItems: 5
+          title: Variants
+        allowed_placeholders:
+          anyOf:
+          - items:
+              type: string
+              pattern: ^[a-zA-Z0-9_]{1,64}$
+            type: array
+            maxItems: 64
+          - type: 'null'
+          title: Allowed Placeholders
+      additionalProperties: false
+      type: object
+      required:
+      - language
+      - category
+      title: QualityRequest
+    QualityVariant:
+      properties:
+        channel:
+          $ref: '#/components/schemas/DeliveryChannelEnum'
+        subject:
+          anyOf:
+          - type: string
+            maxLength: 10000
+          - type: 'null'
+          title: Subject
+        content:
+          type: string
+          maxLength: 10000
+          title: Content
+          default: ''
+      additionalProperties: false
+      type: object
+      required:
+      - channel
+      title: QualityVariant
+    SentimentFinding:
+      properties:
+        label:
+          type: string
+          enum:
+          - positive
+          - neutral
+          - negative
+          - mixed
+          - undetermined
+          title: Label
+        method:
+          type: string
+          enum:
+          - multilingual_model
+          - english_rules
+          - translated_english_rules
+          - unavailable
+          title: Method
+        confidence:
+          anyOf:
+          - type: number
+            maximum: 1.0
+            minimum: 0.0
+          - type: 'null'
+          title: Confidence
+        confidence_kind:
+          anyOf:
+          - type: string
+            const: uncalibrated_model_score
+          - type: 'null'
+          title: Confidence Kind
+        model:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Model
+        revision:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Revision
+        analysis_language:
+          type: string
+          enum:
+          - en
+          - hi
+          - ml
+          - bn
+          - mr
+          title: Analysis Language
+        limitations:
+          items:
+            type: string
+          type: array
+          title: Limitations
+      type: object
+      required:
+      - label
+      - method
+      - analysis_language
+      - limitations
+      title: SentimentFinding
+    Suggestion:
+      properties:
+        code:
+          type: string
+          title: Code
+        guidance:
+          type: string
+          title: Guidance
+        auto_applicable:
+          type: boolean
+          title: Auto Applicable
+          default: false
+      type: object
+      required:
+      - code
+      - guidance
+      title: Suggestion
+    ToneFinding:
+      properties:
+        level:
+          type: string
+          enum:
+          - low
+          - moderate
+          - high
+          - undetermined
+          title: Level
+        evidence:
+          type: string
+          title: Evidence
+        guidance:
+          type: string
+          title: Guidance
+      type: object
+      required:
+      - level
+      - evidence
+      - guidance
+      title: ToneFinding
+    ToneReport:
+      properties:
+        urgency:
+          $ref: '#/components/schemas/ToneFinding'
+        formality:
+          $ref: '#/components/schemas/ToneFinding'
+        clarity:
+          $ref: '#/components/schemas/ToneFinding'
+        empathy:
+          $ref: '#/components/schemas/ToneFinding'
+        actionable_language:
+          $ref: '#/components/schemas/ToneFinding'
+      type: object
+      required:
+      - urgency
+      - formality
+      - clarity
+      - empathy
+      - actionable_language
+      title: ToneReport
+    TranslationFailure:
+      properties:
+        language:
+          type: string
+          enum:
+          - en
+          - hi
+          - ml
+          - bn
+          - mr
+          title: Language
+        status:
+          type: string
+          const: error
+          title: Status
+          default: error
+        code:
+          type: string
+          enum:
+          - model_unavailable
+          - text_too_long
+          - translation_failed
+          - translation_timeout
+          - model_changed
+          title: Code
+      type: object
+      required:
+      - language
+      - code
+      title: TranslationFailure
+    TranslationRequest:
+      properties:
+        source_language:
+          type: string
+          enum:
+          - en
+          - hi
+          - ml
+          - bn
+          - mr
+          title: Source Language
+        time_budget_seconds:
+          type: integer
+          maximum: 600.0
+          minimum: 1.0
+          title: Time Budget Seconds
+          default: 600
+        model_revision:
+          anyOf:
+          - type: string
+            pattern: ^[0-9a-f]{40}$
+          - type: 'null'
+          title: Model Revision
+        target_languages:
+          items:
+            type: string
+            enum:
+            - en
+            - hi
+            - ml
+            - bn
+            - mr
+          type: array
+          maxItems: 5
+          minItems: 1
+          title: Target Languages
+        texts:
+          patternProperties:
+            ^[a-zA-Z0-9_.-]{1,50}$:
+              type: string
+              maxLength: 10000
+              minLength: 1
+          type: object
+          maxProperties: 13
+          minProperties: 1
+          title: Texts
+      additionalProperties: false
+      type: object
+      required:
+      - source_language
+      - target_languages
+      - texts
+      title: TranslationRequest
+    TranslationResponse:
+      properties:
+        source_language:
+          type: string
+          enum:
+          - en
+          - hi
+          - ml
+          - bn
+          - mr
+          title: Source Language
+        results:
+          items:
+            oneOf:
+            - $ref: '#/components/schemas/TranslationSuccess'
+            - $ref: '#/components/schemas/TranslationFailure'
+            discriminator:
+              propertyName: status
+              mapping:
+                error: '#/components/schemas/TranslationFailure'
+                ok: '#/components/schemas/TranslationSuccess'
+          type: array
+          title: Results
+      type: object
+      required:
+      - source_language
+      - results
+      title: TranslationResponse
+    TranslationSuccess:
+      properties:
+        language:
+          type: string
+          enum:
+          - en
+          - hi
+          - ml
+          - bn
+          - mr
+          title: Language
+        status:
+          type: string
+          const: ok
+          title: Status
+          default: ok
+        texts:
+          additionalProperties:
+            type: string
+          type: object
+          title: Texts
+        provider:
+          type: string
+          enum:
+          - indictrans2
+          - mock
+          - identity
+          title: Provider
+        models:
+          items:
+            $ref: '#/components/schemas/ModelVersion'
+          type: array
+          title: Models
+      type: object
+      required:
+      - language
+      - texts
+      - provider
+      - models
+      title: TranslationSuccess
+  securitySchemes:
+    APIKeyHeader:
+      type: apiKey
+      in: header
+      name: X-Service-Token
+    HTTPBearer:
+      type: http
+      scheme: bearer

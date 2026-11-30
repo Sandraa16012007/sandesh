@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { skipToken } from "@reduxjs/toolkit/query";
+import Link from "next/link";
 import { useStore } from "react-redux";
 
 import {
@@ -8,6 +10,7 @@ import {
   useGenerateDraftMutation,
   useRegenerateDraftMutation,
   useReviseDraftMutation,
+  useStudioDraftQuery,
   type StudioApiError,
 } from "@/api/ai-studio";
 import { RefreshIcon, SparklesIcon } from "@/components/icons";
@@ -20,6 +23,7 @@ import { useAppDispatch, useAppSelector, type RootState } from "@/lib/store";
 import type { DraftRevision, GeneratedDraft, StudioGenerationOptions, StudioPromptType } from "@/types/ai-studio";
 import type { Campaign, ChannelVariant } from "@/types/campaigns";
 import { DraftPreview } from "./draft-preview";
+import { selectStudioCopy, studioHref } from "./location";
 import { fieldClass, panelClass } from "./styles";
 import { draftWriteFinished, draftWriteStarted, type DraftOperation } from "./write-state";
 
@@ -28,9 +32,11 @@ const defaultChannels: ChannelVariant["channel"][] = ["EMAIL", "SMS", "WHATSAPP"
 export function ContentWorkspace({
   campaign,
   campaignMode = false,
+  sourceId,
 }: {
   campaign: Campaign;
   campaignMode?: boolean;
+  sourceId?: number | null;
 }) {
   const store = useStore<RootState>();
   const dispatch = useAppDispatch();
@@ -53,8 +59,10 @@ export function ContentWorkspace({
   const history = useDraftHistoryInfiniteQuery(campaign.id, { refetchOnMountOrArgChange: 30 });
   const pages = history.currentData?.pages ?? [];
   const versions = [...new Map(pages.flatMap((page) => page.results.map((version) => [version.id, version]))).values()];
-  const draftId = selectedId ?? versions[0]?.id;
-  const draft = versions.find((version) => version.id === draftId) ?? (savedDraft?.id === draftId ? savedDraft : null);
+  const draftId = (campaignMode ? selectedId : sourceId) ?? versions[0]?.id;
+  const known = versions.find((version) => version.id === draftId) ?? (savedDraft?.id === draftId ? savedDraft : null);
+  const pinned = useStudioDraftQuery(draftId && !known && history.currentData ? { campaignId: campaign.id, draftId } : skipToken);
+  const draft = known ?? pinned.currentData;
   const isPrevious = versions.some((version) => version.parent_id === draftId);
   const canRevise = Boolean(draft && canEdit && !isPrevious && !history.isFetching && !history.isError);
   const quotaSeconds = Math.max(0, Math.ceil((quota.until - Math.max(clock, quota.startedAt)) / 1000));
@@ -62,6 +70,11 @@ export function ContentWorkspace({
   const [generate] = useGenerateDraftMutation();
   const [regenerate] = useRegenerateDraftMutation();
   const [revise] = useReviseDraftMutation();
+
+  function selectDraft(id: number) {
+    if (campaignMode) setSelectedId(id);
+    else selectStudioCopy({ source: id, copy: null }, undefined, campaign.id);
+  }
 
   useEffect(() => {
     if (!quota.until) return;
@@ -111,7 +124,7 @@ export function ContentWorkspace({
         generate({ ...request, options: operation === "generate" ? options : { ...options, action_type: operation } })
       ).unwrap();
       setSavedDraft(saved);
-      setSelectedId(saved.id);
+      selectDraft(saved.id);
       setEditing(false);
       setNotice(operation === "revise" ? text.saved : operation === "regenerate" ? text.regenerated : text.generated);
     } catch (failure) {
@@ -259,7 +272,7 @@ export function ContentWorkspace({
                         draftId === version.id ? "border-[#D8CCF5] bg-[#F5F3FF]" : "border-[#E3E1F1] hover:bg-[#F4F3FB]"
                       }`}
                       disabled={!!pending || editing}
-                      onClick={() => { setSelectedId(version.id); setError(null); setNotice(""); }}
+                      onClick={() => { selectDraft(version.id); setError(null); setNotice(""); }}
                     >
                       <span className="block truncate font-semibold">{version.campaign_title}</span>
                       <span className="mt-0.5 block text-xs text-[#5B607A]">
@@ -279,6 +292,13 @@ export function ContentWorkspace({
         </div>
         <section className={panelClass} aria-labelledby="draft-preview-title">
           <h2 id="draft-preview-title" className="font-semibold">{text.preview}</h2>
+          {draft && <div className="mt-2">
+            {campaignMode ? <Link className="text-sm font-semibold text-[#6D4FD3] hover:underline"
+              href={studioHref(campaign.id, "quality", { source: draft.id, copy: draft.id })}>Open in Quality &amp; Review</Link>
+              : <Button type="button" variant="outline" size="sm" onClick={() => selectStudioCopy({ source: draft.id, copy: draft.id }, "quality")}>
+                Open in Quality &amp; Review
+              </Button>}
+          </div>}
           {draft ? (
             <DraftPreview
               key={draft.id}
@@ -294,7 +314,7 @@ export function ContentWorkspace({
             />
           ) : (
             <p role={history.isLoading ? "status" : undefined} className="mt-3 text-sm text-[#5B607A]">
-              {history.isLoading ? text.draftLoading : text.previewEmpty}
+              {history.isLoading || pinned.isFetching ? text.draftLoading : pinned.isError ? "Selected draft could not be loaded." : text.previewEmpty}
             </p>
           )}
         </section>

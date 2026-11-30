@@ -191,6 +191,7 @@ class CampaignDetailSerializer(serializers.ModelSerializer):
         return [
             {
                 "template_id": ct.template_id,
+                "content_review_id": ct.content_review_id,
                 "template_name": ct.template.name if ct.template else ct.template_name,
                 "channel_hint": ct.template.channel_hint if ct.template else ct.channel_hint_snapshot,
                 "language": ct.language.code,

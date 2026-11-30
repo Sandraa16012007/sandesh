@@ -153,6 +153,18 @@ Open **AI Content Studio → Personalization** to create audience variations, in
 
 Apply migration `0008_content_tone_optimization`. Provision the pinned multilingual model once for native-language sentiment inference. The local rules also run without model weights. See the [setup, model evaluation and limitations](docs/ai-service.md#sentiment-and-tone-optimization) and the [API contract](docs/api/campaigns.md#copy-analysis-and-optimization).
 
+## Quality, compliance and content approval (Milestone 2, Day 5 Phase 1)
+
+The campaign API screens saved AI copy locally and stores the findings against the exact version. Campaign editors submit checked copy for review. Campaign managers and admins decide whether that version can be linked as a message template. Campaign submission and approval remain explicit steps. The frontend uses Plus Jakarta Sans throughout, with script fallbacks for multilingual copy.
+
+1. Rebuild and start the backend and AI service with `docker compose up -d --build backend ai-service`.
+2. Apply migration `0009_content_review` with `docker compose exec backend python manage.py migrate`. For a fresh database, run `docker compose exec backend python manage.py seed_masters` to populate template languages.
+3. Use the [campaign quality and review API](docs/api/campaigns.md#quality-screening-and-content-review). Defaults work without an API key or model download. Optional policy settings and test commands are in the [AI service guide](docs/ai-service.md#quality-and-compliance-screening).
+
+### Final integration and demonstration (Day 5 Phase 2)
+
+Open **AI Content Studio → Quality & Review** to screen a saved version, submit it for human review, record a decision and link approved copy to the campaign’s templates. Apply all migrations, including `templates.0002_requires_content_review`. Run `python scripts/studio_demo.py --backend-regression` for the isolated HTTP workflow and PostgreSQL regression suite. [Setup](docs/ai-studio.md) · [Pass/fail report](docs/ai-studio.md#verification-report)
+
 ---
 
 ## Authentication & Accounts Module (PRD Section 4.5, 8.2, 9.2, 10.3, 12.1)

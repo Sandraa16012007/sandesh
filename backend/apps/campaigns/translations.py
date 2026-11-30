@@ -13,6 +13,8 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework.exceptions import ValidationError
 
+from apps.audit_logs.constants import AuditAction
+from apps.audit_logs.services import record_audit_event
 from apps.templates.services import extract_placeholders
 
 from .generation import get_generated_content
@@ -211,7 +213,7 @@ def lock_current_translation(campaign, source_id, translation_id):
 
 
 @transaction.atomic
-def review_translation(campaign, source_id, translation_id, decision, actor):
+def review_translation(campaign, source_id, translation_id, decision, actor, request=None):
     _, _, translation, state = lock_current_translation(campaign, source_id, translation_id)
     review_status = decision["review_status"]
     notes = decision.get("review_notes", translation.review_notes)
@@ -221,6 +223,12 @@ def review_translation(campaign, source_id, translation_id, decision, actor):
         translation.reviewed_at = timezone.now()
         translation.reviewed_by = actor
         translation.save(update_fields=["review_status", "review_notes", "reviewed_at", "reviewed_by"])
+        record_audit_event(
+            action=AuditAction.CAMPAIGN_TRANSLATION_REVIEW, actor=actor, request=request,
+            entity_type="generated_content", entity_id=str(translation.pk),
+            changes={"campaign_id": campaign.pk, "source_id": source_id, "status": review_status,
+                     "language": translation.language},
+        )
     return translation, state
 
 

@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 
 import {
   aiStudioApi, useDraftHistoryInfiniteQuery, useStudioDraftQuery, useTranslateDraftMutation,
-  useTranslationHistoryInfiniteQuery, type StudioApiError,
+  useStudioTranslationQuery, useTranslationHistoryInfiniteQuery, type StudioApiError,
 } from "@/api/ai-studio";
 import { Button } from "@/components/ui/button";
 import { getCampaignActions } from "@/features/campaigns/actions";
@@ -17,6 +17,7 @@ import { hasPermission } from "@/lib/permissions";
 import { useAppSelector } from "@/lib/store";
 import type { CampaignTranslation, GeneratedDraft, TranslationLanguage } from "@/types/ai-studio";
 import type { Campaign } from "@/types/campaigns";
+import { positiveId, selectStudioCopy } from "./location";
 import { fieldClass, panelClass } from "./styles";
 import { TranslationComparison } from "./translation-comparison";
 
@@ -28,10 +29,7 @@ export function TranslationWorkspace({ campaign }: { campaign: Campaign }) {
   const user = useAppSelector((state) => state.auth.user);
   const { canEdit } = getCampaignActions(campaign, user);
   const canReview = canEdit && hasPermission(user, "campaigns.manage");
-  const [sourceId, setSourceId] = useState(() => {
-    const id = Number(params.get("source"));
-    return Number.isSafeInteger(id) && id > 0 ? id : null;
-  });
+  const sourceId = positiveId(params.get("source"));
   const drafts = useDraftHistoryInfiniteQuery(campaign.id, { refetchOnMountOrArgChange: true });
   const versions = [...new Map(drafts.currentData?.pages.flatMap(({ results }) =>
     results.map((draft) => [draft.id, draft] as const))).values()];
@@ -42,11 +40,7 @@ export function TranslationWorkspace({ campaign }: { campaign: Campaign }) {
   const superseded = versions.some(({ parent_id }) => parent_id === source?.id);
 
   function pinSource(id: number) {
-    const location = new URL(window.location.href);
-    if (location.searchParams.get("source") !== String(id)) location.searchParams.delete("job");
-    location.searchParams.set("source", String(id));
-    window.history.replaceState(null, "", location);
-    setSourceId(id);
+    selectStudioCopy({ source: id });
   }
 
   if (!source) {
@@ -107,8 +101,10 @@ function SourceTranslations({ source, canEdit, canReview, superseded, pinSource 
   const versions = [...new Map(history.currentData?.pages.flatMap(({ results }) =>
     results.map((record) => [record.id, record] as const))).values()];
   const [targets, setTargets] = useState<TranslationLanguage[]>([]);
-  const [selected, setSelected] = useState<number | null>(null);
+  const selected = positiveId(params.get("translation"));
   const [saved, setSaved] = useState<CampaignTranslation | null>(null);
+  const pinned = useStudioTranslationQuery(selected && history.currentData && saved?.id !== selected
+    && !versions.some(({ id }) => id === selected) ? { ...ref, translationId: selected } : skipToken);
   const [jobId, setJobId] = useState(() => {
     const id = Number(params.get("job"));
     return Number.isSafeInteger(id) && id > 0 ? id : undefined;
@@ -134,11 +130,12 @@ function SourceTranslations({ source, canEdit, canReview, superseded, pinSource 
   const active = (history.isFetching && saved?.id === selected ? saved : undefined)
     ?? versions.find(({ id }) => id === selected)
     ?? (saved?.id === selected ? saved : null)
-    ?? versions[0];
+    ?? pinned.currentData
+    ?? (!selected || pinned.isError ? versions[0] : undefined);
 
   function selectSaved(record: CampaignTranslation) {
     setSaved(record);
-    setSelected(record.id);
+    selectStudioCopy({ source: source.id, translation: record.id }, undefined, source.campaign_id);
   }
 
   async function run(targetLanguages: TranslationLanguage[], retryFailed = false) {
@@ -235,7 +232,8 @@ function SourceTranslations({ source, canEdit, canReview, superseded, pinSource 
           <div className="flex flex-wrap items-end gap-3">
             <label className="block w-full max-w-lg text-sm font-semibold">
               {text.versions}
-              <select className={fieldClass} value={active.id} onChange={(event) => setSelected(Number(event.target.value))}>
+              <select className={fieldClass} value={active.id}
+                onChange={(event) => selectStudioCopy({ source: source.id, translation: Number(event.target.value) })}>
                 {!versions.some(({ id }) => id === active.id) && (
                   <option value={active.id}>{text.versionOption(text.languages[active.language], active.version, text.reviewStatus[active.review_status])}</option>
                 )}
@@ -246,6 +244,10 @@ function SourceTranslations({ source, canEdit, canReview, superseded, pinSource 
                 ))}
               </select>
             </label>
+            <Button type="button" variant="outline" size="sm"
+              onClick={() => selectStudioCopy({ source: source.id, translation: active.id, copy: active.id }, "quality")}>
+              Open in Quality &amp; Review
+            </Button>
             {history.hasNextPage && (
               <Button variant="outline" size="sm" disabled={history.isFetching} onClick={() => void history.fetchNextPage()}>
                 {history.isFetchingNextPage ? studio.loadingMore : text.loadMore}

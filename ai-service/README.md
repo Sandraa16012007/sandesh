@@ -18,6 +18,7 @@ Day 3 adds service-token-authenticated `POST /v1/translate` backed by offline In
 ## Endpoints
 - `GET /health`: Health and dependency status
 - `POST /v1/generate`: Secured campaign generation endpoint
+- `POST /v1/quality-check`: Secured local quality and compliance risk screening. [Request and policy configuration](../docs/ai-service.md#quality-and-compliance-screening)
 - `GET /docs`: Interactive Swagger UI
 - `GET /redoc`: ReDoc documentation
 

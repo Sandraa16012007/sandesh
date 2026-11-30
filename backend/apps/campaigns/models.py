@@ -254,6 +254,9 @@ class CampaignTemplate(models.Model):
         related_name="campaign_links",
         verbose_name=_("template"),
     )
+    content_review = models.ForeignKey(
+        "ContentReview", on_delete=models.RESTRICT, null=True, blank=True, related_name="template_links",
+    )
     template_name = models.CharField(_("template name"), max_length=200, blank=True, default="")
     channel_hint_snapshot = models.CharField(_("channel hint snapshot"), max_length=20, blank=True, default="")
     language = models.ForeignKey(
@@ -391,6 +394,36 @@ class ContentAnalysis(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["content", "fingerprint"], name="uniq_content_analysis_profile")]
+
+
+class ContentReview(models.Model):
+    """A quality report and human decision for one saved content revision."""
+
+    class Status(models.TextChoices):
+        CHECKED = "CHECKED", "Checked"
+        PENDING_REVIEW = "PENDING_REVIEW", "Pending review"
+        APPROVED = "APPROVED", "Approved"
+        CHANGES_REQUESTED = "CHANGES_REQUESTED", "Changes requested"
+
+    content = models.ForeignKey(GeneratedContent, on_delete=models.CASCADE, related_name="quality_reviews")
+    content_version = models.PositiveIntegerField()
+    fingerprint = models.CharField(max_length=64)
+    report = models.JSONField()
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.CHECKED)
+    checked_at = models.DateTimeField(auto_now_add=True)
+    submitted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="submitted_content_reviews",
+    )
+    submitted_at = models.DateTimeField(null=True)
+    submission_comment = models.TextField(blank=True, default="")
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="decided_content_reviews",
+    )
+    reviewed_at = models.DateTimeField(null=True)
+    reviewer_comment = models.TextField(blank=True, default="")
+
+    class Meta:
+        ordering = ["-pk"]
 
 
 class TranslationJob(models.Model):

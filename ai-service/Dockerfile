@@ -24,8 +24,11 @@ WORKDIR /app
 
 # Install Python dependencies
 COPY requirements.txt requirements-translation.txt /app/
+ARG INSTALL_LOCAL_MODELS=true
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-translation.txt && \
+    if [ "$INSTALL_LOCAL_MODELS" = true ]; then \
+        pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-translation.txt; \
+    fi && \
     pip install --no-cache-dir -r requirements.txt && pip check
 
 # Copy application source code

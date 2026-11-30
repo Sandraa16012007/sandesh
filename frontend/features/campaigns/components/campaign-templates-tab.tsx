@@ -101,7 +101,7 @@ export function CampaignTemplatesTab({
     const linkedIds = new Set(campaign.linked_templates.map((t) => t.template_id));
     const linkedLanguages = new Set(campaign.linked_templates.map((t) => t.language));
     return availableTemplates.filter(
-      (t) => !linkedIds.has(t.id) && !linkedLanguages.has(t.language)
+      (t) => !t.requires_content_review && !linkedIds.has(t.id) && !linkedLanguages.has(t.language)
     );
   }, [availableTemplates, campaign.linked_templates]);
 

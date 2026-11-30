@@ -63,6 +63,7 @@ class MessageTemplate(models.Model):
         help_text=_("Template body. Use {{placeholder}} syntax. Max 5000 chars."),
     )
     is_active = models.BooleanField(_("is active"), default=True, db_index=True)
+    requires_content_review = models.BooleanField(default=False, editable=False)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,

@@ -4,16 +4,12 @@ This document outlines intentional architectural boundaries, environment constra
 
 ---
 
-## 1. Milestone 1 Scope Boundaries
+## 1. Milestone 2 scope and verification
 
-The following capabilities are explicitly deferred by design to Milestone 2 and Milestone 3 per the Product Requirements Document:
-
-### Message Delivery & Channel Gateways (Milestone 2)
-- **Real Dispatch Providers**: Actual delivery through Twilio, Amazon SES, WhatsApp Business Cloud API, or Firebase Web Push is scheduled for Milestone 2.
-- **Delivery Status Webhooks**: In Milestone 1, templates, preview personalisation, and campaign approval snapshots are fully operational, but message dispatch jobs do not contact external telecom/email aggregators.
-
-### AI Generation & Drafting Assistance (Milestone 2)
-- Automated translation, text summarization, and AI message drafting using LLM providers are reserved for Milestone 2.
+- **Translation coverage**: FastAPI accepts English, Hindi, Malayalam, Bengali and Marathi. Studio starts from English and saves four Indic translations. The mock adapter tags English phrases to exercise the workflow. Real IndicTrans2 requires provisioned local checkpoints.
+- **Screening**: Quality findings are advisory risk signals. Script checks support all 13 configured languages. Wording checks use English cues. Human reviewers verify facts, language quality and suitability before publishing.
+- **Publishing**: Reviewed copies become draft campaign templates. Email, SMS and WhatsApp variants can be used as templates alongside primary copy. Campaign approval freezes its snapshots. External delivery and provider webhooks are Milestone 3 work.
+- **Verification**: The demonstration uses disposable fixtures and mock generation and translation. Live Gemini credentials and production delivery are outside the automated run. See the [Milestone 2 test report](ai-studio.md#verification-report).
 
 ### Engagement Scoring & Analytics (Milestone 3)
 - Real-time click-tracking, message open telemetry, and calculated recipient engagement scores (0–100) are reserved for Milestone 3. In Milestone 1, engagement filters in the segment builder are displayed in an inactive/illustrative state with explicit notices.

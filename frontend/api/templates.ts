@@ -10,38 +10,44 @@ import {
   UpdateTemplatePayload,
 } from "@/types/templates";
 
+type TemplateResponse = Omit<MessageTemplate, "language"> & { language: number | string; language_code?: string };
+
+function withLanguageCode(template: TemplateResponse): MessageTemplate {
+  return { ...template, language: template.language_code ?? String(template.language) };
+}
+
 export async function listTemplatesApi(
   params: TemplateParams = {}
 ): Promise<PaginatedTemplate> {
-  const response = await apiClient.get<PaginatedTemplate>("/templates", {
+  const response = await apiClient.get<Omit<PaginatedTemplate, "results"> & { results: TemplateResponse[] }>("/templates", {
     params,
   });
-  return response.data;
+  return { ...response.data, results: response.data.results.map(withLanguageCode) };
 }
 
 export async function getTemplateApi(
   id: number | string
 ): Promise<MessageTemplate> {
-  const response = await apiClient.get<MessageTemplate>(`/templates/${id}`);
-  return response.data;
+  const response = await apiClient.get<TemplateResponse>(`/templates/${id}`);
+  return withLanguageCode(response.data);
 }
 
 export async function createTemplateApi(
   payload: CreateTemplatePayload
 ): Promise<MessageTemplate> {
-  const response = await apiClient.post<MessageTemplate>("/templates", payload);
-  return response.data;
+  const response = await apiClient.post<TemplateResponse>("/templates", payload);
+  return withLanguageCode(response.data);
 }
 
 export async function updateTemplateApi(
   id: number | string,
   payload: UpdateTemplatePayload
 ): Promise<MessageTemplate> {
-  const response = await apiClient.patch<MessageTemplate>(
+  const response = await apiClient.patch<TemplateResponse>(
     `/templates/${id}`,
     payload
   );
-  return response.data;
+  return withLanguageCode(response.data);
 }
 
 export async function deleteTemplateApi(id: number | string): Promise<void> {
@@ -51,31 +57,31 @@ export async function deleteTemplateApi(id: number | string): Promise<void> {
 export async function duplicateTemplateApi(
   id: number | string
 ): Promise<MessageTemplate> {
-  const response = await apiClient.post<MessageTemplate>(
+  const response = await apiClient.post<TemplateResponse>(
     `/templates/${id}/duplicate`,
     {}
   );
-  return response.data;
+  return withLanguageCode(response.data);
 }
 
 export async function activateTemplateApi(
   id: number | string
 ): Promise<MessageTemplate> {
-  const response = await apiClient.post<MessageTemplate>(
+  const response = await apiClient.post<TemplateResponse>(
     `/templates/${id}/activate`,
     {}
   );
-  return response.data;
+  return withLanguageCode(response.data);
 }
 
 export async function deactivateTemplateApi(
   id: number | string
 ): Promise<MessageTemplate> {
-  const response = await apiClient.post<MessageTemplate>(
+  const response = await apiClient.post<TemplateResponse>(
     `/templates/${id}/deactivate`,
     {}
   );
-  return response.data;
+  return withLanguageCode(response.data);
 }
 
 export async function previewTemplateApi(

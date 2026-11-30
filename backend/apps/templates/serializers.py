@@ -14,6 +14,7 @@ class MessageTemplateListSerializer(serializers.ModelSerializer):
 
     category_display = serializers.SerializerMethodField()
     language_name = serializers.SerializerMethodField()
+    language_code = serializers.CharField(source="language.code", read_only=True)
     created_by_name = serializers.SerializerMethodField()
 
     class Meta:
@@ -24,9 +25,11 @@ class MessageTemplateListSerializer(serializers.ModelSerializer):
             "category",
             "category_display",
             "language",
+            "language_code",
             "language_name",
             "channel_hint",
             "is_active",
+            "requires_content_review",
             "created_by_name",
             "created_at",
             "updated_at",
@@ -47,6 +50,7 @@ class MessageTemplateDetailSerializer(serializers.ModelSerializer):
 
     category_display = serializers.SerializerMethodField()
     language_name = serializers.SerializerMethodField()
+    language_code = serializers.CharField(source="language.code", read_only=True)
     created_by_name = serializers.SerializerMethodField()
     updated_by_name = serializers.SerializerMethodField()
     placeholder_warnings = serializers.SerializerMethodField()
@@ -59,11 +63,13 @@ class MessageTemplateDetailSerializer(serializers.ModelSerializer):
             "category",
             "category_display",
             "language",
+            "language_code",
             "language_name",
             "channel_hint",
             "subject",
             "content",
             "is_active",
+            "requires_content_review",
             "placeholder_warnings",
             "created_by",
             "created_by_name",

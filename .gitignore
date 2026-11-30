@@ -1,11 +1,14 @@
 # Environment and secrets
 .env
+.env.*
+!.env.example
 .env.local
 .env.*.local
 backend/.env
 frontend/.env.local
 *.pem
 *.key
+*.sqlite3
 
 # Python
 __pycache__/

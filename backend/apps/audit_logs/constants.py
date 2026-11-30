@@ -54,6 +54,12 @@ class AuditAction:
     CAMPAIGN_TEMPLATE_LINK = "campaign.template_link"
     CAMPAIGN_TEMPLATE_UNLINK = "campaign.template_unlink"
     CAMPAIGN_AI_GENERATE = "campaign.ai_generate"
+    CAMPAIGN_TRANSLATION_REVIEW = "campaign.translation_review"
+    CONTENT_QUALITY_CHECK = "content.quality_check"
+    CONTENT_REVIEW_SUBMIT = "content.review_submit"
+    CONTENT_REVIEW_APPROVE = "content.review_approve"
+    CONTENT_REVIEW_REJECT = "content.review_reject"
+    CONTENT_REVIEW_TEMPLATE_LINK = "content.review_template_link"
 
     # Template lifecycle events
     TEMPLATE_CREATE = "template.create"

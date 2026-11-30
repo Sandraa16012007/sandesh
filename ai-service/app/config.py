@@ -4,8 +4,10 @@ Loads configuration from environment variables or .env file.
 """
 from typing import Literal, Optional
 from functools import lru_cache
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.schemas.quality import QualityPolicy
 
 
 class Settings(BaseSettings):
@@ -28,6 +30,7 @@ class Settings(BaseSettings):
     AI_TRANSLATION_EN_INDIC_REVISION: str = "main"
     AI_TRANSLATION_INDIC_EN_REVISION: str = "main"
     AI_SENTIMENT_USE_MODEL: bool = True
+    AI_QUALITY_POLICY: QualityPolicy = Field(default_factory=QualityPolicy)
 
     # Gemini settings
     GEMINI_API_KEY: Optional[str] = None
@@ -44,7 +47,16 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        hide_input_in_errors=True,
     )
+
+    @model_validator(mode="after")
+    def require_production_service_token(self):
+        if self.APP_ENV.lower() in {"prod", "production"} and (
+            len(self.AI_SERVICE_TOKEN) < 32 or self.AI_SERVICE_TOKEN == "sandesh-ai-service-token-dev-secret"
+        ):
+            raise ValueError("Set a dedicated AI_SERVICE_TOKEN of at least 32 characters in production.")
+        return self
 
     @property
     def is_gemini_active(self) -> bool:

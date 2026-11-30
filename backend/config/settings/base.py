@@ -1,9 +1,11 @@
 """
 Base Django settings for SANDESH project.
 """
+import json
+import sys
 from datetime import timedelta
 from pathlib import Path
-import sys
+
 from decouple import Csv, config
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -261,6 +263,7 @@ SPECTACULAR_SETTINGS = {
     "ENUM_NAME_OVERRIDES": {
         "UserStatusEnum": "apps.accounts.models.UserStatus.choices",
         "ImportJobStatusEnum": "apps.audience.models.ImportJobStatus.choices",
+        "QualityFindingStatusEnum": ["PASS", "WARNING", "BLOCKED"],
     },
 }
 
@@ -270,6 +273,7 @@ SPECTACULAR_SETTINGS = {
 AI_SERVICE_URL = config("AI_SERVICE_URL", default="http://ai-service:8001")
 AI_SERVICE_TOKEN = config("AI_SERVICE_TOKEN", default="sandesh-ai-service-token-dev-secret")
 AI_SERVICE_TIMEOUT_SECONDS = config("AI_SERVICE_TIMEOUT_SECONDS", default=60.0, cast=float)
+AI_QUALITY_POLICY = config("AI_QUALITY_POLICY", default="{}", cast=json.loads)
 AI_TRANSLATION_LANGUAGE_TIMEOUT_SECONDS = min(600, max(1, config(
     "AI_TRANSLATION_LANGUAGE_TIMEOUT_SECONDS", default=300, cast=int,
 )))

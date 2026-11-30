@@ -23,7 +23,7 @@ from .serializers import (
     MessageTemplateWriteSerializer,
     PreviewSerializer,
 )
-from .services import build_preview_values, extract_placeholders, render_template
+from .services import build_preview_values, render_template
 
 ENTITY_TYPE = "template"
 
@@ -159,7 +159,7 @@ class TemplateViewSet(viewsets.GenericViewSet):
             actor=request.user,
             entity_type=ENTITY_TYPE,
             entity_id=str(template.pk),
-            changes=data,
+            changes={"fields": sorted(data)},
             request=request,
         )
         return Response(MessageTemplateDetailSerializer(template, context={"request": request}).data)
@@ -215,6 +215,7 @@ class TemplateViewSet(viewsets.GenericViewSet):
             subject=original.subject,
             content=original.content,
             is_active=False,  # copies start inactive
+            requires_content_review=original.requires_content_review,
             created_by=request.user,
             updated_by=request.user,
         )

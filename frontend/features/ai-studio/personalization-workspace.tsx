@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { skipToken } from "@reduxjs/toolkit/query";
+import { useEffect, useState } from "react";
 
 import {
-  useDraftHistoryInfiniteQuery, useLazyAnalyzeCopyQuery, useOptimizationHistoryInfiniteQuery,
+  aiStudioApi, useDraftHistoryInfiniteQuery, useLazyAnalyzeCopyQuery, useOptimizationHistoryInfiniteQuery,
   useOptimizeCopyMutation, usePersonalizationHistoryInfiniteQuery, usePersonalizeDraftMutation,
-  useStudioSegmentsQuery, useTranslationHistoryInfiniteQuery, type StudioApiError,
+  useStudioDraftQuery, useStudioSegmentsQuery, useTranslationHistoryInfiniteQuery, type StudioApiError,
 } from "@/api/ai-studio";
 import { Button } from "@/components/ui/button";
 import { getCampaignActions } from "@/features/campaigns/actions";
@@ -20,6 +21,7 @@ import type {
   PrimaryCopy, ToneReport,
 } from "@/types/ai-studio";
 import type { Campaign } from "@/types/campaigns";
+import { selectStudioCopy } from "./location";
 import { fieldClass, panelClass } from "./styles";
 
 type SourceCopy = GeneratedDraft | PersonalizedDraft | CampaignTranslation;
@@ -53,32 +55,40 @@ function MoreVersions({ loading, onClick }: { loading: boolean; onClick: () => v
   return <Button size="sm" variant="outline" disabled={loading} onClick={onClick}>{loading ? studioText.loadingMore : studioText.more}</Button>;
 }
 
-export function PersonalizationWorkspace({ campaign }: { campaign: Campaign }) {
+export function PersonalizationWorkspace({ campaign, sourceId, analysisId, optimizationId }: {
+  campaign: Campaign; sourceId?: number | null; analysisId?: number | null; optimizationId?: number | null;
+}) {
   const user = useAppSelector((state) => state.auth.user);
   const { canEdit } = getCampaignActions(campaign, user);
   const canChooseSegments = hasPermission(user, "segments.view");
-  const [sourceId, setSourceId] = useState<number>();
   const history = useDraftHistoryInfiniteQuery(campaign.id, { refetchOnMountOrArgChange: true });
   const drafts = historyItems(history.currentData?.pages);
-  const source = drafts.find(({ id }) => id === sourceId) ?? drafts[0];
+  const inHistory = drafts.find(({ id }) => id === sourceId);
+  const pinned = useStudioDraftQuery(sourceId && !inHistory && history.currentData ? { campaignId: campaign.id, draftId: sourceId } : skipToken);
+  const source = sourceId ? inHistory ?? pinned.currentData : drafts[0];
+  const sources = pinned.currentData ? [pinned.currentData, ...drafts] : drafts;
   const stale = drafts.some(({ parent_id }) => parent_id === source?.id) || source?.category !== campaign.category;
 
   return (
     <div className="space-y-4">
       <section className={`${panelClass} space-y-3`}>
         <h2 className={heading}>Audience personalization</h2>
-        {source ? (
+        {sources.length > 0 ? (
           <label className="block max-w-xl text-sm font-semibold">
             Source draft
-            <select className={fieldClass} value={source.id} onChange={(event) => setSourceId(Number(event.target.value))}>
-              {drafts.map((draft) => (
+            <select className={fieldClass} value={source?.id ?? ""}
+              onChange={(event) => selectStudioCopy({ source: Number(event.target.value) })}>
+              {!source && <option value="">Choose a source draft</option>}
+              {sources.map((draft) => (
                 <option key={draft.id} value={draft.id}>
                   {draft.campaign_title} · v{draft.version} · {formatDateTime(draft.created_at)}
                 </option>
               ))}
             </select>
           </label>
-        ) : !history.isError && <p className={muted} role="status">{history.isFetching ? studioText.historyLoading : studioText.noDrafts}</p>}
+        ) : !history.isError && <p className={muted} role="status">
+          {history.isFetching || pinned.isFetching ? studioText.historyLoading : studioText.noDrafts}</p>}
+        {pinned.isError && <InlineAlert tone="error">The selected source could not be loaded. Choose another draft.</InlineAlert>}
         {history.isError && (
           <InlineAlert tone="error" title={studioText.historyError}>
             <Button size="sm" variant="outline" onClick={() => void history.refetch()}>{studioText.retry}</Button>
@@ -89,39 +99,53 @@ export function PersonalizationWorkspace({ campaign }: { campaign: Campaign }) {
         {source && !canEdit && <p className={muted}>You can review saved copy and run analysis. Editing requires access to this draft campaign.</p>}
       </section>
       {source && <AudienceCopies key={source.id} source={source} canEdit={canEdit && !stale && !history.isError}
-        canChooseSegments={canChooseSegments} />}
+        canChooseSegments={canChooseSegments} analysisId={analysisId} optimizationId={optimizationId} />}
     </div>
   );
 }
 
-function AudienceCopies({ source, canEdit, canChooseSegments }: {
+function AudienceCopies({ source, canEdit, canChooseSegments, analysisId, optimizationId }: {
   source: GeneratedDraft; canEdit: boolean; canChooseSegments: boolean;
+  analysisId?: number | null; optimizationId?: number | null;
 }) {
   const ref = { campaignId: source.campaign_id, draftId: source.id };
   const history = usePersonalizationHistoryInfiniteQuery(ref);
   const translations = useTranslationHistoryInfiniteQuery(ref);
   const variants = historyItems(history.currentData?.pages);
   const translated = historyItems(translations.currentData?.pages);
-  const [selected, setSelected] = useState<number>(source.id);
   const [created, setCreated] = useState<PersonalizedDraft[]>([]);
   const variations = [...new Map([...created, ...variants].map((item) => [item.id, item])).values()];
-  const active = [...variations, ...translated].find(({ id }) => id === selected) ?? source;
+  const pinned = analysisId && analysisId !== source.id ? [...variations, ...translated].find(({ id }) => id === analysisId) : null;
+  const active = pinned ?? source;
   const superseded = variations.some(({ parent_id }) => parent_id === active.id)
     || ("translation_source_id" in active && (active.stale || !active.is_latest));
   const loading = history.isFetching || translations.isFetching;
+  const moreVariations = history.hasNextPage && !history.isFetching && !history.isError;
+  const moreTranslations = translations.hasNextPage && !translations.isFetching && !translations.isError;
+  const loadVariations = history.fetchNextPage;
+  const loadTranslations = translations.fetchNextPage;
+  useEffect(() => {
+    if (!analysisId || analysisId === source.id || pinned) return;
+    if (moreVariations) void loadVariations();
+    if (moreTranslations) void loadTranslations();
+  }, [analysisId, source.id, pinned, moreVariations, moreTranslations, loadVariations, loadTranslations]);
+
+  function selectAnalysis(id: number) {
+    selectStudioCopy({ source: source.id, analysis: id, optimization: null }, undefined, source.campaign_id);
+  }
 
   return (
     <>
       {canEdit && canChooseSegments && (
         <SegmentPicker source={source} onCreated={(results) => {
           setCreated(results);
-          if (results.length) setSelected(results[0].id);
+          if (results.length) selectAnalysis(results[0].id);
         }} />
       )}
       <section className={`${panelClass} space-y-3`}>
         <label className="block max-w-xl text-sm font-semibold">
           Copy to review
-          <select className={fieldClass} value={active.id} onChange={(event) => setSelected(Number(event.target.value))}>
+          <select className={fieldClass} value={active.id} onChange={(event) => selectAnalysis(Number(event.target.value))}>
             <option value={source.id}>Source draft · English</option>
             {variations.length > 0 && <optgroup label="Audience variations">
               {variations.map((draft) => (
@@ -154,7 +178,8 @@ function AudienceCopies({ source, canEdit, canChooseSegments }: {
           onClick={() => void translations.fetchNextPage()}>More translations</Button>}
         {superseded && <p className={muted}>This is an earlier copy revision. Select the latest version to edit.</p>}
       </section>
-      <OptimizationWorkspace key={active.id} source={active} canEdit={canEdit && !superseded} />
+      <OptimizationWorkspace key={active.id} source={active} rootId={source.id} canEdit={canEdit && !superseded}
+        optimizationId={optimizationId} />
     </>
   );
 }
@@ -226,12 +251,13 @@ function SegmentPicker({ source, onCreated }: { source: GeneratedDraft; onCreate
   );
 }
 
-function OptimizationWorkspace({ source, canEdit }: { source: SourceCopy; canEdit: boolean }) {
+function OptimizationWorkspace({ source, rootId, canEdit, optimizationId }: {
+  source: SourceCopy; rootId: number; canEdit: boolean; optimizationId?: number | null;
+}) {
   const ref = { campaignId: source.campaign_id, draftId: source.id };
   const history = useOptimizationHistoryInfiniteQuery(ref);
   const versions = historyItems(history.currentData?.pages);
   const [saved, setSaved] = useState<OptimizedDraft>();
-  const [selection, setSelection] = useState<number>(source.id);
   const [editor, setEditor] = useState<PrimaryCopy>();
   const [failure, setFailure] = useState("");
   const [pendingKey, setPendingKey] = useState<{ options: string; key: string }>();
@@ -239,12 +265,17 @@ function OptimizationWorkspace({ source, canEdit }: { source: SourceCopy; canEdi
   const [optimize, status] = useOptimizeCopyMutation();
   const options = [...new Map([...versions, ...(saved ? [saved] : [])].map((version) => [version.id, version])).values()]
     .sort((a, b) => b.version - a.version);
-  const optimized = options.find(({ id }) => id === selection);
+  const optimized = options.find(({ id }) => id === optimizationId);
   const display = optimized ?? source;
   const language = "language" in display ? display.language : "en";
   const current = options[0];
   const canWrite = canEdit && history.isSuccess && !history.isFetching;
   const editable = canWrite && (!current || current.id === display.id);
+  const more = history.hasNextPage && !history.isFetching && !history.isError;
+  const load = history.fetchNextPage;
+  useEffect(() => {
+    if (optimizationId && optimizationId !== source.id && !optimized && more) void load();
+  }, [optimizationId, source.id, optimized, more, load]);
 
   async function save(options: OptimizationOptions) {
     setFailure("");
@@ -254,7 +285,7 @@ function OptimizationWorkspace({ source, canEdit }: { source: SourceCopy; canEdi
     try {
       const updated = await optimize({ ...ref, options, idempotencyKey: key }).unwrap();
       setSaved(updated);
-      setSelection(updated.id);
+      selectStudioCopy({ source: rootId, analysis: source.id, optimization: updated.id }, undefined, source.campaign_id);
       setEditor(undefined);
       setShowGemini(false);
       setPendingKey(undefined);
@@ -270,7 +301,8 @@ function OptimizationWorkspace({ source, canEdit }: { source: SourceCopy; canEdi
         <label className="block max-w-xl text-sm font-semibold">
           Optimization version
           <select className={fieldClass} value={display.id} disabled={status.isLoading} onChange={(event) => {
-            setSelection(Number(event.target.value)); setEditor(undefined); setFailure(""); setShowGemini(false);
+            selectStudioCopy({ source: rootId, analysis: source.id, optimization: Number(event.target.value) });
+            setEditor(undefined); setFailure(""); setShowGemini(false);
           }}>
             <option value={source.id}>Original selected copy</option>
             {options.map((version) => <option key={version.id} value={version.id}>v{version.version} · {version.method}</option>)}
@@ -282,6 +314,9 @@ function OptimizationWorkspace({ source, canEdit }: { source: SourceCopy; canEdi
           <Button size="sm" variant="outline" onClick={() => void history.refetch()}>{studioText.retry}</Button>
         </InlineAlert>}
         {optimized ? <CopyComparison version={optimized} /> : <CopyPreview copy={display} language={language} />}
+        <Button type="button" size="sm" variant="outline" onClick={() => selectStudioCopy({
+          source: rootId, analysis: source.id, optimization: optimized?.id ?? null, copy: display.id,
+        }, "quality")}>Open in Quality &amp; Review</Button>
         {canWrite && <div className="flex flex-wrap gap-2">
           <Button size="sm" disabled={status.isLoading || Boolean(editor)} onClick={() => void save({ method: "local" })}>
             Apply local style edits
@@ -352,7 +387,8 @@ function CopyComparison({ version }: { version: OptimizedDraft }) {
 
 function AnalysisPanel({ campaignId, contentId }: { campaignId: number; contentId: number }) {
   const [analyze, query] = useLazyAnalyzeCopyQuery();
-  const result = query.currentData;
+  const { currentData: saved } = aiStudioApi.endpoints.analyzeCopy.useQueryState({ campaignId, draftId: contentId });
+  const result = query.currentData ?? saved;
   const run = () => void analyze({ campaignId, draftId: contentId });
   return (
     <section className={`${panelClass} space-y-4`}>

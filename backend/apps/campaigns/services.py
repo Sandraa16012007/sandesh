@@ -18,6 +18,7 @@ Invalid transitions raise Conflict -> HTTP 409 `invalid_transition`.
 from __future__ import annotations
 
 from django.db import IntegrityError, transaction
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import APIException, NotFound, Throttled, ValidationError
@@ -33,6 +34,7 @@ from .models import (
     CampaignStatus,
     CampaignStatusLog,
     CampaignTemplate,
+    ContentReview,
 )
 
 ENTITY_TYPE = "campaign"
@@ -211,6 +213,11 @@ def create_campaign(validated_data: dict, *, actor=None, request=None) -> Campai
     return campaign
 
 
+def _lock_campaign(campaign):
+    return get_object_or_404(Campaign.objects.select_for_update(), pk=campaign.pk)
+
+
+@transaction.atomic
 def update_campaign(
     campaign: Campaign,
     validated_data: dict,
@@ -219,6 +226,7 @@ def update_campaign(
     request=None,
 ) -> Campaign:
     """Update a campaign. Only allowed while DRAFT."""
+    campaign = _lock_campaign(campaign)
     if campaign.status != CampaignStatus.DRAFT:
         raise Conflict("Only draft campaigns can be updated.")
     changed = sorted(validated_data.keys())
@@ -244,10 +252,12 @@ def update_campaign(
     return campaign
 
 
+@transaction.atomic
 def delete_campaign(
     campaign: Campaign, *, actor=None, request=None
 ) -> None:
     """Delete a campaign. Only allowed while DRAFT."""
+    campaign = _lock_campaign(campaign)
     if campaign.status != CampaignStatus.DRAFT:
         raise Conflict("Only draft campaigns can be deleted.")
     campaign_id = campaign.pk
@@ -265,6 +275,7 @@ def delete_campaign(
     )
 
 
+@transaction.atomic
 def submit_for_approval(
     campaign: Campaign,
     *,
@@ -272,6 +283,7 @@ def submit_for_approval(
     request=None,
 ) -> Campaign:
     """DRAFT -> PENDING_APPROVAL. Requires full validation (PRD 8.5)."""
+    campaign = _lock_campaign(campaign)
     if campaign.status != CampaignStatus.DRAFT:
         raise Conflict("Only draft campaigns can be submitted for approval.")
 
@@ -312,6 +324,7 @@ def submit_for_approval(
             }
         )
 
+    _get_links_for_approval(campaign)
     _check_transition(campaign, CampaignStatus.PENDING_APPROVAL, "")
     with transaction.atomic():
         old_status = campaign.status
@@ -338,6 +351,20 @@ def submit_for_approval(
     return campaign
 
 
+def _get_links_for_approval(campaign):
+    from apps.templates.models import MessageTemplate
+
+    from .quality import validate_reviewed_links
+
+    # Lock live templates while comparing their copy and capturing approval snapshots.
+    templates = MessageTemplate.objects.select_for_update(of=("self",)).filter(campaign_links__campaign=campaign)
+    list(templates.order_by("pk").values_list("pk", flat=True))
+    links = list(campaign.linked_templates.select_related("template__language", "content_review__content"))
+    validate_reviewed_links(campaign, links)
+    return links
+
+
+@transaction.atomic
 def approve_campaign(
     campaign: Campaign,
     *,
@@ -345,10 +372,12 @@ def approve_campaign(
     request=None,
 ) -> Campaign:
     """PENDING_APPROVAL -> APPROVED. Takes template snapshots and audience count."""
+    campaign = _lock_campaign(campaign)
     if campaign.status != CampaignStatus.PENDING_APPROVAL:
         raise Conflict("Only pending-approval campaigns can be approved.")
 
     _check_transition(campaign, CampaignStatus.APPROVED, "")
+    links = _get_links_for_approval(campaign)
 
     # --- Audience count snapshot (live matching count of the segment) ---
     audience_count = 0
@@ -363,7 +392,7 @@ def approve_campaign(
 
     # --- Template snapshot integration point (Day 5) ---
     with transaction.atomic():
-        for ct in campaign.linked_templates.select_related("template").all():
+        for ct in links:
             ct.subject_snapshot = ct.template.subject
             ct.content_snapshot = ct.template.content
             ct.template_name = ct.template.name
@@ -409,6 +438,7 @@ def approve_campaign(
     return campaign
 
 
+@transaction.atomic
 def reject_campaign(
     campaign: Campaign,
     *,
@@ -417,6 +447,7 @@ def reject_campaign(
     request=None,
 ) -> Campaign:
     """PENDING_APPROVAL -> DRAFT (reject/send back). Reason required."""
+    campaign = _lock_campaign(campaign)
     if campaign.status != CampaignStatus.PENDING_APPROVAL:
         raise Conflict("Only pending-approval campaigns can be rejected.")
     _check_transition(campaign, CampaignStatus.DRAFT, reason)
@@ -453,6 +484,7 @@ def reject_campaign(
     return campaign
 
 
+@transaction.atomic
 def revert_campaign(
     campaign: Campaign,
     *,
@@ -461,6 +493,7 @@ def revert_campaign(
     request=None,
 ) -> Campaign:
     """APPROVED -> DRAFT. Reason required; clears snapshots."""
+    campaign = _lock_campaign(campaign)
     if campaign.status != CampaignStatus.APPROVED:
         raise Conflict("Only approved campaigns can be reverted to draft.")
     _check_transition(campaign, CampaignStatus.DRAFT, reason)
@@ -505,6 +538,7 @@ def revert_campaign(
     return campaign
 
 
+@transaction.atomic
 def cancel_campaign(
     campaign: Campaign,
     *,
@@ -513,6 +547,7 @@ def cancel_campaign(
     request=None,
 ) -> Campaign:
     """DRAFT/PENDING_APPROVAL/APPROVED -> CANCELLED. Reason required."""
+    campaign = _lock_campaign(campaign)
     if campaign.status not in {
         CampaignStatus.DRAFT,
         CampaignStatus.PENDING_APPROVAL,
@@ -567,16 +602,19 @@ def _resolve_language(value):
     return language
 
 
+@transaction.atomic
 def link_template(
     campaign: Campaign,
     template_id: int,
     language_id=None,
     *,
     is_default: bool = False,
+    content_review: ContentReview | None = None,
     actor=None,
     request=None,
 ) -> CampaignTemplate:
     """Link a template to a campaign (draft only)."""
+    campaign = _lock_campaign(campaign)
     if campaign.status != CampaignStatus.DRAFT:
         raise Conflict("Templates can only be linked while the campaign is a draft.")
 
@@ -589,6 +627,8 @@ def link_template(
 
     if not template.is_active:
         raise Conflict("Inactive templates cannot be newly linked to campaigns.")
+    if template.requires_content_review and content_review is None:
+        raise Conflict("Link this template from an approved version in AI Content Studio.", code="content_review_required")
 
     language = template.language
     if language_id:
@@ -611,6 +651,7 @@ def link_template(
         ct = CampaignTemplate.objects.create(
             campaign=campaign,
             template=template,
+            content_review=content_review,
             template_name=template.name,
             channel_hint_snapshot=template.channel_hint,
             language=language,
@@ -627,6 +668,7 @@ def link_template(
     return ct
 
 
+@transaction.atomic
 def set_default_template(
     campaign: Campaign,
     template_id: int,
@@ -635,6 +677,7 @@ def set_default_template(
     request=None,
 ) -> CampaignTemplate:
     """Mark a linked template as the campaign default (draft only)."""
+    campaign = _lock_campaign(campaign)
     if campaign.status != CampaignStatus.DRAFT:
         raise Conflict("Templates can only be changed while the campaign is a draft.")
     ct = CampaignTemplate.objects.filter(
@@ -659,6 +702,7 @@ def set_default_template(
     return ct
 
 
+@transaction.atomic
 def unlink_template(
     campaign: Campaign,
     template_id: int,
@@ -667,6 +711,7 @@ def unlink_template(
     request=None,
 ) -> None:
     """Unlink a template (draft only)."""
+    campaign = _lock_campaign(campaign)
     if campaign.status != CampaignStatus.DRAFT:
         raise Conflict("Templates can only be unlinked while the campaign is a draft.")
     ct = CampaignTemplate.objects.filter(campaign=campaign, template_id=template_id).first()

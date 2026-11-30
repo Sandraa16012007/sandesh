@@ -1,0 +1,268 @@
+import io
+import json
+from datetime import timedelta
+
+import pytest
+from rest_framework.test import APIClient
+
+from apps.audit_logs.constants import AuditAction
+from apps.audit_logs.models import AuditLog
+from apps.campaigns.models import Campaign, CampaignCategory, CampaignStatus, ContentReview
+from apps.campaigns.quality import RULES_VERSION, digest
+from apps.campaigns.translations import source_fingerprint
+from apps.templates.models import MessageTemplate
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture
+def draft(comm_user, active_segment, future_dt, language_en):
+    campaign = Campaign.objects.create(
+        code="CMP-2026-00501", title="Library notice", category=CampaignCategory.PUBLIC_AWARENESS,
+        objectives="Share updated opening hours.", segment=active_segment, start_at=future_dt,
+        end_at=future_dt + timedelta(days=1), created_by=comm_user,
+    )
+    return campaign.generated_content.create(
+        generation_request=campaign.generation_requests.create(author=comm_user, operation="generate"),
+        payload={
+            "campaign_title": "Library notice", "subject": "Library hours", "content": "Visit the library this Saturday.",
+            "category": campaign.category, "variants": [
+                {"channel": "EMAIL", "subject": "Extended hours", "content": "The library closes at six."},
+            ],
+        },
+    )
+
+
+@pytest.fixture
+def api(comm_user):
+    client = APIClient()
+    client.force_authenticate(comm_user)
+    return client
+
+
+@pytest.fixture
+def screener(monkeypatch, settings):
+    def report(data, status="PASS"):
+        return {
+            "language": data["language"], "status": status,
+            "policy_fingerprint": digest([RULES_VERSION, settings.AI_QUALITY_POLICY]),
+            "findings": [{
+                "status": status, "code": "CHECKS_PASSED" if status == "PASS" else "UNSUPPORTED_CLAIM",
+                "field": "content", "reason": "Screening reason", "recommendation": "Review the draft.",
+            }],
+        }
+
+    def respond(request, timeout):
+        assert request.full_url.endswith("/v1/quality-check")
+        assert request.get_header("X-service-token") == settings.AI_SERVICE_TOKEN
+        data = json.loads(request.data)
+        assert "recipient_name" in data["allowed_placeholders"]
+        status = {"Unverified": "WARNING", "Blocked": "BLOCKED"}.get(data["subject"], "PASS")
+        return io.BytesIO(json.dumps(report(data, status)).encode("utf-8"))
+
+    monkeypatch.setattr("apps.campaigns.tone.urlopen", respond)
+    return report
+
+
+def campaign_url(draft):
+    return f"/api/v1/campaigns/{draft.campaign_id}"
+
+
+def content_url(draft):
+    return f"{campaign_url(draft)}/generated-content/{draft.pk}"
+
+
+def check(api, draft, expected=201):
+    response = api.post(f"{content_url(draft)}/quality-check")
+    assert response.status_code == expected, response.data
+    return response.data
+
+
+def review_url(api, draft):
+    return f"{content_url(draft)}/reviews/{check(api, draft)['id']}"
+
+
+def revise(draft, *, parent=None, **changes):
+    return draft.campaign.generated_content.create(
+        generation_request=draft.campaign.generation_requests.create(author=draft.campaign.created_by, operation="revise"),
+        parent=parent, version=parent.version + 1 if parent else 1, payload={**draft.payload, **changes},
+    )
+
+
+def test_owner_submits_manager_decides_and_comments_stay_out_of_audit(draft, api, screener, comm_user, manager_user):
+    base = content_url(draft)
+    assert APIClient().get(f"{base}/reviews").status_code == 401
+    assert api.post(f"{base}/quality-check", {"content": "Override"}, format="json").status_code == 400
+    url = review_url(api, draft)
+    assert check(api, draft, expected=200)["status"] == "CHECKED"
+    assert ContentReview.objects.count() == 1
+    assert api.post(f"{url}/approve").status_code == 403
+    assert api.post(f"{url}/reject", {"comment": "Incorrect"}).status_code == 403
+    assert api.post(f"{url}/template", {"name": "Test"}).status_code == 403
+
+    draft.campaign.created_by = manager_user
+    draft.campaign.save(update_fields=["created_by"])
+    assert api.post(f"{base}/quality-check").status_code == 403
+    assert api.post(f"{url}/submit").status_code == 403
+    draft.campaign.created_by = comm_user
+    draft.campaign.save(update_fields=["created_by"])
+
+    submitted = api.post(f"{url}/submit", {"comment": "Please check the hours."})
+    assert submitted.data["status"] == "PENDING_REVIEW"
+    assert submitted.data["submitted_by"] == comm_user.pk and submitted.data["submitted_at"]
+    api.force_authenticate(manager_user)
+    assert api.post(f"{url}/template", {"name": "Unreviewed"}).status_code == 409
+    approved = api.post(f"{url}/approve", {"comment": "Verified the timetable."})
+    assert approved.data["status"] == "APPROVED"
+    assert approved.data["reviewed_by"] == manager_user.pk and approved.data["reviewed_at"]
+    assert approved.data["reviewer_comment"] == "Verified the timetable."
+    assert api.post(f"{url}/reject", {"comment": "Too late"}).status_code == 409
+    history = api.get(f"{base}/reviews")
+    assert history.data["results"] == [approved.data]
+    assert history.headers["Cache-Control"] == "no-store"
+    audit = AuditLog.objects.get(action=AuditAction.CONTENT_REVIEW_APPROVE)
+    assert audit.entity_id == str(approved.data["id"])
+    assert "Verified the timetable." not in str(audit.changes)
+    assert AuditLog.objects.filter(action=AuditAction.CONTENT_REVIEW_SUBMIT, actor=comm_user).exists()
+    draft.campaign.refresh_from_db()
+    assert draft.campaign.status == CampaignStatus.DRAFT
+    assert draft.campaign.status_logs.count() == 0
+
+
+def test_blocked_report_and_request_changes_require_a_new_revision(draft, api, screener, manager_user):
+    blocked = revise(draft, subject="Blocked")
+    url = review_url(api, blocked)
+    assert api.post(f"{url}/submit").data["error"]["code"] == "quality_blocked"
+    warned = revise(draft, subject="Unverified")
+    url = review_url(api, warned)
+    assert api.post(f"{url}/submit").data["report"]["status"] == "WARNING"
+    api.force_authenticate(manager_user)
+    assert api.post(f"{url}/reject").status_code == 400
+    rejected = api.post(f"{url}/reject", {"comment": "Replace the unsupported claim."})
+    assert rejected.data["status"] == "CHANGES_REQUESTED"
+    assert rejected.data["reviewer_comment"] == "Replace the unsupported claim."
+    assert api.post(f"{url}/submit").data["error"]["code"] == "invalid_review_state"
+    assert api.post(f"{url}/approve").data["error"]["code"] == "invalid_review_state"
+    changed = revise(warned, parent=warned, subject="New notice")
+    assert check(api, changed)["content_version"] == 2
+
+
+def test_stale_after_source_revision_or_policy_change(draft, api, screener, settings, manager_user):
+    derived = draft.optimizations.create(
+        campaign=draft.campaign, generation_request=draft.campaign.generation_requests.create(operation="optimize"),
+        source_version=draft.version, source_hash=source_fingerprint(draft), payload=draft.payload,
+    )
+    url = review_url(api, derived)
+    assert api.post(f"{url}/submit").status_code == 200
+    new_draft = revise(draft, parent=draft, subject="New version")
+    api.force_authenticate(manager_user)
+    assert api.post(f"{url}/approve").data["error"]["code"] == "stale_quality_report"
+    assert api.get(f"{content_url(derived)}/reviews").data["results"][0]["stale"]
+    old_report = check(api, new_draft)
+    settings.AI_QUALITY_POLICY = {"sms_body_limit": 100}
+    assert api.post(f"{content_url(new_draft)}/reviews/{old_report['id']}/submit").data["error"]["code"] == "stale_quality_report"
+    new_report = check(api, new_draft)
+    assert new_report["id"] != old_report["id"]
+    results = api.get(f"{content_url(new_draft)}/reviews").data["results"]
+    assert [(row["id"], row["stale"]) for row in results] == [(new_report["id"], False), (old_report["id"], True)]
+
+
+def test_rejects_mismatched_copy_scope_and_stale_screening_response(draft, api, screener, monkeypatch):
+    url = review_url(api, draft)
+    independent = revise(draft)
+    assert api.post(f"{content_url(independent)}/reviews/{url.rsplit('/', 1)[1]}/submit").status_code == 404
+    other_campaign = Campaign.objects.create(code="CMP-2026-00502", title="Other", category=draft.campaign.category)
+    assert api.get(f"/api/v1/campaigns/{other_campaign.pk}/generated-content/{draft.pk}/reviews").status_code == 404
+
+    def respond(request, timeout):
+        revise(independent, parent=independent, subject="Concurrent edit")
+        return io.BytesIO(json.dumps(screener(json.loads(request.data))).encode())
+
+    monkeypatch.setattr("apps.campaigns.tone.urlopen", respond)
+    response = api.post(f"{content_url(independent)}/quality-check")
+    assert response.status_code == 409 and response.data["error"]["code"] == "stale_version"
+    assert not independent.quality_reviews.exists()
+
+
+def approve_copy(api, draft, manager):
+    url = review_url(api, draft)
+    assert api.post(f"{url}/submit").status_code == 200
+    api.force_authenticate(manager)
+    assert api.post(f"{url}/approve").status_code == 200
+    return url
+
+
+def test_create_reviewed_template_and_preserve_campaign_approval_snapshots(draft, api, screener, manager_user):
+    url = approve_copy(api, draft, manager_user)
+    linked = api.post(f"{url}/template", {"name": "Reviewed library hours", "channel_hint": "EMAIL"})
+    assert linked.status_code == 201, linked.data
+    template = MessageTemplate.objects.get(pk=linked.data["template_id"])
+    assert template.requires_content_review
+    assert (template.channel_hint, template.subject, template.content) == (
+        "EMAIL", "Extended hours", "The library closes at six.",
+    )
+    assert linked.data["is_default"]
+    duplicate = api.post(f"{url}/template", {"name": "Second English template"})
+    assert duplicate.status_code == 409
+    assert not MessageTemplate.objects.filter(name="Second English template").exists()
+    link = draft.campaign.linked_templates.get()
+    assert link.content_review_id == linked.data["content_review_id"] and link.snapshot_at is None
+    assert api.post(f"{campaign_url(draft)}/submit").data["status"] == "PENDING_APPROVAL"
+    assert api.post(f"{url}/template", {"name": "Too late"}).status_code == 409
+    template.content = "Different content"
+    template.save(update_fields=["content"])
+    assert api.post(f"{campaign_url(draft)}/approve").data["error"]["code"] == "reviewed_template_mismatch"
+    template.content = "The library closes at six."
+    template.save(update_fields=["content"])
+    assert api.post(f"{campaign_url(draft)}/approve").data["status"] == "APPROVED"
+    template.content = "Later edit"
+    template.save(update_fields=["content"])
+    link.refresh_from_db()
+    assert link.snapshot_at and link.content_snapshot == "The library closes at six."
+
+
+def test_review_candidates_audit_and_controlled_relink(draft, api, screener, manager_user, language_en):
+    source = content_url(draft)
+    campaign = campaign_url(draft)
+    candidates = f"{campaign}/generated-content/review-candidates"
+    assert api.get(candidates).data["results"][0]["content"] == draft.payload["content"]
+    candidate = api.get(f"{candidates}/{draft.pk}").data
+    assert candidate["kind"] == "DRAFT" and candidate["language"] == "en" and not candidate["stale"]
+
+    url = approve_copy(api, draft, manager_user)
+    template = MessageTemplate.objects.create(
+        name="Matching template", language=language_en, category=draft.campaign.category,
+        subject=draft.payload["subject"], content=draft.payload["content"],
+    )
+    assert api.get(f"{url}/template?channel_hint=ANY").data["results"] == [{"id": template.pk, "name": template.name}]
+    linked = api.post(f"{url}/template", {"name": "AI-origin notice"}).data
+    assert api.delete(f"{campaign}/templates/{linked['template_id']}").status_code == 204
+    ordinary = api.post(f"{campaign}/templates", {"template_id": linked["template_id"]})
+    assert ordinary.data["error"]["code"] == "content_review_required"
+    assert api.post(f"{url}/template", {"template_id": linked["template_id"]}).status_code == 201
+    history = api.get(f"{source}/review-audit").data["results"]
+    assert history[0]["action"] == AuditAction.CONTENT_REVIEW_TEMPLATE_LINK
+    assert history[0]["template_id"] == linked["template_id"]
+    assert all(set(event) == {"id", "action", "actor_id", "review_id", "created_at", "template_id"} for event in history)
+    other = revise(draft)
+    assert api.get(f"{content_url(other)}/review-audit").data["results"] == []
+    revise(draft, parent=draft, subject="New version")
+    assert api.get(f"{candidates}/{draft.pk}").data["stale"]
+
+
+def test_link_existing_matching_template_then_block_stale_campaign_submission(draft, api, screener, manager_user, language_en):
+    url = approve_copy(api, draft, manager_user)
+    template = MessageTemplate.objects.create(
+        name="Reusable notice", language=language_en, category=draft.campaign.category,
+        subject=draft.payload["subject"], content="Mismatched content",
+    )
+    assert api.post(f"{url}/template", {"template_id": template.pk}).data["error"]["code"] == "reviewed_template_mismatch"
+    template.content = draft.payload["content"]
+    template.save(update_fields=["content"])
+    response = api.post(f"{url}/template", {"template_id": template.pk})
+    assert response.status_code == 201 and response.data["template_id"] == template.pk
+    assert MessageTemplate.objects.count() == 1
+    revise(draft, parent=draft, subject="New revision")
+    assert api.post(f"{campaign_url(draft)}/submit").data["error"]["code"] == "stale_quality_report"
+    assert api.delete(campaign_url(draft)).status_code == 204
+    assert MessageTemplate.objects.filter(pk=template.pk).exists()

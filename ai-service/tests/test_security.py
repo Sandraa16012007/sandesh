@@ -1,5 +1,17 @@
 """Service authentication and security tests."""
+import pytest
 from fastapi import status
+from pydantic import ValidationError
+
+from app.config import Settings
+
+
+def test_production_rejects_development_token_without_printing_secrets():
+    with pytest.raises(ValidationError) as error:
+        Settings(APP_ENV="production", AI_SERVICE_TOKEN="short-test-token", GEMINI_API_KEY="sample-sensitive-input")
+    assert "dedicated AI_SERVICE_TOKEN" in str(error.value)
+    assert "short-test-token" not in str(error.value)
+    assert "sample-sensitive-input" not in str(error.value)
 
 
 def test_generate_without_token_returns_401(client):

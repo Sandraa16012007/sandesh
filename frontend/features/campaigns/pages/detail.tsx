@@ -2,7 +2,7 @@
 
 import React, { useCallback, useMemo, useState } from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 
 import { AuthGate } from "@/components/auth/AuthGate";
 import { Can } from "@/components/auth";
@@ -96,6 +96,7 @@ function DetailRow({
 export default function CampaignDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const id = params?.id ? Number(params.id) : null;
   const user = useAppSelector((state) => state.auth.user);
 
@@ -106,7 +107,15 @@ export default function CampaignDetailPage() {
   const [action, setAction] = useState<CampaignAction>(null);
   const [reason, setReason] = useState("");
   const [serverError, setServerError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"overview" | "templates" | "ai">("overview");
+  const tab = searchParams.get("tab");
+  const activeTab = tab === "templates" || tab === "ai" ? tab : "overview";
+
+  function setActiveTab(value: "overview" | "templates" | "ai") {
+    const url = new URL(window.location.href);
+    if (value === "overview") url.searchParams.delete("tab");
+    else url.searchParams.set("tab", value);
+    window.history.replaceState(null, "", url);
+  }
 
   const permissions = useMemo(
     () => (campaign ? getCampaignActions(campaign, user) : null),

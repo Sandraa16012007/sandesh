@@ -490,7 +490,7 @@ saved versions. Draft owners with `campaigns.create` and users with
   **Generate** and **Regenerate** spend Gemini quota. On a 429, both controls wait
   for `Retry-After`, while manual revision remains available. Retrying the same
   write after a transient failure reuses its idempotency key.
-- **Translations** and **Personalization** are available for saved drafts. **Quality & Review** is a placeholder.
+- **Translations**, **Personalization**, and **Quality & Review** are available for saved drafts in AI Content Studio. [Complete workflow](ai-studio.md)
 
 The campaign detail **Generate with AI** tab uses the same saved drafts,
 editor, history cache, and quota countdown as the studio. A generation already
@@ -501,6 +501,44 @@ actions, which each create a new draft.
 
 The running Django database needs `campaigns.0003_generation_drafts`.
 Apply it with `docker compose exec backend python manage.py migrate campaigns`.
+
+## Quality and compliance screening
+
+`POST /v1/quality-check` accepts `X-Service-Token` or `Authorization: Bearer <service-token>`. Django supplies the saved copy and its template placeholder allowlist. The endpoint runs local rules with zero Gemini calls, Redis quota use, or model downloads. See the interactive FastAPI schema at `/docs`.
+
+```json
+{
+  "language": "en",
+  "category": "PUBLIC_AWARENESS",
+  "campaign_title": "Library notice",
+  "subject": "Saturday opening hours",
+  "content": "Hello {{recipient_name}}. Visit the library this Saturday.",
+  "variants": [{"channel": "SMS", "content": "Visit the library this Saturday."}]
+}
+```
+
+The 200 response includes `language`, `policy_fingerprint`, `status`, and `findings`. Each finding includes `code`, `status`, `field`, `reason` and `recommendation`. The overall status is the highest finding severity. `PASS` means the configured checks found no issues. `WARNING` calls for human assessment. `BLOCKED` prevents review submission. Missing or invalid copy can produce a blocking finding. Use the documented field types and maximum input sizes to avoid a 422 request error. The response omits draft excerpts and detected identifiers.
+
+The checks cover required copy, editing markers, placeholder syntax and names, duplicate channels, field and channel length, language scripts, long sentences, verification-sensitive claims, sensitive health or emergency instructions, and possible contact or identity data. Script checks use the 13 SANDESH language codes. They can flag mixed scripts and transliteration and cannot distinguish languages that share a script. Phrase checks use English wording cues. Sensitive categories trigger a separate finding in every language. The service does not verify claims, identify all possible personal data, or provide legal certification.
+
+### Policy configuration
+
+Set the same optional `AI_QUALITY_POLICY` JSON object for Django and FastAPI. Both Compose services read the root `.env`. The default is `{}`. Example `AI_QUALITY_POLICY={"possible_contact_data":"BLOCKED","sms_body_limit":140}`.
+
+| Key | Default |
+|---|---|
+| `primary_body_limit`, `subject_limit` | 5,000 and 200 characters |
+| `email_body_limit`, `sms_body_limit`, `whatsapp_body_limit`, `push_body_limit`, `web_body_limit` | 5,000, 160, 1,024, 100 and 5,000 characters |
+| `sentence_word_limit` | 35 words |
+| `unsupported_claims`, `sensitive_category`, `possible_contact_data` | `WARNING` |
+| `unsafe_health_wording`, `unsafe_emergency_wording`, `possible_identity_data` | `BLOCKED` |
+
+Risk severities accept `WARNING` or `BLOCKED`. Limits must be positive integers within platform bounds defined in `QualityPolicy`. The sentence threshold accepts 5 to 200 words. Length checks use Unicode code points. Rendered lengths can change when a template substitutes placeholder values. Recreate both services after updating the policy. Previous reports remain visible in history. The latest eligible copy needs a fresh check and review under the new policy before it can be used. [Campaign review endpoints](api/campaigns.md#quality-screening-and-content-review)
+
+```bash
+docker compose exec ai-service python -m pytest tests/test_content_analysis.py -q
+docker compose exec backend python -m pytest apps/campaigns/tests/test_quality_review.py --ds=config.settings.test -q
+```
 If the draft tables are missing, Django returns `503 draft_storage_unavailable`
 before calling the AI service.
 

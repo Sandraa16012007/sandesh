@@ -1095,6 +1095,65 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedGeneratedContentList'
           description: ''
+  /api/v1/campaigns/{id}/generated-content/review-candidates:
+    get:
+      operationId: campaigns_generated_content_review_candidates_list
+      summary: List saved AI copy available for quality review
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - campaigns
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedReviewCandidateList'
+          description: ''
+  /api/v1/campaigns/{id}/generated-content/review-candidates/{content_id}:
+    get:
+      operationId: campaigns_generated_content_review_candidates_retrieve
+      summary: Read saved copy for quality review
+      parameters:
+      - in: path
+        name: content_id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewCandidate'
+          description: ''
   /api/v1/campaigns/{id}/generated-content/{content_id}:
     get:
       operationId: campaigns_generated_content_retrieve
@@ -1352,6 +1411,323 @@ paths:
           description: Requested service unavailable.
         '504':
           description: Service request timed out.
+  /api/v1/campaigns/{id}/generated-content/{content_id}/review-audit:
+    get:
+      operationId: campaigns_generated_content_review_audit_list
+      summary: List quality review audit events for a copy version
+      parameters:
+      - in: path
+        name: content_id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - campaigns
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedReviewAuditEventList'
+          description: ''
+  /api/v1/campaigns/{id}/generated-content/{content_id}/reviews:
+    get:
+      operationId: campaigns_generated_content_reviews_list
+      summary: List quality reviews for a saved revision
+      parameters:
+      - in: path
+        name: content_id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - campaigns
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedContentReviewList'
+          description: ''
+  /api/v1/campaigns/{id}/generated-content/{content_id}/reviews/{review_id}/approve:
+    post:
+      operationId: campaigns_generated_content_reviews_approve_create
+      summary: Approve a pending content review
+      parameters:
+      - in: path
+        name: content_id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: review_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewCommentRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ReviewCommentRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ReviewCommentRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContentReview'
+          description: ''
+        '409':
+          description: Campaign is locked, the report is stale or blocked, or the
+            review state disallows this action.
+  /api/v1/campaigns/{id}/generated-content/{content_id}/reviews/{review_id}/reject:
+    post:
+      operationId: campaigns_generated_content_reviews_reject_create
+      summary: Reject AI copy and request changes
+      parameters:
+      - in: path
+        name: content_id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: review_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestChangesRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/RequestChangesRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/RequestChangesRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContentReview'
+          description: ''
+        '409':
+          description: Campaign is locked, the report is stale or blocked, or the
+            review state disallows this action.
+  /api/v1/campaigns/{id}/generated-content/{content_id}/reviews/{review_id}/submit:
+    post:
+      operationId: campaigns_generated_content_reviews_submit_create
+      summary: Submit checked AI copy for human review
+      parameters:
+      - in: path
+        name: content_id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: review_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewCommentRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ReviewCommentRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ReviewCommentRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContentReview'
+          description: ''
+        '409':
+          description: Campaign is locked, the report is stale or blocked, or the
+            review state disallows this action.
+  /api/v1/campaigns/{id}/generated-content/{content_id}/reviews/{review_id}/template:
+    get:
+      operationId: campaigns_generated_content_reviews_template_list
+      summary: List active templates matching the approved copy
+      parameters:
+      - in: query
+        name: channel_hint
+        schema:
+          enum:
+          - ANY
+          - EMAIL
+          - SMS
+          - WHATSAPP
+          type: string
+          default: ANY
+          minLength: 1
+        description: |-
+          * `ANY` - Any
+          * `EMAIL` - Email
+          * `SMS` - SMS
+          * `WHATSAPP` - WhatsApp
+      - in: path
+        name: content_id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: path
+        name: review_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMatchingReviewedTemplateList'
+          description: ''
+        '409':
+          description: Campaign is locked, the report is stale or blocked, or the
+            review state disallows this action.
+    post:
+      operationId: campaigns_generated_content_reviews_template_create
+      summary: Create or link a campaign template from approved AI copy
+      parameters:
+      - in: path
+        name: content_id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: review_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewedTemplateInputRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ReviewedTemplateInputRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ReviewedTemplateInputRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewedTemplateLink'
+          description: ''
+        '409':
+          description: Review conflict, mismatched template or duplicate language.
   /api/v1/campaigns/{id}/generated-content/{content_id}/sentiment:
     post:
       operationId: campaigns_generated_content_sentiment_create
@@ -1378,6 +1754,43 @@ paths:
               schema:
                 $ref: '#/components/schemas/ContentAnalysis'
           description: ''
+  /api/v1/campaigns/{id}/generated-content/{content_id}/quality-check:
+    post:
+      operationId: campaigns_generated_content_quality_check_create
+      summary: Check the quality of saved AI copy
+      parameters:
+      - in: path
+        name: content_id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - campaigns
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContentReview'
+          description: ''
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContentReview'
+          description: ''
+        '409':
+          description: Campaign is locked, the report is stale or blocked, or the
+            review state disallows this action.
+        '502':
+          description: Quality service failed or returned an incompatible policy.
   /api/v1/campaigns/{id}/generated-content/{content_id}/regenerate:
     post:
       operationId: campaigns_generated_content_regenerate_create
@@ -1725,59 +2138,108 @@ paths:
   /api/v1/templates:
     get:
       operationId: templates_list
-      description: List reusable message templates with search, category, language, channel, and status filters.
-      summary: List templates
       parameters:
-      - name: category
-        in: query
+      - in: query
+        name: category
         schema:
           type: string
-      - name: language
-        in: query
+          enum:
+          - EDUCATIONAL_NOTIFICATION
+          - EMERGENCY_ALERT
+          - HEALTH_AWARENESS
+          - ORGANIZATIONAL_ANNOUNCEMENT
+          - PUBLIC_AWARENESS
+        description: |-
+          * `PUBLIC_AWARENESS` - Public Awareness
+          * `HEALTH_AWARENESS` - Health Awareness
+          * `EMERGENCY_ALERT` - Emergency Alert
+          * `EDUCATIONAL_NOTIFICATION` - Educational Notification
+          * `ORGANIZATIONAL_ANNOUNCEMENT` - Organizational Announcement
+      - in: query
+        name: channel_hint
         schema:
           type: string
-      - name: channel_hint
-        in: query
-        schema:
-          type: string
-      - name: is_active
-        in: query
+          enum:
+          - ANY
+          - EMAIL
+          - SMS
+          - WHATSAPP
+        description: |-
+          * `ANY` - Any
+          * `EMAIL` - Email
+          * `SMS` - SMS
+          * `WHATSAPP` - WhatsApp
+      - in: query
+        name: is_active
         schema:
           type: boolean
-      - name: search
+      - in: query
+        name: language
+        schema:
+          type: string
+      - name: ordering
+        required: false
         in: query
+        description: Which field to use when ordering the results.
         schema:
           type: string
       - name: page
+        required: false
         in: query
+        description: A page number within the paginated result set.
         schema:
           type: integer
       - name: page_size
+        required: false
         in: query
+        description: Number of results to return per page.
         schema:
           type: integer
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
       tags:
       - templates
       security:
       - jwtAuth: []
       responses:
         '200':
-          description: Paginated templates list.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMessageTemplateListList'
+          description: ''
     post:
       operationId: templates_create
-      description: Create a message template with placeholder validation.
-      summary: Create template
       tags:
       - templates
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageTemplateWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MessageTemplateWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MessageTemplateWriteRequest'
+        required: true
       security:
       - jwtAuth: []
       responses:
         '201':
-          description: Template created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageTemplateWrite'
+          description: ''
   /api/v1/templates/{id}:
     get:
       operationId: templates_retrieve
-      summary: Retrieve template details
       parameters:
       - in: path
         name: id
@@ -1790,10 +2252,44 @@ paths:
       - jwtAuth: []
       responses:
         '200':
-          description: Template detail.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageTemplateDetail'
+          description: ''
+    put:
+      operationId: templates_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - templates
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageTemplateWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MessageTemplateWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MessageTemplateWriteRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageTemplateWrite'
+          description: ''
     patch:
       operationId: templates_partial_update
-      summary: Update template
       parameters:
       - in: path
         name: id
@@ -1802,15 +2298,28 @@ paths:
         required: true
       tags:
       - templates
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedMessageTemplateWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedMessageTemplateWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedMessageTemplateWriteRequest'
       security:
       - jwtAuth: []
       responses:
         '200':
-          description: Updated template.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageTemplateWrite'
+          description: ''
     delete:
       operationId: templates_destroy
-      summary: Delete template
-      description: Returns 409 Conflict if linked to any campaign.
       parameters:
       - in: path
         name: id
@@ -1823,11 +2332,10 @@ paths:
       - jwtAuth: []
       responses:
         '204':
-          description: Deleted.
+          description: No response body
   /api/v1/templates/{id}/duplicate:
     post:
       operationId: templates_duplicate_create
-      summary: Duplicate template
       parameters:
       - in: path
         name: id
@@ -1836,15 +2344,30 @@ paths:
         required: true
       tags:
       - templates
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageTemplateDetailRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MessageTemplateDetailRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MessageTemplateDetailRequest'
+        required: true
       security:
       - jwtAuth: []
       responses:
-        '201':
-          description: Duplicated template.
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageTemplateDetail'
+          description: ''
   /api/v1/templates/{id}/preview:
     post:
       operationId: templates_preview_create
-      summary: Live render preview
       parameters:
       - in: path
         name: id
@@ -1853,15 +2376,29 @@ paths:
         required: true
       tags:
       - templates
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PreviewRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PreviewRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PreviewRequest'
       security:
       - jwtAuth: []
       responses:
         '200':
-          description: Rendered template preview.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Preview'
+          description: ''
   /api/v1/templates/{id}/activate:
     post:
       operationId: templates_activate_create
-      summary: Activate template
       parameters:
       - in: path
         name: id
@@ -1870,15 +2407,30 @@ paths:
         required: true
       tags:
       - templates
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageTemplateDetailRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MessageTemplateDetailRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MessageTemplateDetailRequest'
+        required: true
       security:
       - jwtAuth: []
       responses:
         '200':
-          description: Activated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageTemplateDetail'
+          description: ''
   /api/v1/templates/{id}/deactivate:
     post:
       operationId: templates_deactivate_create
-      summary: Deactivate template
       parameters:
       - in: path
         name: id
@@ -1887,11 +2439,27 @@ paths:
         required: true
       tags:
       - templates
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageTemplateDetailRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MessageTemplateDetailRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MessageTemplateDetailRequest'
+        required: true
       security:
       - jwtAuth: []
       responses:
         '200':
-          description: Deactivated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageTemplateDetail'
+          description: ''
   /api/v1/dashboard/summary/:
     get:
       operationId: dashboard_summary_retrieve
@@ -5754,6 +6322,790 @@ components:
         * `emergency_alert` - emergency_alert
         * `educational_notice` - educational_notice
         * `organizational_update` - organizational_update
+    ContentReview:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        content_id:
+          type: integer
+          readOnly: true
+        content_version:
+          type: integer
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/ContentReviewStatusEnum'
+          readOnly: true
+        stale:
+          type: boolean
+          readOnly: true
+        report:
+          allOf:
+          - $ref: '#/components/schemas/QualityReport'
+          readOnly: true
+        checked_at:
+          type: string
+          format: date-time
+          readOnly: true
+        submitted_by:
+          type: integer
+          readOnly: true
+          nullable: true
+        submitted_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        submission_comment:
+          type: string
+          readOnly: true
+        reviewed_by:
+          type: integer
+          readOnly: true
+          nullable: true
+        reviewed_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        reviewer_comment:
+          type: string
+          readOnly: true
+      required:
+      - checked_at
+      - content_id
+      - content_version
+      - id
+      - report
+      - reviewed_at
+      - reviewed_by
+      - reviewer_comment
+      - stale
+      - status
+      - submission_comment
+      - submitted_at
+      - submitted_by
+    ContentReviewStatusEnum:
+      enum:
+      - CHECKED
+      - PENDING_REVIEW
+      - APPROVED
+      - CHANGES_REQUESTED
+      type: string
+      description: |-
+        * `CHECKED` - Checked
+        * `PENDING_REVIEW` - Pending review
+        * `APPROVED` - Approved
+        * `CHANGES_REQUESTED` - Changes requested
+    PaginatedContentReviewList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ContentReview'
+    QualityFinding:
+      type: object
+      properties:
+        code:
+          type: string
+          pattern: ^[A-Z_]{1,40}$
+        status:
+          $ref: '#/components/schemas/QualityFindingStatusEnum'
+        field:
+          $ref: '#/components/schemas/QualityFindingFieldEnum'
+        reason:
+          type: string
+          maxLength: 300
+        recommendation:
+          type: string
+          maxLength: 300
+      required:
+      - code
+      - field
+      - reason
+      - recommendation
+      - status
+    QualityFindingStatusEnum:
+      enum:
+      - PASS
+      - WARNING
+      - BLOCKED
+      type: string
+      description: |-
+        * `PASS` - PASS
+        * `WARNING` - WARNING
+        * `BLOCKED` - BLOCKED
+    QualityFindingFieldEnum:
+      enum:
+      - copy
+      - category
+      - campaign_title
+      - subject
+      - content
+      - variants.EMAIL
+      - variants.EMAIL.subject
+      - variants.EMAIL.content
+      - variants.SMS
+      - variants.SMS.subject
+      - variants.SMS.content
+      - variants.WHATSAPP
+      - variants.WHATSAPP.subject
+      - variants.WHATSAPP.content
+      - variants.PUSH
+      - variants.PUSH.subject
+      - variants.PUSH.content
+      - variants.WEB
+      - variants.WEB.subject
+      - variants.WEB.content
+      type: string
+      description: |-
+        * `copy` - copy
+        * `category` - category
+        * `campaign_title` - campaign_title
+        * `subject` - subject
+        * `content` - content
+        * `variants.EMAIL` - variants.EMAIL
+        * `variants.EMAIL.subject` - variants.EMAIL.subject
+        * `variants.EMAIL.content` - variants.EMAIL.content
+        * `variants.SMS` - variants.SMS
+        * `variants.SMS.subject` - variants.SMS.subject
+        * `variants.SMS.content` - variants.SMS.content
+        * `variants.WHATSAPP` - variants.WHATSAPP
+        * `variants.WHATSAPP.subject` - variants.WHATSAPP.subject
+        * `variants.WHATSAPP.content` - variants.WHATSAPP.content
+        * `variants.PUSH` - variants.PUSH
+        * `variants.PUSH.subject` - variants.PUSH.subject
+        * `variants.PUSH.content` - variants.PUSH.content
+        * `variants.WEB` - variants.WEB
+        * `variants.WEB.subject` - variants.WEB.subject
+        * `variants.WEB.content` - variants.WEB.content
+    QualityReport:
+      type: object
+      properties:
+        language:
+          type: string
+          pattern: ^[a-z]{2}$
+        status:
+          $ref: '#/components/schemas/QualityFindingStatusEnum'
+        policy_fingerprint:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        findings:
+          type: array
+          items:
+            $ref: '#/components/schemas/QualityFinding'
+      required:
+      - findings
+      - language
+      - policy_fingerprint
+      - status
+    RequestChangesRequest:
+      type: object
+      properties:
+        comment:
+          type: string
+          minLength: 1
+          maxLength: 2000
+      required:
+      - comment
+    ReviewCommentRequest:
+      type: object
+      properties:
+        comment:
+          type: string
+          default: ''
+          maxLength: 2000
+    ReviewedTemplateInputRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        template_id:
+          type: integer
+          minimum: 1
+        channel_hint:
+          $ref: '#/components/schemas/ChannelHintEnum'
+        is_default:
+          type: boolean
+          default: false
+    ReviewedTemplateLink:
+      type: object
+      properties:
+        content_review_id:
+          type: integer
+        template_id:
+          type: integer
+        template_name:
+          type: string
+        language:
+          type: string
+        language_name:
+          type: string
+        is_default:
+          type: boolean
+      required:
+      - content_review_id
+      - is_default
+      - language
+      - language_name
+      - template_id
+      - template_name
+    ChannelHintEnum:
+      enum:
+      - ANY
+      - EMAIL
+      - SMS
+      - WHATSAPP
+      type: string
+      description: |-
+        * `ANY` - Any
+        * `EMAIL` - Email
+        * `SMS` - SMS
+        * `WHATSAPP` - WhatsApp
+    ActionEnum:
+      enum:
+      - content.quality_check
+      - content.review_submit
+      - content.review_approve
+      - content.review_reject
+      - content.review_template_link
+      type: string
+      description: |-
+        * `content.quality_check` - content.quality_check
+        * `content.review_submit` - content.review_submit
+        * `content.review_approve` - content.review_approve
+        * `content.review_reject` - content.review_reject
+        * `content.review_template_link` - content.review_template_link
+    DraftVariant:
+      type: object
+      properties:
+        channel:
+          $ref: '#/components/schemas/ChannelEnum'
+        subject:
+          type: string
+          nullable: true
+          maxLength: 200
+        content:
+          type: string
+          maxLength: 10000
+      required:
+      - channel
+      - content
+    KindEnum:
+      enum:
+      - DRAFT
+      - TRANSLATION
+      - PERSONALIZATION
+      - OPTIMIZATION
+      type: string
+      description: |-
+        * `DRAFT` - DRAFT
+        * `TRANSLATION` - TRANSLATION
+        * `PERSONALIZATION` - PERSONALIZATION
+        * `OPTIMIZATION` - OPTIMIZATION
+    MatchingReviewedTemplate:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+      required:
+      - id
+      - name
+    MessageTemplateDetail:
+      type: object
+      description: Full representation for GET /templates/{id}.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 200
+        category:
+          $ref: '#/components/schemas/CategoryEnum'
+        category_display:
+          type: string
+          readOnly: true
+        language:
+          type: string
+        language_code:
+          type: string
+          readOnly: true
+        language_name:
+          type: string
+          readOnly: true
+        channel_hint:
+          $ref: '#/components/schemas/ChannelHintEnum'
+        subject:
+          type: string
+          description: Required for EMAIL channel_hint.
+          maxLength: 200
+        content:
+          type: string
+          description: Template body. Use {{placeholder}} syntax. Max 5000 chars.
+          maxLength: 5000
+        is_active:
+          type: boolean
+        requires_content_review:
+          type: boolean
+          readOnly: true
+        placeholder_warnings:
+          type: array
+          items:
+            type: string
+          description: Return unknown placeholder names found in subject+content.
+          readOnly: true
+        created_by:
+          type: integer
+          nullable: true
+        created_by_name:
+          type: string
+          readOnly: true
+        updated_by:
+          type: integer
+          nullable: true
+        updated_by_name:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - category
+      - category_display
+      - content
+      - created_at
+      - created_by_name
+      - id
+      - language
+      - language_code
+      - language_name
+      - name
+      - placeholder_warnings
+      - requires_content_review
+      - updated_at
+      - updated_by_name
+    MessageTemplateDetailRequest:
+      type: object
+      description: Full representation for GET /templates/{id}.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        category:
+          $ref: '#/components/schemas/CategoryEnum'
+        language:
+          type: string
+          minLength: 1
+        channel_hint:
+          $ref: '#/components/schemas/ChannelHintEnum'
+        subject:
+          type: string
+          description: Required for EMAIL channel_hint.
+          maxLength: 200
+        content:
+          type: string
+          minLength: 1
+          description: Template body. Use {{placeholder}} syntax. Max 5000 chars.
+          maxLength: 5000
+        is_active:
+          type: boolean
+        created_by:
+          type: integer
+          nullable: true
+        updated_by:
+          type: integer
+          nullable: true
+      required:
+      - category
+      - content
+      - language
+      - name
+    MessageTemplateList:
+      type: object
+      description: Compact representation for GET /templates.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 200
+        category:
+          $ref: '#/components/schemas/CategoryEnum'
+        category_display:
+          type: string
+          readOnly: true
+        language:
+          type: string
+        language_code:
+          type: string
+          readOnly: true
+        language_name:
+          type: string
+          readOnly: true
+        channel_hint:
+          $ref: '#/components/schemas/ChannelHintEnum'
+        is_active:
+          type: boolean
+        requires_content_review:
+          type: boolean
+          readOnly: true
+        created_by_name:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - category
+      - category_display
+      - created_at
+      - created_by_name
+      - id
+      - language
+      - language_code
+      - language_name
+      - name
+      - requires_content_review
+      - updated_at
+    MessageTemplateWrite:
+      type: object
+      description: Create/update payload for a template.
+      properties:
+        name:
+          type: string
+          maxLength: 200
+        category:
+          $ref: '#/components/schemas/CategoryEnum'
+        language:
+          type: string
+          maxLength: 8
+        channel_hint:
+          allOf:
+          - $ref: '#/components/schemas/ChannelHintEnum'
+          default: ANY
+        subject:
+          type: string
+          default: ''
+          maxLength: 200
+        content:
+          type: string
+          maxLength: 5000
+        is_active:
+          type: boolean
+          default: true
+      required:
+      - category
+      - content
+      - language
+      - name
+    MessageTemplateWriteRequest:
+      type: object
+      description: Create/update payload for a template.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        category:
+          $ref: '#/components/schemas/CategoryEnum'
+        language:
+          type: string
+          minLength: 1
+          maxLength: 8
+        channel_hint:
+          allOf:
+          - $ref: '#/components/schemas/ChannelHintEnum'
+          default: ANY
+        subject:
+          type: string
+          default: ''
+          maxLength: 200
+        content:
+          type: string
+          minLength: 1
+          maxLength: 5000
+        is_active:
+          type: boolean
+          default: true
+      required:
+      - category
+      - content
+      - language
+      - name
+    PaginatedMatchingReviewedTemplateList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/MatchingReviewedTemplate'
+    PaginatedMessageTemplateListList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/MessageTemplateList'
+    PaginatedReviewAuditEventList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReviewAuditEvent'
+    PaginatedReviewCandidateList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReviewCandidate'
+    PatchedMessageTemplateWriteRequest:
+      type: object
+      description: Create/update payload for a template.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        category:
+          $ref: '#/components/schemas/CategoryEnum'
+        language:
+          type: string
+          minLength: 1
+          maxLength: 8
+        channel_hint:
+          allOf:
+          - $ref: '#/components/schemas/ChannelHintEnum'
+          default: ANY
+        subject:
+          type: string
+          default: ''
+          maxLength: 200
+        content:
+          type: string
+          minLength: 1
+          maxLength: 5000
+        is_active:
+          type: boolean
+          default: true
+    Preview:
+      type: object
+      description: Input for the preview action.
+      properties:
+        recipient_id:
+          type: integer
+          nullable: true
+        campaign_id:
+          type: integer
+          nullable: true
+        subject:
+          type: string
+          nullable: true
+        content:
+          type: string
+          nullable: true
+    PreviewRequest:
+      type: object
+      description: Input for the preview action.
+      properties:
+        recipient_id:
+          type: integer
+          nullable: true
+        campaign_id:
+          type: integer
+          nullable: true
+        subject:
+          type: string
+          nullable: true
+        content:
+          type: string
+          nullable: true
+    ReviewAuditEvent:
+      type: object
+      properties:
+        id:
+          type: integer
+        action:
+          $ref: '#/components/schemas/ActionEnum'
+        actor_id:
+          type: integer
+          nullable: true
+        review_id:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        template_id:
+          type: integer
+          nullable: true
+      required:
+      - action
+      - actor_id
+      - created_at
+      - id
+      - review_id
+    ReviewCandidate:
+      type: object
+      properties:
+        id:
+          type: integer
+        version:
+          type: integer
+        kind:
+          $ref: '#/components/schemas/KindEnum'
+        language:
+          type: string
+        campaign_title:
+          type: string
+        subject:
+          type: string
+        content:
+          type: string
+        variants:
+          type: array
+          items:
+            $ref: '#/components/schemas/DraftVariant'
+        stale:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        translation_review_status:
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/TranslationReviewStatusEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        translation_source_id:
+          type: integer
+          nullable: true
+        translation_id:
+          type: integer
+          nullable: true
+      required:
+      - campaign_title
+      - content
+      - created_at
+      - id
+      - kind
+      - language
+      - stale
+      - subject
+      - translation_id
+      - translation_review_status
+      - translation_source_id
+      - variants
+      - version
+    TranslationReviewStatusEnum:
+      enum:
+      - pending
+      - approved
+      - rejected
+      type: string
+      description: |-
+        * `pending` - Pending review
+        * `approved` - Approved
+        * `rejected` - Rejected
   securitySchemes:
     jwtAuth:
       type: http
