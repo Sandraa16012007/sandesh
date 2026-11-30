@@ -2,6 +2,8 @@
 
 FastAPI-powered AI Content Generation & Multilingual Communication Engine (Milestone 2).
 
+Day 3 adds service-token-authenticated `POST /v1/translate` backed by offline IndicTrans2 CPU inference. See the [local translation guide](../docs/ai-service.md#local-translation-backend) for model provisioning, the mock provider, and verification.
+
 ## Features
 - **FastAPI + Pydantic v2**: High-performance asynchronous API with OpenAPI interactive documentation.
 - **Provider Adapters**:

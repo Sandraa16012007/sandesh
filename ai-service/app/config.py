@@ -2,7 +2,7 @@
 Configuration settings for SANDESH AI Service.
 Loads configuration from environment variables or .env file.
 """
-from typing import Optional
+from typing import Literal, Optional
 from functools import lru_cache
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -22,6 +22,11 @@ class Settings(BaseSettings):
 
     # AI Provider settings: "gemini" or "mock"
     AI_PROVIDER: str = "mock"
+
+    AI_TRANSLATION_PROVIDER: Literal["indictrans2", "mock"] = "indictrans2"
+    AI_TRANSLATION_CONCURRENCY: int = Field(1, ge=1, le=1)
+    AI_TRANSLATION_EN_INDIC_REVISION: str = "main"
+    AI_TRANSLATION_INDIC_EN_REVISION: str = "main"
 
     # Gemini settings
     GEMINI_API_KEY: Optional[str] = None

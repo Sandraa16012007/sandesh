@@ -29,6 +29,14 @@ campaign_generated_content_detail = CampaignViewSet.as_view(
     {"get": "retrieve_generated_content", "patch": "revise_generated_content"}
 )
 campaign_regenerate = CampaignViewSet.as_view({"post": "regenerate"})
+campaign_translations = CampaignViewSet.as_view({
+    "get": "list_draft_translations", "post": "translate_generated_content",
+})
+campaign_translation = CampaignViewSet.as_view({
+    "get": "retrieve_draft_translation", "patch": "review_draft_translation",
+})
+campaign_translation_revision = CampaignViewSet.as_view({"post": "revise_draft_translation"})
+campaign_translation_job = CampaignViewSet.as_view({"get": "draft_translation_job"})
 campaign_history = CampaignViewSet.as_view({"get": "history"})
 campaign_preview = CampaignViewSet.as_view({"post": "preview"})
 campaign_templates = CampaignViewSet.as_view({"get": "templates", "post": "link_template"})
@@ -59,6 +67,31 @@ urlpatterns = [
         "/<int:pk>/generated-content/<int:content_id>/regenerate",
         campaign_regenerate,
         name="campaign-regenerate",
+    ),
+    path(
+        "/<int:pk>/generated-content/<int:content_id>/translations",
+        campaign_translations,
+        name="campaign-translations",
+    ),
+    path(
+        "/<int:pk>/generated-content/<int:content_id>/translations/<int:translation_id>",
+        campaign_translation,
+        name="campaign-translation",
+    ),
+    path(
+        "/<int:pk>/generated-content/<int:content_id>/translations/<int:translation_id>/revisions",
+        campaign_translation_revision,
+        name="campaign-translation-revision",
+    ),
+    path(
+        "/<int:pk>/generated-content/<int:content_id>/translations/jobs",
+        campaign_translation_job,
+        name="campaign-translation-latest-job",
+    ),
+    path(
+        "/<int:pk>/generated-content/<int:content_id>/translations/jobs/<int:job_id>",
+        campaign_translation_job,
+        name="campaign-translation-job",
     ),
     path("/<int:pk>/history", campaign_history, name="campaign-history"),
     path("/<int:pk>/templates", campaign_templates, name="campaign-templates"),

@@ -131,6 +131,16 @@ SANDESH integrates an isolated generative AI microservice (`ai-service`) with th
   - The **Generate with AI** tab uses the studio's saved drafts, version history, and editor for that campaign.
   - The tab also provides tone selection, multi-channel selection, and **Shorten** and **Expand** actions.
 
+## Local Translation (Milestone 2, Day 3 Phase 1)
+
+The AI service translates with AI4Bharat IndicTrans2 on CPU. The campaign API translates saved English draft titles, subjects, bodies, and channel variants into Hindi, Malayalam, Bengali, and Marathi. It stores successful results against the source version for human review, reuses those results on retry, and flags them when the draft changes. Translation runs independently of the Gemini generation provider.
+
+Apply the campaign migrations and provision the two gated model snapshots once per Docker cache volume. For setup, offline verification, and limits, see the [AI service translation guide](docs/ai-service.md#local-translation-backend). For the API contract, see [Draft translations](docs/api/campaigns.md#draft-translations).
+
+Day 3 Phase 2 adds the **Translations** tab to AI Content Studio. Select an English source version, translate into several languages, and compare or revise the primary and channel copy. Campaign managers can accept a revision or request changes with reviewer notes. See the [Studio setup and sample review](docs/ai-service.md#translation-studio-setup-and-sample-review) for a complete walkthrough.
+
+Translation runs as durable background jobs through the dedicated `translation-worker` Compose service. Apply campaign migration `0006_translation_jobs` and recreate the AI service to switch off auto-reload. The Studio resumes job progress after refresh. See [translation operations](docs/ai-service.md#translation-operations).
+
 ---
 
 ## Authentication & Accounts Module (PRD Section 4.5, 8.2, 9.2, 10.3, 12.1)

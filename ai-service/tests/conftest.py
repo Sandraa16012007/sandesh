@@ -17,6 +17,7 @@ def override_settings():
     test_settings = Settings(
         AI_SERVICE_TOKEN=TEST_TOKEN,
         AI_PROVIDER="mock",
+        AI_TRANSLATION_PROVIDER="mock",
         GEMINI_API_KEY="",
         GEMINI_MODEL="gemini-2.5-flash",
         REDIS_URL="",

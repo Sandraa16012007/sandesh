@@ -27,7 +27,11 @@ def is_missing_draft_storage(exc):
 
 
 def get_generated_content(campaign, content_id):
-    return get_object_or_404(campaign.generated_content.select_related("generation_request"), pk=content_id)
+    return get_object_or_404(
+        campaign.generated_content.select_related("generation_request"),
+        pk=content_id,
+        translation_source__isnull=True,
+    )
 
 
 @transaction.atomic

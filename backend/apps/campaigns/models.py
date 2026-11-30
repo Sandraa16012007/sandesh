@@ -302,6 +302,7 @@ class GenerationRequest(models.Model):
         GENERATE = "generate", "Generate"
         REGENERATE = "regenerate", "Regenerate"
         REVISE = "revise", "Manual revision"
+        TRANSLATE = "translate", "Translation"
 
     campaign = models.ForeignKey(Campaign, on_delete=models.CASCADE, related_name="generation_requests")
     author = models.ForeignKey(
@@ -328,6 +329,11 @@ class GeneratedContent(models.Model):
     class Status(models.TextChoices):
         DRAFT = "DRAFT", "Draft"
 
+    class ReviewStatus(models.TextChoices):
+        PENDING = "pending", "Pending review"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+
     campaign = models.ForeignKey(Campaign, on_delete=models.CASCADE, related_name="generated_content")
     generation_request = models.OneToOneField(
         GenerationRequest, on_delete=models.CASCADE, related_name="result"
@@ -339,6 +345,55 @@ class GeneratedContent(models.Model):
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
     payload = models.JSONField()
     created_at = models.DateTimeField(auto_now_add=True)
+    translation_source = models.ForeignKey(
+        "self", on_delete=models.CASCADE, null=True, blank=True, related_name="translations",
+    )
+    source_version = models.PositiveIntegerField(null=True, blank=True)
+    source_hash = models.CharField(max_length=64, blank=True, default="")
+    language = models.CharField(max_length=2, blank=True, default="")
+    translation_profile = models.CharField(max_length=64, blank=True, default="")
+    review_status = models.CharField(max_length=8, choices=ReviewStatus.choices, blank=True, default="")
+    review_notes = models.TextField(blank=True, default="")
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="reviewed_translations",
+    )
 
     class Meta:
         ordering = ["-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["translation_source", "source_version", "source_hash", "language", "translation_profile"],
+                name="uniq_source_translation_language",
+                condition=models.Q(parent__isnull=True),
+            ),
+        ]
+
+
+class TranslationJob(models.Model):
+    class Status(models.TextChoices):
+        QUEUED = "queued", "Queued"
+        RUNNING = "running", "Running"
+        COMPLETED = "completed", "Completed"
+        FAILED = "failed", "Failed"
+
+    source = models.ForeignKey(GeneratedContent, on_delete=models.CASCADE, related_name="translation_jobs")
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True)
+    request_key = models.CharField(max_length=64)
+    source_version = models.PositiveIntegerField()
+    source_hash = models.CharField(max_length=64)
+    provider = models.CharField(max_length=20)
+    model_revision = models.CharField(max_length=40)
+    status = models.CharField(max_length=9, choices=Status.choices, default=Status.QUEUED, db_index=True)
+    targets = models.JSONField()
+    results = models.JSONField(default=dict)
+    lease_token = models.UUIDField(null=True, editable=False)
+    lease_until = models.DateTimeField(null=True, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["source", "request_key"], name="uniq_translation_job_request"),
+        ]

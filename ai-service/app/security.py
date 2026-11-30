@@ -40,7 +40,7 @@ async def verify_service_token(
         )
 
     # Constant-time comparison to prevent timing attacks
-    if not secrets.compare_digest(provided_token, expected_token):
+    if not secrets.compare_digest(provided_token.encode("utf-8"), expected_token.encode("utf-8")):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid service authentication token.",

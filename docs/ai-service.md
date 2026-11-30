@@ -2,6 +2,155 @@
 
 This document provides a comprehensive operational and architectural reference for the SANDESH **AI Service** (`ai-service`), introduced in **Milestone 2, Day 1 — Phase 1: AI Infrastructure**.
 
+## Local translation backend
+
+Day 3 Phase 1 uses the [En→Indic distilled 200M model](https://huggingface.co/ai4bharat/indictrans2-en-indic-dist-200M) and the [Indic→En distilled 200M model](https://huggingface.co/ai4bharat/indictrans2-indic-en-dist-200M) on CPU. The FastAPI endpoint accepts English (`en`), Hindi (`hi`), Malayalam (`ml`), Bengali (`bn`), and Marathi (`mr`). For different Indic source and target languages it translates through English. Same-language requests return the original text.
+
+### Docker setup and verification
+
+1. Build with `docker compose build ai-service`. The image installs pinned CPU dependencies from `ai-service/requirements-translation.txt`. Only the provisioning command downloads model files.
+2. Sign in to Hugging Face, accept the access terms on both model pages, and export a read-capable `HF_TOKEN` to your shell. Run the one-off provisioning command below. It prints the resolved snapshot paths, whose final components are the revision SHAs.
+3. Optionally set `AI_TRANSLATION_EN_INDIC_REVISION` and `AI_TRANSLATION_INDIC_EN_REVISION` to those SHAs in `.env`. By default, the service uses the locally cached `main` references and reports the resolved revisions.
+4. Set `AI_TRANSLATION_PROVIDER=indictrans2` in `.env` and run the offline verification command. Apply migrations with `docker compose exec backend python manage.py migrate` once the backend is running. Recreate the AI and backend containers after changing their environment.
+
+```sh
+docker compose run --rm --no-deps -e HF_TOKEN -e HF_HUB_OFFLINE=0 ai-service python -m app.translation_setup download
+docker compose run --rm --no-deps ai-service python -m app.translation_setup verify
+docker compose run --rm --no-deps ai-service python -m pytest -q
+```
+
+The Compose volume `translation_models` persists the checkpoints across container rebuilds. Provision only trusted AI4Bharat snapshots because the Hugging Face models ship custom model and tokenizer code. Runtime model loading is cache-only, including outside Docker. The first request for a direction loads its model into RAM. Use a Linux container for the IndicTransToolkit runtime. The persistent AI service runs one Uvicorn process and allows only one inference request at a time. Saturated requests return HTTP 503 with `Retry-After: 5`.
+
+For development without checkpoints, set `AI_TRANSLATION_PROVIDER=mock` in the shared `.env` and recreate both services. The mock tags translatable phrases with the target model language code. Tests select the mock independently of the generation provider and require no model weights. Campaigns persist mock results with their provider and model identified in the response. Switching providers uses a separate set of cached translations.
+
+### Service contract and limitations
+
+Call `POST /v1/translate` with the internal `X-Service-Token` or Bearer token.
+
+```json
+{
+  "source_language": "en",
+  "target_languages": ["hi", "ml", "bn", "mr"],
+  "texts": {
+    "subject": "Public notice",
+    "content": "Hello {{recipient_name}}. Visit https://example.org for details."
+  }
+}
+```
+
+- The service returns HTTP 200 with `source_language` and ordered `results`. Each successful result has `language`, `status: "ok"`, `texts`, `provider`, and `models` containing model IDs and resolved revisions. Errors have `status: "error"` and a code of `model_unavailable`, `text_too_long`, or `translation_failed`. Authentication and request validation use HTTP 401 and 422 respectively.
+- Supply up to 13 plain-text fields, each up to 10,000 characters, with up to 62,000 characters in total. The service requires a source language and validates Unicode, including rejecting malformed code points and bidi override controls. A model input span over 256 tokens or a translation that reaches the generation limit fails that language. Shorten long sentences to retry.
+- Sentence batches preserve line breaks, template placeholders, HTTP(S) and `www.` links, email addresses, common numeric literals and identifiers, and basic markup tokens. Literal spans go around the model, which can reduce grammatical context. Markup token preservation provides no rich-text parsing or sanitization.
+- Human review should check names, meaning, punctuation, channel lengths, and language quality, especially for pivot translations. Django reviews translated drafts independently of the existing campaign approval workflow. A translated draft is not yet an active message template or a delivery instruction.
+
+## Translation Studio setup and sample review
+
+Use Docker Desktop with Linux containers, Node.js, and npm. Run the commands below from the repository root in PowerShell unless otherwise noted.
+
+### 1. Configure the environment
+
+Keep your existing root `.env`. If it does not exist, create it.
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Set the following values in the root `.env`. Keep your existing internal service token if you already configured one.
+
+```dotenv
+AI_PROVIDER=mock
+AI_SERVICE_URL=http://ai-service:8001
+AI_SERVICE_TOKEN=sandesh-ai-service-token-dev-secret
+AI_TRANSLATION_PROVIDER=indictrans2
+AI_TRANSLATION_CONCURRENCY=1
+AI_TRANSLATION_LANGUAGE_TIMEOUT_SECONDS=300
+```
+
+`AI_PROVIDER=mock` lets you generate the English test draft without an external API. It is independent of the translation provider. To test the Studio without Hugging Face access, set `AI_TRANSLATION_PROVIDER=mock` instead and skip model provisioning. The Studio labels those results **Mock translation**.
+
+### 2. Provision IndicTrans2 for the real-model test
+
+Sign in to Hugging Face and request access to both [English→Indic 200M](https://huggingface.co/ai4bharat/indictrans2-en-indic-dist-200M) and [Indic→English 200M](https://huggingface.co/ai4bharat/indictrans2-indic-en-dist-200M). Once access is granted, create a token with read access to both gated repositories. [Hugging Face token settings](https://huggingface.co/settings/tokens)
+
+```powershell
+docker compose build ai-service
+$env:HF_TOKEN = ([pscredential]::new('hf', (Read-Host 'Hugging Face read token' -AsSecureString))).GetNetworkCredential().Password
+docker compose run --rm --no-deps -e HF_TOKEN -e HF_HUB_OFFLINE=0 ai-service python -m app.translation_setup download
+Remove-Item Env:HF_TOKEN
+docker compose run --rm --no-deps ai-service python -m app.translation_setup verify
+```
+
+The checkpoints persist in the `translation_models` volume. The offline check prints results for all supported languages. An HTTP 401 or 403 during provisioning means the token lacks access to at least one repository. A `model_unavailable` result in the offline check means the local checkpoint could not be loaded. The frontend does not need a Hugging Face token.
+
+### 3. Start the services and migrate
+
+```powershell
+docker compose up -d --build --wait
+docker compose exec backend python manage.py migrate
+docker compose exec backend python manage.py showmigrations campaigns
+```
+
+Confirm that campaign migrations `0004`, `0005`, and `0006_translation_jobs` are marked `[X]`. On a fresh database, create the initial administrator. The command prompts for a password.
+
+```powershell
+docker compose exec backend python manage.py seed_masters
+docker compose exec backend python manage.py create_initial_admin --email admin@example.test --full-name "Studio Administrator"
+```
+
+When you change the translation provider, recreate the services so they both read the same setting.
+
+```powershell
+docker compose up -d --force-recreate backend ai-service worker translation-worker
+```
+
+### 4. Start the frontend
+
+Open another PowerShell window at the repository root.
+
+```powershell
+Set-Location frontend
+npm.cmd ci
+npm.cmd run dev
+```
+
+If your backend runs on another port, set `BACKEND_INTERNAL_URL` in `frontend/.env.local` before starting Next.js. The default is `http://localhost:8000`.
+
+### 5. Test translation and review
+
+1. Sign in at [AI Content Studio](http://localhost:3000/ai-studio) as an administrator or campaign manager. Use an existing draft campaign or create one. In **Content**, select the campaign and generate a saved English draft with the mock generation provider. You can then edit it to use the sample below.
+2. Open **Translations**, select the English source version, check Hindi, Malayalam, Bengali, and Marathi, and select **Translate**. English appears in the original column. Compare the subject and message, and switch **Preview channel** to inspect channel copy.
+3. For a result, enter reviewer notes and click **Needs Changes**. Click **Edit translation**, revise the subject or message while keeping the source placeholders, and click **Save revision**. The new version returns to **Pending review**. Under **Translation versions**, the earlier version retains its decision and notes.
+4. Select the new version, enter any final notes, and click **Accept**. Refresh on the Translations tab. Select the same source and translation version in history if needed. Confirm **Accepted**, the notes, and the edited copy are still present.
+5. In **Content**, save a new revision of the linked English draft. Return to **Translations** and select the previous English version. Its translations display a stale warning and remain readable. Select the current English version to translate it.
+
+Example source and illustrative Hindi copy for review
+
+| Field | English | Hindi |
+| --- | --- | --- |
+| Subject | Library hours update | पुस्तकालय के समय में बदलाव |
+| Message | Hello {{recipient_name}}. The library opens at 10:00. Details at https://example.org/library. | नमस्कार {{recipient_name}}। पुस्तकालय 10:00 बजे खुलता है। विवरण https://example.org/library पर देखें। |
+
+An owner with `campaigns.create` can translate and revise their own draft. A reviewer needs `campaigns.manage` to save a decision. Accepted translations stay linked to the English version they were reviewed against.
+
+### Translation operations
+
+The original affected four-language draft took about 454 seconds in the local benchmark. Splitting seven fields into 40 spans took about 1 ms, while loading the English→Indic checkpoint took about 11 seconds. The first language alone took about 155 seconds. A client-side timeout could therefore leave FastAPI holding its only inference slot. Translation now runs outside the browser request. The adapter translates identical spans once per language and prevents repeated four-token generation loops while retaining the output-length guard.
+
+On the same draft, the real-model job submitted in 3.2 seconds and saved all four languages in 181.8 seconds. Bengali took 73.0 seconds including a single 24.5-second cold load. The warm Hindi, Malayalam, and Marathi steps took 31.2, 35.2, and 26.6 seconds. Batch preprocessing took 4–125 ms and inference took 3.2–21.7 seconds. Resubmitting the same language set reused all four saved records.
+
+For an existing installation with provisioned checkpoints, keep the model volume and update the root `.env` to use `AI_TRANSLATION_LANGUAGE_TIMEOUT_SECONDS=300` in place of `AI_TRANSLATION_TIMEOUT_SECONDS`. Valid values range from 1 to 600 seconds per language. Normally keep `AI_TRANSLATION_PROVIDER=indictrans2` and `AI_TRANSLATION_CONCURRENCY=1`. Keep the same model provider and revision settings across Django, Celery, and FastAPI. Pin `AI_TRANSLATION_EN_INDIC_REVISION` to the 40-character cached snapshot SHA if jobs should be admitted while FastAPI is temporarily unavailable. With the default alias, Django resolves the SHA through the internal translation profile endpoint before admitting a new job.
+
+```powershell
+docker compose up -d --build --wait ai-service backend worker translation-worker
+docker compose exec backend python manage.py showmigrations campaigns
+docker compose logs -f ai-service translation-worker worker
+```
+
+- The Django POST creates or reuses a PostgreSQL job. Celery Beat in `translation-worker` schedules a small dispatcher on the existing `celery` queue every five seconds. The dispatcher places one leased language step on the `translation` queue. Start both workers and run exactly one beat scheduler. The dedicated worker uses concurrency 1 and prefetch 1. The database admits at most 50 active jobs.
+- FastAPI checks the language budget during decoding and between batches. The worker allows 30 additional seconds for the HTTP response. It retries a confirmed 503 busy response at most twice (after 5 then 10 seconds). It records timeouts as failed languages, since the remote call may already have run. Expired reservations recover automatically. If a worker died after starting a language, the job records that language as interrupted and proceeds with any remaining work. Retry failed languages explicitly from the Studio to rerun them.
+- Logs show model revision, checkpoint load time, span count, preprocessing, inference, postprocessing, and language duration. They omit campaign text and credentials. HTTP health checks report process availability. Model readiness can be checked with the offline verification command.
+- In the Studio, select four targets and observe **Queued** and **Running**. Refresh while a language runs and confirm the same job resumes in the UI. The saved languages become available while others run. Resubmit the same language set and source to confirm reuse. To see process recovery in a disposable environment, stop the translation worker while a language is running, restart it, and allow the lease to expire. Completed languages remain saved.
+
 ---
 
 ## 1. Architectural Overview

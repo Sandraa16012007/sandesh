@@ -270,4 +270,18 @@ SPECTACULAR_SETTINGS = {
 AI_SERVICE_URL = config("AI_SERVICE_URL", default="http://ai-service:8001")
 AI_SERVICE_TOKEN = config("AI_SERVICE_TOKEN", default="sandesh-ai-service-token-dev-secret")
 AI_SERVICE_TIMEOUT_SECONDS = config("AI_SERVICE_TIMEOUT_SECONDS", default=60.0, cast=float)
+AI_TRANSLATION_LANGUAGE_TIMEOUT_SECONDS = min(600, max(1, config(
+    "AI_TRANSLATION_LANGUAGE_TIMEOUT_SECONDS", default=300, cast=int,
+)))
+AI_TRANSLATION_PROVIDER = config("AI_TRANSLATION_PROVIDER", default="indictrans2")
+AI_TRANSLATION_EN_INDIC_REVISION = config("AI_TRANSLATION_EN_INDIC_REVISION", default="main")
+
+CELERY_TASK_ROUTES = {"campaigns.translate_job_step": {"queue": "translation"}}
+CELERY_BEAT_SCHEDULE = {
+    "dispatch-translation-step": {
+        "task": "campaigns.dispatch_translation_step",
+        "schedule": 5.0,
+        "options": {"expires": 10},
+    },
+}
 

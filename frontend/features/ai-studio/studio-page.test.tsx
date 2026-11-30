@@ -12,7 +12,7 @@ import { clearAuth, setAuthTokens } from "@/features/auth/authSlice";
 import { store } from "@/lib/store";
 import { CampaignAiPanel } from "@/features/campaigns/components/campaign-ai-panel";
 import { router } from "@/test/setup";
-import type { GeneratedDraft } from "@/types/ai-studio";
+import type { CampaignTranslation, GeneratedDraft, TranslationJob } from "@/types/ai-studio";
 import type { Campaign } from "@/types/campaigns";
 import drafts from "./fixtures/generated-content.json";
 import { AiStudioPage } from "./studio-page";
@@ -60,14 +60,22 @@ function mockApi({
   saved = [original],
   current = campaign as Partial<Campaign>,
   mutation,
+  translation,
 }: {
   saved?: GeneratedDraft[];
   current?: Partial<Campaign>;
   mutation?: (config: AxiosRequestConfig) => AxiosResponse | Promise<AxiosResponse>;
+  translation?: (config: AxiosRequestConfig) => AxiosResponse | Promise<AxiosResponse>;
 } = {}) {
   let versions = [...saved];
   const request = vi.spyOn(apiClient, "request");
   request.mockImplementation(async (config) => {
+    if (config.url?.includes("/translations")) {
+      if (translation) return translation(config);
+      if (config.url.includes("/jobs")) return response({ job: null });
+      if (!config.method) return response({ results: [], count: 0, next: null, previous: null });
+      throw new Error(`Unexpected translation write to ${config.url}`);
+    }
     if (config.method === "POST" || config.method === "PATCH") {
       const result = await mutation?.(config);
       if (!result) throw new Error(`Unexpected write to ${config.url}`);
@@ -128,7 +136,7 @@ describe("AI Content Studio", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it("selects a campaign, loads saved content, and opens placeholder tabs without AI", async () => {
+  it("selects a campaign, loads saved content, and opens other tabs without AI writes", async () => {
     window.history.replaceState(null, "", "/ai-studio");
     const request = mockApi();
     const view = render(studio());
@@ -147,6 +155,146 @@ describe("AI Content Studio", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Quality & Review" }));
     expect(screen.getByRole("tabpanel", { name: "Quality & Review" })).toBeVisible();
     expect(writes(request)).toEqual([]);
+  });
+
+  it("translates selected languages, retains partial results, and saves Unicode revisions and reviews across reload", async () => {
+    const translationsUrl = `/campaigns/7/generated-content/${original.id}/translations`;
+    let records: CampaignTranslation[] = [];
+    const first: CampaignTranslation = {
+      ...original,
+      id: 201,
+      subject: "पुस्तकालय की सूचना",
+      content: "नमस्कार {{recipient_name}}।",
+      language: "hi",
+      operation: "translate",
+      provider: "indictrans2",
+      model: "ai4bharat/indictrans2-en-indic-dist-200M",
+      translation_source_id: original.id,
+      source_version: original.version,
+      source_hash: "a".repeat(64),
+      review_status: "pending",
+      reviewed_at: null,
+      reviewed_by_id: null,
+      review_notes: "",
+      is_latest: true,
+      stale: false,
+    };
+    let job: TranslationJob | null = null;
+    const requests = mockApi({
+      async translation(config) {
+        if (config.url?.includes("/jobs")) return response({ job });
+        if (!config.method) return response({ results: records, count: records.length, next: null, previous: null });
+        if (config.url === translationsUrl) {
+          job = {
+            id: 16, source_id: original.id, source_version: original.version, status: "running", targets: ["hi", "ml"],
+            results: [{ language: "hi", status: "running" }, { language: "ml", status: "queued" }],
+          };
+          return response(job, 202);
+        }
+        if (config.url === `${translationsUrl}/201/revisions`) {
+          const next: CampaignTranslation = {
+            ...first, ...config.data, id: 202, parent_id: first.id, version: 2, operation: "revise",
+          };
+          records = [next, { ...records[0], is_latest: false }];
+          return response(next, 201);
+        }
+        const id = Number(config.url?.split("/").at(-1));
+        records = records.map((record) => record.id === id
+          ? { ...record, ...config.data, reviewed_at: "2026-05-01T12:00:00Z", reviewed_by_id: 1 }
+          : record);
+        return response(records.find((record) => record.id === id));
+      },
+    });
+    store.dispatch(setAuthTokens({
+      accessToken: "translation-test",
+      user: { ...profile, role: "CAMPAIGN_MANAGER", permissions: ["campaigns.view", "campaigns.manage"] },
+    }));
+    let view = render(studio());
+    fireEvent.click(screen.getByRole("tab", { name: "Translations" }));
+    let panel = within(screen.getByRole("tabpanel", { name: "Translations" }));
+    expect(await panel.findByText(original.subject)).toBeVisible();
+    fireEvent.click(panel.getByRole("checkbox", { name: "Hindi" }));
+    fireEvent.click(panel.getByRole("checkbox", { name: "Malayalam" }));
+    fireEvent.click(panel.getByRole("button", { name: "Translate" }));
+    expect(await panel.findByText(/first language may also need to load the model/)).toBeVisible();
+    expect(window.location.search).toContain("job=16");
+    expect(writes(requests)).toEqual([expect.objectContaining({
+      url: translationsUrl, data: { target_languages: ["hi", "ml"] },
+    })]);
+    view.unmount();
+    act(() => { store.dispatch(aiStudioApi.util.resetApiState()); });
+    view = render(studio());
+    panel = within(screen.getByRole("tabpanel", { name: "Translations" }));
+    expect(await panel.findByText("Hindi · Running")).toBeVisible();
+    records = [first];
+    job = {
+      ...job!, status: "completed", results: [
+        { language: "hi", status: "ok", cached: false, translation_id: first.id },
+        { language: "ml", status: "error", code: "model_unavailable" },
+      ],
+    };
+    expect(await panel.findByText(first.subject, {}, { timeout: 7000 })).toHaveAttribute("dir", "auto");
+    expect(panel.getByText(first.content).closest("[lang]")).toHaveAttribute("lang", "hi");
+    expect(panel.getByText(/local model could not be loaded/)).toBeVisible();
+    expect(panel.getByRole("button", { name: "Retry failed languages" })).toBeVisible();
+
+    const notes = await panel.findByRole("textbox", { name: "Reviewer notes (optional)" });
+    fireEvent.change(notes, { target: { value: "Use a shorter message." } });
+    fireEvent.click(panel.getByRole("button", { name: "Needs Changes" }));
+    await waitFor(() => expect(panel.getByText("Needs changes", { exact: true })).toBeVisible());
+
+    fireEvent.click(await panel.findByRole("button", { name: "Edit translation" }));
+    const updated = "नमस्कार {{recipient_name}}। पुस्तकालय खुला है।";
+    fireEvent.change(panel.getByRole("textbox", { name: "Message" }), { target: { value: updated } });
+    fireEvent.click(panel.getByRole("button", { name: "Save revision" }));
+    expect(await panel.findByText(updated, { selector: "dd" })).toBeVisible();
+    expect(writes(requests)).toContainEqual(expect.objectContaining({
+      url: `${translationsUrl}/201/revisions`, method: "POST", data: { content: updated },
+    }));
+    await waitFor(() => expect(panel.getByRole("button", { name: "Accept" })).toBeEnabled());
+    fireEvent.change(panel.getByRole("textbox", { name: "Reviewer notes (optional)" }), { target: { value: "Ready to use." } });
+    fireEvent.click(panel.getByRole("button", { name: "Accept" }));
+    expect(await panel.findByText("Accepted", { exact: true })).toBeVisible();
+
+    view.unmount();
+    act(() => { store.dispatch(aiStudioApi.util.resetApiState()); });
+    render(studio());
+    const restored = within(screen.getByRole("tabpanel", { name: "Translations" }));
+    expect(await restored.findByText(updated)).toBeVisible();
+    expect(restored.getByText("Accepted", { exact: true })).toBeVisible();
+    expect(restored.getByRole("textbox", { name: "Reviewer notes (optional)" })).toHaveValue("Ready to use.");
+    fireEvent.change(restored.getByLabelText("Translation versions"), { target: { value: "201" } });
+    expect(restored.getByText("Previous translation revision")).toBeVisible();
+    expect(restored.getByText("Use a shorter message.")).toBeVisible();
+    expect(restored.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument();
+    fireEvent.change(restored.getByLabelText("Translation versions"), { target: { value: "202" } });
+    act(() => { store.dispatch(setAuthTokens({ accessToken: "owner-test", user: profile })); });
+    expect(restored.getByRole("button", { name: "Edit translation" })).toBeVisible();
+    expect(restored.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument();
+    expect(restored.getByText("Ready to use.")).toBeVisible();
+  }, 15000);
+
+  it("shows stale translations in an older English draft without translation or review writes", async () => {
+    const stale = {
+      ...original, id: 201, subject: "പഴയ വിവർത്തനം", language: "ml", source_version: original.version,
+      review_status: "pending", review_notes: "", is_latest: true, stale: true,
+    };
+    const requests = mockApi({
+      saved: [revision, original],
+      translation: (config) => config.url?.includes("/jobs") ? response({ job: null }) : response({
+        results: config.url?.includes(`/${original.id}/translations`) ? [stale] : [], count: 1, next: null, previous: null,
+      }),
+    });
+    render(studio());
+    fireEvent.click(screen.getByRole("tab", { name: "Translations" }));
+    const panel = within(screen.getByRole("tabpanel", { name: "Translations" }));
+    fireEvent.change(await panel.findByLabelText("English source draft"), { target: { value: original.id } });
+    expect(await panel.findByText(stale.subject)).toBeVisible();
+    expect(panel.getByText("Stale translation", { exact: true })).toBeVisible();
+    expect(panel.getByRole("button", { name: "Translate" })).toBeDisabled();
+    expect(panel.queryByRole("button", { name: "Edit translation" })).not.toBeInTheDocument();
+    expect(panel.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument();
+    expect(writes(requests)).toEqual([]);
   });
 
   it("generates only on request, saves the correct options, and copies channel content", async () => {

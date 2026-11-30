@@ -12,6 +12,7 @@ from app.config import get_settings
 from app.limiter import get_rate_limiter
 from app.routers.generate import router as generate_router
 from app.routers.health import router as health_router
+from app.routers.translate import router as translate_router
 
 logging.basicConfig(
     level=logging.INFO,
@@ -61,6 +62,7 @@ app.add_middleware(
 # Mount Routers
 app.include_router(health_router)
 app.include_router(generate_router)
+app.include_router(translate_router)
 
 
 @app.exception_handler(Exception)

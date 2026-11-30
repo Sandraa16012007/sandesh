@@ -11,6 +11,7 @@ entry (see apps.campaigns.services).
 from __future__ import annotations
 
 from django.db.models import Q
+from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
@@ -49,6 +50,16 @@ from .services import (
     unlink_template,
     update_campaign,
 )
+from .translation_serializers import (
+    CampaignTranslationRequestSerializer,
+    CampaignTranslationSerializer,
+    TranslationJobSerializer,
+    TranslationJobStatusSerializer,
+    TranslationRevisionSerializer,
+    TranslationReviewSerializer,
+)
+from .translation_jobs import ACTIVE, enqueue_translation
+from .translations import resolve_translation_profile, review_translation, revise_translation, source_state
 
 IDEMPOTENCY_HEADER = OpenApiParameter(
     "Idempotency-Key", str, OpenApiParameter.HEADER,
@@ -85,11 +96,14 @@ class CampaignViewSet(viewsets.GenericViewSet):
             "link_template",
             "set_default_template",
             "unlink_template",
+            "review_draft_translation",
         }:
             return [HasCampaignsManage(), CanApproveCampaign()]
         if self.action in {"create"}:
             return [HasCampaignsCreate()]
-        if self.action in {"generate", "revise_generated_content", "regenerate"}:
+        if self.action in {
+            "generate", "revise_generated_content", "regenerate", "translate_generated_content", "revise_draft_translation",
+        }:
             return [CanManageCampaign()]
         if self.action in {"update", "partial_update", "destroy"}:
             return [HasCampaignsCreate(), CanManageCampaign()]
@@ -467,13 +481,91 @@ class CampaignViewSet(viewsets.GenericViewSet):
     )
     def generated_content(self, request, pk=None):
         campaign = self.get_object()
-        versions = campaign.generated_content.select_related("generation_request")
+        versions = campaign.generated_content.filter(translation_source__isnull=True).select_related("generation_request")
         page = self.paginate_queryset(versions)
         return self.get_paginated_response(GeneratedContentSerializer(page, many=True).data)
 
     @extend_schema(summary="Retrieve a saved campaign draft version", responses={200: GeneratedContentSerializer})
     def retrieve_generated_content(self, request, pk=None, content_id=None):
         return Response(GeneratedContentSerializer(get_generated_content(self.get_object(), content_id)).data)
+
+    @extend_schema(
+        summary="Translate a saved English draft",
+        request=CampaignTranslationRequestSerializer,
+        responses={202: TranslationJobSerializer},
+    )
+    def translate_generated_content(self, request, pk=None, content_id=None):
+        campaign = self.get_object()
+        source = get_generated_content(campaign, content_id)
+        serializer = CampaignTranslationRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        job = enqueue_translation(
+            campaign, source, serializer.validated_data["target_languages"], resolve_translation_profile(),
+            request.user, serializer.validated_data["retry_failed"],
+        )
+        return Response(
+            TranslationJobSerializer(job).data, status=status.HTTP_202_ACCEPTED,
+            headers={"Location": f"{request.path}/jobs/{job.pk}", "Cache-Control": "no-store"},
+        )
+
+    @extend_schema(summary="Get translation job progress", responses={200: TranslationJobStatusSerializer})
+    def draft_translation_job(self, request, pk=None, content_id=None, job_id=None):
+        source = get_generated_content(self.get_object(), content_id)
+        jobs = source.translation_jobs.order_by("-updated_at", "-id")
+        if job_id is not None:
+            job = get_object_or_404(jobs, pk=job_id)
+        else:
+            job = jobs.filter(status__in=ACTIVE).first() or jobs.first()
+        return Response({"job": TranslationJobSerializer(job).data if job else None},
+                        headers={"Cache-Control": "no-store"})
+
+    @extend_schema(
+        summary="List translations for a saved draft",
+        filters=False,
+        responses={200: CampaignTranslationSerializer(many=True)},
+    )
+    def list_draft_translations(self, request, pk=None, content_id=None):
+        source = get_generated_content(self.get_object(), content_id)
+        page = self.paginate_queryset(source.translations.select_related("generation_request", "next_version"))
+        serializer = CampaignTranslationSerializer(page, many=True, context={"source_state": source_state(source)})
+        return self.get_paginated_response(serializer.data)
+
+    @extend_schema(summary="Retrieve a draft translation", responses={200: CampaignTranslationSerializer})
+    def retrieve_draft_translation(self, request, pk=None, content_id=None, translation_id=None):
+        source = get_generated_content(self.get_object(), content_id)
+        translation = get_object_or_404(source.translations.select_related("generation_request"), pk=translation_id)
+        return Response(CampaignTranslationSerializer(translation, context={"source_state": source_state(source)}).data)
+
+    @extend_schema(
+        summary="Review a draft translation",
+        request=TranslationReviewSerializer,
+        responses={200: CampaignTranslationSerializer},
+    )
+    def review_draft_translation(self, request, pk=None, content_id=None, translation_id=None):
+        campaign = self.get_object()
+        serializer = TranslationReviewSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        translation, state = review_translation(
+            campaign, content_id, translation_id, serializer.validated_data, request.user,
+        )
+        return Response(CampaignTranslationSerializer(translation, context={"source_state": state}).data)
+
+    @extend_schema(
+        summary="Save a new revision of a draft translation",
+        request=TranslationRevisionSerializer,
+        responses={201: CampaignTranslationSerializer},
+    )
+    def revise_draft_translation(self, request, pk=None, content_id=None, translation_id=None):
+        campaign = self.get_object()
+        serializer = TranslationRevisionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        translation, state = revise_translation(
+            campaign, content_id, translation_id, serializer.validated_data, request.user,
+        )
+        return Response(
+            CampaignTranslationSerializer(translation, context={"source_state": state}).data,
+            status=status.HTTP_201_CREATED,
+        )
 
     @extend_schema(
         summary="Save a manual revision of the latest draft version",

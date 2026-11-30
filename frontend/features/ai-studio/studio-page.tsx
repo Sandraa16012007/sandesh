@@ -17,6 +17,7 @@ import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { studioText as text } from "@/il8n/en/ai-studio";
 import { ContentWorkspace } from "./content-workspace";
 import { fieldClass, panelClass } from "./styles";
+import { TranslationWorkspace } from "./translation-workspace";
 
 type Tab = keyof typeof text.tabLabels;
 const tabs = Object.keys(text.tabLabels) as Tab[];
@@ -25,16 +26,26 @@ export function AiStudioPage() {
   const params = useSearchParams();
   const campaignId = Number(params.get("campaign"));
   const selection = Number.isSafeInteger(campaignId) && campaignId > 0 ? campaignId : null;
+  const openTranslations = params.get("tab") === "translations";
+  const returnTo = new URLSearchParams();
+  if (selection) returnTo.set("campaign", String(selection));
+  if (openTranslations) {
+    returnTo.set("tab", "translations");
+    for (const key of ["source", "job"]) {
+      const value = Number(params.get(key));
+      if (Number.isSafeInteger(value) && value > 0) returnTo.set(key, String(value));
+    }
+  }
   return (
-    <AuthGate permission="campaigns.view" returnTo={selection ? `/ai-studio?campaign=${selection}` : "/ai-studio"}>
-      <Studio selection={selection} />
+    <AuthGate permission="campaigns.view" returnTo={returnTo.size ? `/ai-studio?${returnTo}` : "/ai-studio"}>
+      <Studio selection={selection} openTranslations={openTranslations} />
     </AuthGate>
   );
 }
 
-function Studio({ selection }: { selection: number | null }) {
+function Studio({ selection, openTranslations }: { selection: number | null; openTranslations: boolean }) {
   const [query, setQuery] = useState({ search: "", page: 1 });
-  const [tab, setTab] = useState<Tab>("content");
+  const [tab, setTab] = useState<Tab>(openTranslations ? "translations" : "content");
 
   const search = useDebouncedValue(query.search.trim());
   const campaigns = useStudioCampaignsQuery({ search, page: query.page });
@@ -42,8 +53,16 @@ function Studio({ selection }: { selection: number | null }) {
   const options = campaigns.currentData?.results ?? [];
   const campaign = selected.currentData;
 
-  function selectCampaign(value: string) {
-    window.history.replaceState(null, "", value ? `/ai-studio?campaign=${value}` : "/ai-studio");
+  function updateLocation(value: string, activeTab: Tab) {
+    const params = new URLSearchParams();
+    if (value) params.set("campaign", value);
+    if (activeTab === "translations") params.set("tab", activeTab);
+    window.history.replaceState(null, "", params.size ? `/ai-studio?${params}` : "/ai-studio");
+  }
+
+  function selectTab(value: Tab) {
+    setTab(value);
+    updateLocation(selection ? String(selection) : "", value);
   }
 
   function handleTabKeys(event: KeyboardEvent<HTMLButtonElement>, current: Tab) {
@@ -57,7 +76,7 @@ function Studio({ selection }: { selection: number | null }) {
     if (!(event.key in positions)) return;
     event.preventDefault();
     const next = tabs[positions[event.key]];
-    setTab(next);
+    selectTab(next);
     document.getElementById(`studio-tab-${next}`)?.focus();
   }
 
@@ -88,7 +107,7 @@ function Studio({ selection }: { selection: number | null }) {
             </label>
             <label className="block min-w-0 text-sm font-semibold">
               {text.campaign}
-              <select className={fieldClass} value={selection ?? ""} onChange={(event) => selectCampaign(event.target.value)}>
+              <select className={fieldClass} value={selection ?? ""} onChange={(event) => updateLocation(event.target.value, tab)}>
                 <option value="">{text.chooseCampaign}</option>
                 {selection && !options.some(({ id }) => selection === id) && (
                   <option value={selection}>{campaign ? `${campaign.code} · ${campaign.title}` : `#${selection}`}</option>
@@ -137,7 +156,7 @@ function Studio({ selection }: { selection: number | null }) {
               aria-selected={tab === value}
               aria-controls={`studio-panel-${value}`}
               tabIndex={tab === value ? 0 : -1}
-              onClick={() => setTab(value)}
+              onClick={() => selectTab(value)}
               onKeyDown={(event) => handleTabKeys(event, value)}
               className={`border-b-2 px-3 py-2.5 text-sm font-semibold sm:px-4 ${
                 tab === value ? "border-[#6D4FD3] text-[#6D4FD3]" : "border-transparent text-[#5B607A] hover:text-[#0F1222]"
@@ -164,7 +183,20 @@ function Studio({ selection }: { selection: number | null }) {
             />
           )}
         </section>
-        {tabs.filter((value) => value !== "content").map((value) => (
+        <section role="tabpanel" id="studio-panel-translations" aria-labelledby="studio-tab-translations" hidden={tab !== "translations"}>
+          {tab === "translations" && (!selection ? (
+            <p className={`${panelClass} text-sm text-[#5B607A]`}>{text.chooseDescription}</p>
+          ) : selected.isError ? (
+            <InlineAlert tone="error" title={text.selectedCampaignError}>
+              <Button variant="outline" size="sm" onClick={() => void selected.refetch()}>{text.retry}</Button>
+            </InlineAlert>
+          ) : campaign ? (
+            <TranslationWorkspace key={campaign.id} campaign={campaign} />
+          ) : (
+            <p className={panelClass} role="status">{text.campaignLoading}</p>
+          ))}
+        </section>
+        {(["personalization", "quality"] as const).map((value) => (
           <section
             key={value}
             role="tabpanel"

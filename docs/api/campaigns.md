@@ -101,6 +101,24 @@ exhaustion returns 429 with `Retry-After`. An unavailable quota store returns
 503. Missing draft tables return 503 `draft_storage_unavailable` before a
 provider call. Django propagates upstream errors without automatically retrying.
 
+### Draft translations
+
+Base path `/api/v1/campaigns/{id}/generated-content/{content_id}/translations`
+
+| Method and path | Behavior |
+| --- | --- |
+| `POST` base path | Send `{"target_languages":["hi","ml","bn","mr"]}` with one to four distinct targets. The latest saved English version of a draft can be translated by its creator with `campaigns.create` or a user with `campaigns.manage`. |
+| `GET` base path | List a source draft's translations, including stale versions. Requires `campaigns.view`. |
+| `GET /jobs` | Return `{"job": …}` for the selected source, preferring active jobs, or `{"job":null}`. Requires `campaigns.view`. |
+| `GET /jobs/{job_id}` | Poll one job scoped to the campaign and exact source. Requires `campaigns.view`. |
+| `GET /{translation_id}` | Read an individual translation scoped to the campaign and source. Requires `campaigns.view`. |
+| `PATCH /{translation_id}` | Set `{"review_status":"approved","review_notes":"Ready to use."}` (Accept) or `review_status: "rejected"` (Needs Changes) on the latest translation revision. Notes are optional (up to 2,000 characters). Requires a draft campaign and `campaigns.manage`. |
+| `POST /{translation_id}/revisions` | Supply a changed `subject` and/or `content`, with an optional `channel` for channel copy. Creates a new pending revision with HTTP 201. Requires the same ownership and draft permissions as translation. |
+
+POST returns HTTP 202 with the job ID, a `Location` status URL, and one progress item per target in `results`. A job is `queued`, `running`, `completed` (including partial successes), or `failed`. Each item has `language` and `status` (`queued`, `running`, `ok`, or `error`). Successes include `cached` and `translation_id`, while errors carry a controlled `code`. Use the translation detail endpoint to read saved output and review status. Posting the same set of targets in any order reuses the same job for the same source hash, provider, and resolved checkpoint. Set `retry_failed: true` to reopen only unsaved failures on a finished job.
+
+Each saved success supplies the latest translation revision for the same language, source snapshot, and configured model profile. Set an explicit model SHA in both services when upgrading a model to create a separate set of translations. Requests retry any failed targets. Revisions retain source and model provenance, preserve the original placeholders per edited field, and link to the previous translation through `parent_id`. Previous versions retain their notes and review status. The API exposes `is_latest` for translation history and `stale` for source freshness. Stale edits or reviews and out-of-scope writes return 409 and 404 respectively. Validation errors return 400, and upstream transport failures return 502, 503, or 504.
+
 ### `GET /api/v1/campaigns`
 
 Paginated list (`page`, `page_size` up to 100).
