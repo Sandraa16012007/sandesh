@@ -1,4 +1,4 @@
-"""Run the Milestone 2 HTTP workflow in an isolated mock-provider Compose project."""
+"""Run the Studio or Milestone 3 demo in an isolated mock-provider Compose project."""
 import argparse
 import json
 import os
@@ -213,12 +213,92 @@ def verify_workflow(api_url, ai_url, service_token, password):
     print(f"PASS campaign approval, five template snapshots and frozen preview for campaign #{campaign_id}", flush=True)
 
 
+def verify_milestone_3(api_url, password):
+    author, manager = Api(api_url), Api(api_url)
+    author.login(AUTHOR, password)
+    manager.login(MANAGER, password)
+    states = manager("GET", "/meta/states")
+    delhi = next(state["id"] for state in states if state["code"] == "DL")
+    recipients = (
+        ("english", "en", "0101", True),
+        ("hindi", "hi", "0102", True),
+        ("fallback", "ta", "0103", True),
+        ("opted-out", "en", "0104", True),
+        ("missing-phone", "en", None, True),
+        ("no-sms-consent", "en", "0106", False),
+    )
+    member_ids = {}
+    for label, language, phone_suffix, consent_sms in recipients:
+        member = manager("POST", "/audience", {
+            "full_name": f"M3 Demo {label}", "email": f"m3-{label}@example.test",
+            "phone": f"+1202555{phone_suffix}" if phone_suffix else None,
+            "state": delhi, "preferred_language": language, "consent_given": True,
+            "consent_email": True, "consent_sms": consent_sms,
+            "consent_source": "Synthetic Milestone 3 demo",
+        }, status=201)
+        member_ids[label] = member["id"]
+    opted_out = manager("POST", f"/audience/{member_ids['opted-out']}/opt-out")
+    expect(opted_out["is_unsubscribed"], "global opt-out was not saved")
+
+    rules = {"version": 1, "filters": {"state_ids": [delhi], "languages": ["en", "hi", "ta"]}}
+    preview = manager("POST", "/segments/preview", {"rules": rules})
+    expect(preview["count"] == 5 and preview["reach_by_channel"] == {"email": 5, "sms": 4, "whatsapp": 0},
+           "unexpected segment count or channel consent counts")
+    segment = manager("POST", "/segments", {"name": "M3 library audience", "rules": rules}, status=201)
+    members = manager("GET", f"/segments/{segment['id']}/members")["results"]
+    expect({member["id"] for member in members} == {pk for label, pk in member_ids.items() if label != "opted-out"},
+           "unexpected segment membership")
+    print("PASS six synthetic recipients, five segment members, consent reach email=5 SMS=4", flush=True)
+
+    campaign = draft_campaign(author, segment["id"])
+    campaign_path = f"/campaigns/{campaign['id']}"
+    generated = author("POST", campaign_path + "/generate", {"channels": ["SMS"]})
+    draft = author("PATCH", content_url(campaign["id"], generated), {
+        "subject": "Library hours", "content": "Library opens at 10 AM Saturday.", "variants": [],
+    }, status=201)
+    source = content_url(campaign["id"], draft)
+    job = author("POST", source + "/translations", {"target_languages": ["hi"]}, status=202)
+    finished = wait_for(lambda: author("GET", source + f"/translations/jobs/{job['id']}")["job"],
+                        lambda current: current["status"] in {"completed", "failed"}, "Hindi translation")
+    result = next((row for row in finished["results"] if row["language"] == "hi" and row["status"] == "ok"), None)
+    expect(result is not None, "Hindi translation did not complete")
+    translation = author("POST", source + f"/translations/{result['translation_id']}/revisions", {
+        "subject": "पुस्तकालय का समय",
+        "content": "शनिवार को सुबह 10 बजे पुस्तकालय खुलेगा।",
+    }, status=201)
+    accepted = manager("PATCH", source + f"/translations/{translation['id']}", {
+        "review_status": "approved", "review_notes": "Confirmed the Hindi library hours notice.",
+    })
+    expect(accepted["review_status"] == "approved", "translation acceptance was not saved")
+
+    for copy, language in [(draft, "en"), (translation, "hi")]:
+        review = approve_copy(author, manager, content_url(campaign["id"], copy))
+        linked = manager("POST", review + "/template", {
+            "name": f"M3 library hours {language.upper()}", "channel_hint": "ANY",
+        }, status=201)
+        expect(linked["language"] == language and linked["is_default"] == (language == "en"),
+               "unexpected linked template language or default")
+    expect(author("POST", campaign_path + "/submit", {})["status"] == "PENDING_APPROVAL", "submission failed")
+    author("POST", campaign_path + "/approve", {}, status=403)
+    approved = manager("POST", campaign_path + "/approve", {})
+    expect(approved["status"] == "APPROVED" and approved["audience_count_snapshot"] == 5
+           and approved["template_snapshot_status"] == "captured", "campaign approval snapshots are missing")
+    expect({row["language"] for row in approved["linked_templates"]} == {"en", "hi"},
+           "unexpected approved languages")
+    for link in approved["linked_templates"]:
+        preview = manager("POST", campaign_path + "/preview", {"template_id": link["template_id"]})
+        expect(preview["is_snapshot"] and preview["channel_hint"] == "ANY"
+               and preview["content"] == link["content_snapshot"], "approved preview does not match frozen ANY copy")
+    print(f"PASS approved campaign {approved['code']}: EN default and HI ANY snapshots, audience count=5", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--api-port", type=int, default=18000)
     parser.add_argument("--ai-port", type=int, default=18001)
     parser.add_argument("--reuse-images", action="store_true", help="Use local sandesh-backend and sandesh-ai-service images")
     parser.add_argument("--backend-regression", action="store_true", help="Also run the full Django suite on PostgreSQL")
+    parser.add_argument("--milestone-3", action="store_true", help="Run the Phase 1A audience and approval fixture")
     args = parser.parse_args()
     project = f"sandesh-studio-demo-{secrets.token_hex(4)}"
     service_token = secrets.token_urlsafe(32)
@@ -247,7 +327,11 @@ def main():
             "status=UserStatus.ACTIVE, full_name=role.label)\n"
         )
         compose("exec", "-T", "backend", "python", "manage.py", "shell", input=setup, text=True, stdout=subprocess.DEVNULL)
-        verify_workflow(f"http://127.0.0.1:{args.api_port}/api/v1", f"http://127.0.0.1:{args.ai_port}", service_token, password)
+        api_url = f"http://127.0.0.1:{args.api_port}/api/v1"
+        if args.milestone_3:
+            verify_milestone_3(api_url, password)
+        else:
+            verify_workflow(api_url, f"http://127.0.0.1:{args.ai_port}", service_token, password)
         quota_check = (
             "from app.limiter import RateLimiter\n"
             "first, second = RateLimiter(), RateLimiter()\n"

@@ -188,6 +188,21 @@ DEFAULT_FROM_EMAIL = config(
     default="SANDESH <no-reply@sandesh.local>",
 )
 
+# Campaign provider smoke tests. Account mail keeps its own settings above.
+CAMPAIGN_EMAIL_PROVIDER = config("CAMPAIGN_EMAIL_PROVIDER", default="mailpit")
+CAMPAIGN_SMS_PROVIDER = config("CAMPAIGN_SMS_PROVIDER", default="mock")
+CAMPAIGN_BREVO_API_KEY = config("CAMPAIGN_BREVO_API_KEY", default="")
+CAMPAIGN_BREVO_SENDER_EMAIL = config("CAMPAIGN_BREVO_SENDER_EMAIL", default="")
+CAMPAIGN_TEXTBEE_API_KEY = config("CAMPAIGN_TEXTBEE_API_KEY", default="")
+CAMPAIGN_TEXTBEE_DEVICE_ID = config("CAMPAIGN_TEXTBEE_DEVICE_ID", default="")
+CAMPAIGN_GMAIL_ADDRESS = config("CAMPAIGN_GMAIL_ADDRESS", default="")
+CAMPAIGN_GMAIL_APP_PASSWORD = config("CAMPAIGN_GMAIL_APP_PASSWORD", default="")
+CAMPAIGN_EMAIL_LIVE_ALLOWLIST = config("CAMPAIGN_EMAIL_LIVE_ALLOWLIST", default="", cast=Csv())
+CAMPAIGN_SMS_LIVE_ALLOWLIST = config("CAMPAIGN_SMS_LIVE_ALLOWLIST", default="", cast=Csv())
+CAMPAIGN_EMAIL_LIVE_DAILY_CAP = config("CAMPAIGN_EMAIL_LIVE_DAILY_CAP", default=1, cast=int)
+CAMPAIGN_SMS_LIVE_DAILY_CAP = config("CAMPAIGN_SMS_LIVE_DAILY_CAP", default=1, cast=int)
+CAMPAIGN_PUBLIC_BASE_URL = config("CAMPAIGN_PUBLIC_BASE_URL", default="https://campaigns.example.invalid")
+
 # CORS and CSRF
 CORS_ALLOWED_ORIGINS = config(
     "CORS_ALLOWED_ORIGINS",
