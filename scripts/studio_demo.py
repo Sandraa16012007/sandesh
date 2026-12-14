@@ -290,6 +290,36 @@ def verify_milestone_3(api_url, password):
         expect(preview["is_snapshot"] and preview["channel_hint"] == "ANY"
                and preview["content"] == link["content_snapshot"], "approved preview does not match frozen ANY copy")
     print(f"PASS approved campaign {approved['code']}: EN default and HI ANY snapshots, audience count=5", flush=True)
+    return manager, campaign_path, member_ids
+
+
+def verify_distribution(manager, campaign_path, member_ids):
+    channels = {"channels": ["EMAIL", "SMS"]}
+    readiness = manager("GET", campaign_path + "/provider-readiness")
+    expect(readiness["EMAIL"]["provider"] == "mailpit" and readiness["SMS"]["provider"] == "mock",
+           "the dispatch demo requires local providers")
+    estimate = manager("POST", campaign_path + "/reach-estimate", channels)
+    expect(estimate["eligible_segment_count"] == 5 and estimate["unique_reachable_count"] == 5
+           and estimate["channels"]["EMAIL"]["reachable_count"] == 5
+           and estimate["channels"]["SMS"]["reachable_count"] == 3, "unexpected estimated reach")
+    schedule = manager("POST", campaign_path + "/schedule", channels, key="demo-send-now", status=201)
+    replay = manager("POST", campaign_path + "/schedule", channels, key="demo-send-now")
+    expect(replay["id"] == schedule["id"], "duplicate schedule submission was not replayed")
+    run_path = campaign_path + f"/runs/{schedule['occurrences'][0]['id']}"
+    run = wait_for(lambda: manager("GET", run_path), lambda row: row["status"] == "COMPLETED", "due campaign run")
+    expect(run["membership_count"] == 5, "unexpected saved membership count")
+    deliveries = wait_for(lambda: manager("GET", run_path + "/deliveries")["results"],
+                          lambda rows: sum(row["status"] == "DELIVERED" for row in rows) == 5,
+                          "five confirmed Mailpit receipts")
+    expect(len(deliveries) == 10 and sum(row["status"] == "SIMULATED" for row in deliveries) == 3,
+           "unexpected delivery outcomes")
+    skipped = {row["recipient_id"]: row["reason_code"] for row in deliveries if row["status"] == "SKIPPED"}
+    expect(skipped == {member_ids["missing-phone"]: "MISSING_CONTACT", member_ids["no-sms-consent"]: "CHANNEL_CONSENT_MISSING"},
+           "unexpected delivery skips")
+    fallback = [row for row in deliveries if row["recipient_id"] == member_ids["fallback"]]
+    expect(len(fallback) == 2 and all(row["selected_language"] == "en" and row["selection"] == "DEFAULT" for row in fallback),
+           "Tamil recipient did not use the approved default")
+    print("PASS due run: 5 Mailpit receipts, 3 simulated SMS, 2 SMS skips, 10 unique delivery rows", flush=True)
 
 
 def main():
@@ -299,6 +329,8 @@ def main():
     parser.add_argument("--reuse-images", action="store_true", help="Use local sandesh-backend and sandesh-ai-service images")
     parser.add_argument("--backend-regression", action="store_true", help="Also run the full Django suite on PostgreSQL")
     parser.add_argument("--milestone-3", action="store_true", help="Run the Phase 1A audience and approval fixture")
+    parser.add_argument("--phase-2a", action="store_true", help="Run the isolated two-channel dispatch demo")
+    parser.add_argument("--phase-2b", action="store_true", help="Keep an approved local fixture open for the browser walkthrough")
     args = parser.parse_args()
     project = f"sandesh-studio-demo-{secrets.token_hex(4)}"
     service_token = secrets.token_urlsafe(32)
@@ -328,8 +360,18 @@ def main():
         )
         compose("exec", "-T", "backend", "python", "manage.py", "shell", input=setup, text=True, stdout=subprocess.DEVNULL)
         api_url = f"http://127.0.0.1:{args.api_port}/api/v1"
-        if args.milestone_3:
-            verify_milestone_3(api_url, password)
+        if args.milestone_3 or args.phase_2a or args.phase_2b:
+            manager, campaign_path, member_ids = verify_milestone_3(api_url, password)
+            if args.phase_2a:
+                verify_distribution(manager, campaign_path, member_ids)
+            if args.phase_2b:
+                mailpit = compose("port", "mailpit", "8025", capture_output=True, text=True).stdout.strip()
+                print(f"Compose project: {project}", flush=True)
+                print(f"Backend http://127.0.0.1:{args.api_port} | Mailpit http://{mailpit}", flush=True)
+                print(f"Browser path: {campaign_path}?tab=distribution", flush=True)
+                print(f"Manager: {MANAGER} | Administrator: {ADMIN} | Author: {AUTHOR}", flush=True)
+                print(f"Temporary password for these isolated accounts: {password}", flush=True)
+                input("Press Enter after the browser walkthrough to remove the demo stack. ")
         else:
             verify_workflow(api_url, f"http://127.0.0.1:{args.ai_port}", service_token, password)
         quota_check = (

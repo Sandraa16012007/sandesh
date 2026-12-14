@@ -5,6 +5,7 @@ Mounted at `api/v1/campaigns` without a trailing slash (PRD Section 10.1).
 """
 from django.urls import path
 
+from .distribution_api import DistributionViewSet
 from .views import CampaignViewSet
 
 app_name = "campaigns"
@@ -64,6 +65,17 @@ campaign_templates_detail = CampaignViewSet.as_view(
 )
 
 urlpatterns = [
+    path("/<int:pk>/reach-estimate", DistributionViewSet.as_view({"post": "reach"}), name="campaign-reach-estimate"),
+    path("/<int:pk>/schedule", DistributionViewSet.as_view({"post": "create_schedule"}), name="campaign-schedule"),
+    path("/<int:pk>/schedules", DistributionViewSet.as_view({"get": "schedules"}), name="campaign-schedules"),
+    path("/<int:pk>/schedules/<int:schedule_id>/reschedule", DistributionViewSet.as_view({"post": "reschedule"}), name="campaign-reschedule"),
+    path("/<int:pk>/schedules/<int:schedule_id>/cancel", DistributionViewSet.as_view({"post": "cancel_schedule"}), name="campaign-schedule-cancel"),
+    path("/<int:pk>/runs", DistributionViewSet.as_view({"get": "runs"}), name="campaign-runs"),
+    path("/<int:pk>/runs/<int:run_id>", DistributionViewSet.as_view({"get": "run_detail"}), name="campaign-run"),
+    path("/<int:pk>/runs/<int:run_id>/deliveries", DistributionViewSet.as_view({"get": "deliveries"}), name="campaign-deliveries"),
+    path("/<int:pk>/runs/<int:run_id>/deliveries/<int:message_id>/retry", DistributionViewSet.as_view({"post": "retry"}), name="campaign-delivery-retry"),
+    path("/<int:pk>/provider-readiness", DistributionViewSet.as_view({"get": "readiness"}), name="campaign-provider-readiness"),
+    path("/<int:pk>/provider-test-send", DistributionViewSet.as_view({"post": "test_send"}), name="campaign-provider-test-send"),
     path("", campaign_list, name="campaign-list"),
     path("/<int:pk>", campaign_detail, name="campaign-detail"),
     path("/<int:pk>/preview", campaign_preview, name="campaign-preview"),

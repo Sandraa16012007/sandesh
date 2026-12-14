@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { parseApiError, type ParsedApiError } from "@/lib/api-error";
 import { Modal } from "./modal";
@@ -45,6 +45,7 @@ export function ConfirmActionDialog({
   const [serverError, setServerError] = useState<ParsedApiError | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submission = useRef(false);
 
   // Field-level validation details from the backend envelope, e.g.
   // { role: ["Cannot demote the last active Administrator."] }
@@ -63,6 +64,7 @@ export function ConfirmActionDialog({
     : [];
 
   const handleConfirm = async () => {
+    if (submission.current) return;
     if (validate) {
       const message = validate();
       if (message) {
@@ -73,6 +75,7 @@ export function ConfirmActionDialog({
 
     setValidationError(null);
     setServerError(null);
+    submission.current = true;
     setIsSubmitting(true);
 
     try {
@@ -82,6 +85,8 @@ export function ConfirmActionDialog({
     } catch (error: unknown) {
       setServerError(parseApiError(error));
       setIsSubmitting(false);
+    } finally {
+      submission.current = false;
     }
   };
 

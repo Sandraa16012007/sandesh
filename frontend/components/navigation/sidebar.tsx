@@ -270,9 +270,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             />
           )}
 
-          {/* Always-disabled "coming soon" items */}
+          {canCampaigns && <NavLinkItem href="/integrations" icon={IntegrationsIcon} label="Integrations"
+            active={isActive("/integrations")} onClick={onClose} />}
           <DisabledNavItem icon={AnalyticsIcon} label="Analytics" />
-          <DisabledNavItem icon={IntegrationsIcon} label="Integrations" />
 
           {/* Administration section — only if user has at least one admin permission */}
           {hasAdminSection && (

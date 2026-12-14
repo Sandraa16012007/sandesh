@@ -260,6 +260,8 @@ def delete_campaign(
     campaign = _lock_campaign(campaign)
     if campaign.status != CampaignStatus.DRAFT:
         raise Conflict("Only draft campaigns can be deleted.")
+    if campaign.schedules.exists():
+        raise Conflict("Campaign has distribution history.", code="distribution_history")
     campaign_id = campaign.pk
     code = campaign.code
     name = campaign.title
@@ -497,6 +499,10 @@ def revert_campaign(
     if campaign.status != CampaignStatus.APPROVED:
         raise Conflict("Only approved campaigns can be reverted to draft.")
     _check_transition(campaign, CampaignStatus.DRAFT, reason)
+    from .distribution_schedules import has_open_runs
+
+    if has_open_runs(campaign):
+        raise Conflict("Cancel pending distribution before reverting approval.", code="open_schedule")
 
     # Clear template snapshots (PRD A3): editing a template later must not
     # silently change an approved campaign; reverting clears the snapshot.
@@ -555,6 +561,10 @@ def cancel_campaign(
     }:
         raise Conflict("Only non-terminal campaigns can be cancelled.")
     _check_transition(campaign, CampaignStatus.CANCELLED, reason)
+
+    from .distribution_schedules import cancel_open_schedules_locked
+
+    cancel_open_schedules_locked(campaign, request)
 
     with transaction.atomic():
         old_status = campaign.status

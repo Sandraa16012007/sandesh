@@ -100,7 +100,7 @@ For comprehensive guides, refer to the `docs/` directory:
 - [System Architecture](docs/architecture.md) — Architecture diagrams, authentication lifecycle, CSV import, and campaign approval flows.
 - [Project Structure](docs/project-structure.md) — Annotated directory tree of the frontend and backend applications.
 - [Milestone 1 Demo Script](docs/demo-script.md) — Reproducible end-to-end demonstration script with synthetic data.
-- [Milestone 3 Phase 1 Guide](docs/milestone-3-phase-1a.md) — Clean-checkout setup, the approved campaign demo, guarded email and SMS smoke tests, and the distribution contract.
+- [Milestone 3 Guide](docs/milestone-3-phase-1a.md) — Clean-checkout setup, guarded provider tests, and the Distribution, Delivery, and Integrations walkthrough.
 - [Known Limitations](docs/known-limitations.md) — Incomplete master data, host OS considerations, and features reserved for later milestones.
 - [Product Requirements Document](docs/PRD.md) — Full product specification and architecture.
 

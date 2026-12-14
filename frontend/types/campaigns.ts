@@ -37,6 +37,7 @@ export interface CampaignLinkedTemplate {
   content_review_id?: number | null;
   template_name?: string;
   channel_hint?: string;
+  channel_hint_snapshot?: string;
   language: string;
   language_name: string;
   is_default: boolean;

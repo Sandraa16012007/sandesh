@@ -138,7 +138,7 @@ function LoginForm() {
       )}
 
       {/* Form */}
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
+      <form method="post" onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
         {/* Email field */}
         <div className="space-y-1.5">
           <label

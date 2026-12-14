@@ -297,8 +297,16 @@ AI_TRANSLATION_EN_INDIC_REVISION = config("AI_TRANSLATION_EN_INDIC_REVISION", de
 AI_TRANSLATION_INDIC_EN_REVISION = config("AI_TRANSLATION_INDIC_EN_REVISION", default="main")
 AI_SENTIMENT_USE_MODEL = config("AI_SENTIMENT_USE_MODEL", default=True, cast=bool)
 
-CELERY_TASK_ROUTES = {"campaigns.translate_job_step": {"queue": "translation"}}
+CELERY_TASK_ROUTES = {
+    "campaigns.translate_job_step": {"queue": "translation"},
+    "campaigns.dispatch_due_runs": {"queue": "celery"},
+}
 CELERY_BEAT_SCHEDULE = {
+    "dispatch-campaign-runs": {
+        "task": "campaigns.dispatch_due_runs",
+        "schedule": 5.0,
+        "options": {"expires": 12},
+    },
     "dispatch-translation-step": {
         "task": "campaigns.dispatch_translation_step",
         "schedule": 5.0,

@@ -13,6 +13,13 @@ from .translations import TranslationBusy, call_translation, draft_texts
 logger = logging.getLogger(__name__)
 
 
+@shared_task(name="campaigns.dispatch_due_runs", ignore_result=True, acks_late=True, time_limit=120)
+def dispatch_due_runs():
+    from .distribution_worker import dispatch_due
+
+    dispatch_due()
+
+
 @shared_task(name="campaigns.dispatch_translation_step", ignore_result=True)
 def dispatch_translation_step():
     reserved = reserve_step()

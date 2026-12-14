@@ -38,7 +38,16 @@ import {
 } from "@/features/campaigns/constants";
 import { CampaignTemplatesTab } from "@/features/campaigns/components/campaign-templates-tab";
 import { CampaignAiPanel } from "@/features/campaigns/components/campaign-ai-panel";
+import { CampaignDistributionTab } from "@/features/campaigns/components/campaign-distribution-tab";
+import { CampaignDeliveryTab } from "@/features/campaigns/components/campaign-delivery-tab";
+import { CampaignIntegrationsTab } from "@/features/campaigns/components/campaign-integrations-tab";
 import { studioText } from "@/il8n/en/ai-studio";
+
+const CAMPAIGN_TABS = [
+  ["overview", "Overview"], ["templates", "Templates"], ["ai", "Generate with AI"],
+  ["distribution", "Distribution"], ["delivery", "Delivery"], ["integrations", "Integrations"],
+] as const;
+type CampaignTab = (typeof CAMPAIGN_TABS)[number][0];
 
 type CampaignAction =
   | "submit"
@@ -94,6 +103,10 @@ function DetailRow({
 }
 
 export default function CampaignDetailPage() {
+  return <AuthGate permission="campaigns.view"><CampaignDetailContent /></AuthGate>;
+}
+
+function CampaignDetailContent() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -108,12 +121,16 @@ export default function CampaignDetailPage() {
   const [reason, setReason] = useState("");
   const [serverError, setServerError] = useState<string | null>(null);
   const tab = searchParams.get("tab");
-  const activeTab = tab === "templates" || tab === "ai" ? tab : "overview";
+  const activeTab = CAMPAIGN_TABS.find(([value]) => value === tab)?.[0] ?? "overview";
+  const requestedRun = Number(searchParams.get("run"));
+  const selectedRun = Number.isSafeInteger(requestedRun) && requestedRun > 0 ? requestedRun : null;
 
-  function setActiveTab(value: "overview" | "templates" | "ai") {
+  function setActiveTab(value: CampaignTab, runId?: number) {
     const url = new URL(window.location.href);
     if (value === "overview") url.searchParams.delete("tab");
     else url.searchParams.set("tab", value);
+    if (value !== "delivery") url.searchParams.delete("run");
+    else if (runId !== undefined) url.searchParams.set("run", String(runId));
     window.history.replaceState(null, "", url);
   }
 
@@ -162,7 +179,6 @@ export default function CampaignDetailPage() {
   }, [campaign, action, reason, router]);
 
   return (
-    <AuthGate permission="campaigns.view">
       <AppShell
         title={campaign ? campaign.code : "Campaign"}
         breadcrumb="Workspace / Campaigns / Detail"
@@ -298,46 +314,15 @@ export default function CampaignDetailPage() {
                 </InlineAlert>
               )}
 
-              {/* Tabs Navigation */}
-              <div className="flex border-b border-[#E3E1F1]">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("overview")}
-                  className={`px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors ${
-                    activeTab === "overview"
-                      ? "border-[#6D4FD3] text-[#6D4FD3]"
-                      : "border-transparent text-[#5B607A] hover:text-[#0F1222]"
-                  }`}
-                >
-                  Overview
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("templates")}
-                  className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors ${
-                    activeTab === "templates"
-                      ? "border-[#6D4FD3] text-[#6D4FD3]"
-                      : "border-transparent text-[#5B607A] hover:text-[#0F1222]"
-                  }`}
-                >
-                  <span>Templates</span>
-                  <span className="rounded-full bg-[#F4F3FB] px-2 py-0.5 text-xs font-medium text-[#6D4FD3]">
-                    {campaign.linked_templates.length}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("ai")}
-                  className={`flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors ${
-                    activeTab === "ai"
-                      ? "border-[#6D4FD3] text-[#6D4FD3]"
-                      : "border-transparent text-[#5B607A] hover:text-[#0F1222]"
-                  }`}
-                >
-                  <SparklesIcon size={15} />
-                  <span>Generate with AI</span>
-                </button>
-              </div>
+              <nav aria-label="Campaign sections" className="flex flex-wrap border-b border-[#E3E1F1]">
+                {CAMPAIGN_TABS.map(([value, label]) => <button key={value} type="button" onClick={() => setActiveTab(value)}
+                  aria-pressed={activeTab === value} className={`flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-semibold transition-colors sm:px-4 ${
+                    activeTab === value ? "border-[#6D4FD3] text-[#6D4FD3]" : "border-transparent text-[#5B607A] hover:text-[#0F1222]"
+                  }`}>
+                  {value === "ai" && <SparklesIcon size={15} />}{label}
+                  {value === "templates" && <span className="rounded-full bg-[#F4F3FB] px-2 py-0.5 text-xs font-medium text-[#6D4FD3]">{campaign.linked_templates.length}</span>}
+                </button>)}
+              </nav>
 
               {activeTab === "overview" ? (
                 <>
@@ -478,6 +463,13 @@ export default function CampaignDetailPage() {
                     refreshHistory();
                   }}
                 />
+              ) : activeTab === "distribution" ? (
+                <CampaignDistributionTab key={campaign.id} campaign={campaign} onScheduled={runId => setActiveTab("delivery", runId)} />
+              ) : activeTab === "delivery" ? (
+                <CampaignDeliveryTab key={campaign.id} campaignId={campaign.id} selectedRun={selectedRun}
+                  onSelectRun={runId => setActiveTab("delivery", runId)} languages={campaign.linked_templates.map(copy => copy.language)} />
+              ) : activeTab === "integrations" ? (
+                <CampaignIntegrationsTab key={campaign.id} campaignId={campaign.id} />
               ) : (
                 <CampaignAiPanel
                   campaign={campaign}
@@ -627,6 +619,5 @@ export default function CampaignDetailPage() {
           )}
         </div>
       </AppShell>
-    </AuthGate>
   );
 }

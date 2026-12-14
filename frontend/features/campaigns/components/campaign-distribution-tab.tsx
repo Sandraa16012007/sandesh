@@ -1,0 +1,188 @@
+"use client";
+
+import React, { useCallback, useMemo, useRef, useState } from "react";
+import { estimateReach, getReadiness, submitSchedule } from "@/api/distribution";
+import { Can } from "@/components/auth";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { ConfirmActionDialog } from "@/features/users/components/confirm-action-dialog";
+import { InlineAlert } from "@/features/users/components/inline-alert";
+import type { Campaign } from "@/types/campaigns";
+import { DISTRIBUTION_CHANNELS, type Cadence, type DistributionChannel, type SchedulePayload } from "@/types/distribution";
+import { useDistributionResource } from "../hooks/useDistributionResource";
+import {
+  CHANNEL_LABEL, DistributionPanel, ProviderBadge, ZONES, controlClass, formatInstant, labelClass, languageName,
+  reasonName, scheduleInstant, type ScheduleZone,
+} from "./distribution-display";
+
+type Submission = { payload: SchedulePayload; description: string };
+type RequestIdentity = { payload: string; key: string };
+
+function requestIdentity(storageKey: string, payload: SchedulePayload, previous: RequestIdentity | null): RequestIdentity {
+  const serialized = JSON.stringify(payload);
+  if (previous?.payload === serialized) return previous;
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(storageKey) ?? "null") as RequestIdentity | null;
+    if (saved?.payload === serialized && typeof saved.key === "string") return saved;
+  } catch { /* Use in-memory state if browser storage is unavailable. */ }
+  const identity = { payload: serialized, key: crypto.randomUUID() };
+  try { sessionStorage.setItem(storageKey, JSON.stringify(identity)); } catch { /* In-memory fallback. */ }
+  return identity;
+}
+
+export function CampaignDistributionTab({ campaign, onScheduled }: { campaign: Campaign; onScheduled: (runId: number) => void }) {
+  const [selected, setSelected] = useState<DistributionChannel[]>([...DISTRIBUTION_CHANNELS]);
+  const [timing, setTiming] = useState<"now" | "later">("now");
+  const [startsAt, setStartsAt] = useState("");
+  const [zone, setZone] = useState<ScheduleZone>("Asia/Kolkata");
+  const [cadence, setCadence] = useState<Cadence>("ONCE");
+  const [occurrences, setOccurrences] = useState("2");
+  const [submission, setSubmission] = useState<Submission | null>(null);
+  const [scheduleError, setScheduleError] = useState("");
+  const pendingKey = useRef<RequestIdentity | null>(null);
+  const startedRun = useRef<number | null>(null);
+  const approved = campaign.status === "APPROVED" && campaign.template_snapshot_status === "captured";
+  const channels = useMemo(() => DISTRIBUTION_CHANNELS.filter(channel => selected.includes(channel)), [selected]);
+  const loadReadiness = useCallback((signal: AbortSignal) => getReadiness(campaign.id, signal), [campaign.id]);
+  const loadEstimate = useCallback((signal: AbortSignal) => estimateReach(campaign.id, channels, signal), [campaign.id, channels]);
+  const readiness = useDistributionResource(`readiness:${campaign.id}`, loadReadiness);
+  const estimate = useDistributionResource(approved && channels.length ? `${campaign.id}:${channels.join()}` : null, loadEstimate);
+  const providersReady = channels.every(channel => readiness.data?.[channel]?.ready) && !readiness.error;
+  const storageKey = `sandesh-distribution:${campaign.id}:${campaign.approved_at}`;
+
+  function reviewSchedule() {
+    setScheduleError("");
+    const payload: SchedulePayload = { channels };
+    if (timing === "now") {
+      setSubmission({ payload, description: `Queue ${channels.map(channel => CHANNEL_LABEL[channel]).join(" and ")} for the next worker tick.` });
+      return;
+    }
+    const instant = scheduleInstant(startsAt, zone);
+    if (!startsAt || !Number.isFinite(instant.getTime()) || instant.getTime() <= Date.now()) {
+      setScheduleError("Choose a future date and time in the selected timezone.");
+      return;
+    }
+    const count = cadence === "ONCE" ? 1 : Number(occurrences);
+    if (!Number.isInteger(count) || (cadence !== "ONCE" && (count < 2 || count > 12))) {
+      setScheduleError("Daily and weekly schedules require 2 to 12 occurrences.");
+      return;
+    }
+    payload.scheduled_at = instant.toISOString();
+    payload.cadence = cadence;
+    payload.occurrence_count = count;
+    setSubmission({ payload, description: `${channels.map(channel => CHANNEL_LABEL[channel]).join(" and ")} · ${formatInstant(payload.scheduled_at, zone)} (${ZONES[zone]}) · ${count} ${count === 1 ? "occurrence" : `${cadence.toLowerCase()} occurrences`}.` });
+  }
+
+  return <div className="space-y-5">
+    <DistributionPanel title="Channels">
+      {readiness.error && <InlineAlert tone="error" title="Could not load provider readiness">{readiness.error.message}</InlineAlert>}
+      <div className="grid gap-3 sm:grid-cols-2">
+        {DISTRIBUTION_CHANNELS.map(channel => {
+          const provider = readiness.data?.[channel];
+          return <div key={channel} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E3E1F1] bg-[#F9F8FD] p-3">
+            <label className="inline-flex items-center gap-2 text-sm font-semibold">
+              <input type="checkbox" checked={selected.includes(channel)} onChange={event => {
+                const checked = event.target.checked;
+                setSelected(current => checked ? [...current, channel] : current.filter(item => item !== channel));
+              }} className="size-4 accent-[#6D4FD3]" />
+              {CHANNEL_LABEL[channel]}
+            </label>
+            <ProviderBadge readiness={provider} />
+            {provider?.reason_code && <p className="w-full text-xs text-[#5B607A]">{reasonName(provider.reason_code)}</p>}
+          </div>;
+        })}
+      </div>
+    </DistributionPanel>
+
+    <DistributionPanel title="Reach estimate" action={<Button type="button" size="sm" variant="outline"
+      disabled={!approved || !channels.length || estimate.loading} onClick={estimate.refresh}>Refresh estimate</Button>}>
+      {!approved ? <p className="text-sm text-[#5B607A]">Approve the campaign and capture its templates to estimate reach.</p>
+        : channels.length === 0 ? <p className="text-sm text-[#5B607A]">Select Email, SMS, or both.</p>
+        : estimate.loading ? <p role="status" className="text-sm text-[#5B607A]">Estimating reach…</p> : null}
+      {estimate.error && <InlineAlert tone="error" title="Could not estimate reach">{estimate.error.message}</InlineAlert>}
+      {estimate.data && <>
+        <dl className="grid gap-3 sm:grid-cols-3" aria-label="Estimated reach">
+          <div className="rounded-lg bg-[#F4F3FB] p-3.5">
+            <dt className="text-xs font-semibold text-[#5B607A]">Distinct recipients</dt>
+            <dd className="text-2xl font-bold text-[#0F1222]">{estimate.data.unique_reachable_count}</dd>
+          </div>
+          {channels.map(channel => <div key={channel} className="rounded-lg border border-[#E3E1F1] p-3.5">
+            <dt className="text-xs font-semibold text-[#5B607A]">{CHANNEL_LABEL[channel]} reach</dt>
+            <dd className="text-2xl font-bold text-[#0F1222]">{estimate.data?.channels[channel]?.reachable_count ?? 0}</dd>
+          </div>)}
+        </dl>
+        <p className="text-xs text-[#5B607A]">{estimate.data.eligible_segment_count} eligible segment members · {formatInstant(estimate.data.estimated_at)} IST</p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {channels.map(channel => {
+            const counts = estimate.data?.channels[channel];
+            if (!counts) return null;
+            return <div key={channel} className="space-y-2 rounded-lg border border-[#E3E1F1] p-3.5 text-sm">
+              <h3 className="font-semibold">{CHANNEL_LABEL[channel]} breakdown</h3>
+              <p className="text-[#5B607A]">{counts.preferred_count} preferred language · {counts.fallback_count} default language</p>
+              {Object.entries(counts.by_selected_language).map(([code, count]) => <Badge key={code} className="mr-1" size="sm" showDot={false}>{languageName(code)} {count}</Badge>)}
+              {channel === "SMS" && <p className="font-medium">{counts.sms_segments} estimated rendered SMS segments</p>}
+              <p className="text-xs font-semibold text-[#5B607A]">Exclusions</p>
+              {Object.entries(counts.excluded_by_reason).length ? <ul className="space-y-1">
+                {Object.entries(counts.excluded_by_reason).map(([code, count]) => <li className="flex justify-between gap-2" key={code}><span>{reasonName(code)}</span><strong>{count}</strong></li>)}
+              </ul> : <p className="text-[#5B607A]">No channel exclusions</p>}
+            </div>;
+          })}
+        </div>
+      </>}
+    </DistributionPanel>
+
+    <DistributionPanel title="Approved language previews">
+      {campaign.linked_templates.filter(copy => copy.snapshot_at).length === 0 && <p className="text-sm text-[#5B607A]">Approved copy will appear here.</p>}
+      {campaign.linked_templates.filter(copy => copy.snapshot_at).map(copy => <details key={copy.template_id} open={copy.is_default || undefined} className="rounded-lg border border-[#E3E1F1] px-4 py-3">
+        <summary className="cursor-pointer text-sm font-semibold">
+          {copy.language_name || languageName(copy.language)} {copy.is_default && <Badge size="sm" variant="purple" showDot={false}>Default</Badge>} {copy.channel_hint_snapshot && <Badge size="sm" showDot={false}>{copy.channel_hint_snapshot}</Badge>}
+        </summary>
+        {copy.subject_snapshot && <p className="mt-3 text-sm font-medium">{copy.subject_snapshot}</p>}
+        <p className="mt-2 whitespace-pre-wrap break-words text-sm text-[#5B607A]">{copy.content_snapshot}</p>
+      </details>)}
+    </DistributionPanel>
+
+    <Can permission="campaigns.manage">
+      <DistributionPanel title="Send or schedule">
+        <fieldset disabled={!approved} className="space-y-4">
+          <legend className="sr-only">Delivery timing</legend>
+          <div className="flex flex-wrap gap-4 text-sm">
+            <label className="inline-flex items-center gap-2"><input type="radio" name="distribution-timing" checked={timing === "now"} onChange={() => setTiming("now")} className="accent-[#6D4FD3]" />Send now</label>
+            <label className="inline-flex items-center gap-2"><input type="radio" name="distribution-timing" checked={timing === "later"} onChange={() => setTiming("later")} className="accent-[#6D4FD3]" />Schedule for later</label>
+          </div>
+          {timing === "later" && <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <label className={labelClass}><span>Scheduled date and time</span><input type="datetime-local" className={controlClass} value={startsAt} onChange={event => setStartsAt(event.target.value)} /></label>
+            <label className={labelClass}><span>Timezone</span><select className={controlClass} value={zone} onChange={event => setZone(event.target.value as ScheduleZone)}>
+              {Object.entries(ZONES).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            </select></label>
+            <label className={labelClass}><span>Repeat</span><select className={controlClass} value={cadence} onChange={event => setCadence(event.target.value as Cadence)}>
+              <option value="ONCE">Once</option><option value="DAILY">Daily</option><option value="WEEKLY">Weekly</option>
+            </select></label>
+            {cadence !== "ONCE" && <label className={labelClass}><span>Occurrences (2–12)</span><input type="number" step={1} min={2} max={12} className={controlClass} value={occurrences} onChange={event => setOccurrences(event.target.value)} /></label>}
+          </div>}
+          {scheduleError && <InlineAlert tone="error">{scheduleError}</InlineAlert>}
+          <Button type="button" onClick={reviewSchedule} disabled={!approved || channels.length === 0 || !providersReady}>
+            {timing === "now" ? "Review send now" : "Review schedule"}
+          </Button>
+        </fieldset>
+      </DistributionPanel>
+    </Can>
+
+    {submission && <ConfirmActionDialog title={submission.payload.scheduled_at ? "Confirm schedule" : "Confirm send now"}
+      description={submission.description} confirmLabel={submission.payload.scheduled_at ? "Schedule delivery" : "Queue delivery"}
+      onClose={() => setSubmission(null)} onConfirm={async () => {
+        pendingKey.current = requestIdentity(storageKey, submission.payload, pendingKey.current);
+        const result = await submitSchedule(campaign.id, submission.payload, pendingKey.current.key);
+        const first = result.occurrences.find(run => run.ordinal === 1);
+        if (!first) throw new Error("The schedule returned without an occurrence.");
+        startedRun.current = first.id;
+        pendingKey.current = null;
+        try { sessionStorage.removeItem(storageKey); } catch { /* Browser storage is optional. */ }
+      }} onSuccess={() => {
+        setSubmission(null);
+        if (startedRun.current !== null) onScheduled(startedRun.current);
+      }}>
+      <p className="text-sm text-[#5B607A]">The worker resolves membership when the run starts and checks consent again before each attempt.</p>
+    </ConfirmActionDialog>}
+  </div>;
+}

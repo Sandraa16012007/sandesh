@@ -1,0 +1,251 @@
+"""Campaign-scoped schedule, run, and delivery API."""
+
+from datetime import timezone as utc
+
+from django.db import models
+from django.db.models import Count, Prefetch
+from django.shortcuts import get_object_or_404
+from drf_spectacular.utils import OpenApiParameter, extend_schema
+from rest_framework import serializers, viewsets
+from rest_framework.response import Response
+
+from apps.accounts.permissions import HasCampaignsManage, HasCampaignsView, IsAdminRole
+from apps.audit_logs.constants import AuditAction
+
+from .distribution_copy import CHANNELS, provider_readiness, reach_estimate
+from .distribution_models import CampaignDeliveryAttempt, CampaignMessage, CampaignOccurrence, CampaignSchedule, DeliveryStatus, OccurrenceStatus
+from .distribution_schedules import CADENCES, MAX_OCCURRENCES, OPEN_RUNS, cancel_schedule, create_schedule, distribution_audit, reschedule
+from .distribution_worker import MAX_ATTEMPTS, retry_message, same_approval
+from .models import Campaign
+from .smoke_delivery import SMOKE_PROVIDERS, SmokeError, configured_provider, run_probe
+from .views import CampaignPagination
+
+
+class UTCDateTimeField(serializers.DateTimeField):
+    def __init__(self, **kwargs):
+        super().__init__(default_timezone=utc.utc, **kwargs)
+
+
+class DistributionSerializer(serializers.ModelSerializer):
+    serializer_field_mapping = {**serializers.ModelSerializer.serializer_field_mapping, models.DateTimeField: UTCDateTimeField}
+
+
+class ChannelInput(serializers.Serializer):
+    channels = serializers.ListField(child=serializers.ChoiceField(choices=tuple(CHANNELS)), min_length=1, max_length=2)
+
+    def validate_channels(self, value):
+        if len(value) != len(set(value)):
+            raise serializers.ValidationError("Choose each channel once.")
+        return value
+
+
+class ScheduleInput(ChannelInput):
+    scheduled_at = UTCDateTimeField(required=False, allow_null=True, default=None)
+    cadence = serializers.ChoiceField(choices=tuple(CADENCES), default="ONCE")
+    occurrence_count = serializers.IntegerField(min_value=1, max_value=MAX_OCCURRENCES, default=1)
+
+
+class RescheduleInput(serializers.Serializer):
+    scheduled_at = UTCDateTimeField()
+
+
+class ProbeInput(serializers.Serializer):
+    channel = serializers.ChoiceField(choices=tuple(CHANNELS))
+    destination = serializers.CharField(max_length=254)
+    send = serializers.BooleanField(default=False)
+
+
+class RunSerializer(DistributionSerializer):
+    campaign_id = serializers.IntegerField(source="schedule.campaign_id")
+    channels = serializers.JSONField(source="schedule.channels")
+    approval_revision = UTCDateTimeField(source="schedule.approval_revision")
+
+    class Meta:
+        model = CampaignOccurrence
+        fields = ["id", "schedule_id", "campaign_id", "ordinal", "channels", "approval_revision", "scheduled_at",
+                  "status", "reason_code", "membership_resolved_at", "membership_count", "segment_id_snapshot", "finished_at"]
+
+
+class ScheduleSerializer(DistributionSerializer):
+    occurrences = RunSerializer(many=True)
+
+    class Meta:
+        model = CampaignSchedule
+        fields = ["id", "campaign_id", "channels", "cadence", "approval_revision", "created_at", "created_by",
+                  "cancelled_at", "occurrences"]
+
+
+class RunDetailSerializer(RunSerializer):
+    delivery_totals = serializers.SerializerMethodField()
+    schedule_cancellable = serializers.SerializerMethodField()
+    retry_attempt_limit = serializers.IntegerField(default=MAX_ATTEMPTS, read_only=True)
+
+    class Meta(RunSerializer.Meta):
+        fields = [*RunSerializer.Meta.fields, "delivery_totals", "schedule_cancellable", "retry_attempt_limit"]
+
+    def get_delivery_totals(self, obj) -> dict[str, int]:
+        counts = obj.messages.order_by().values("status").annotate(count=Count("pk"))
+        return {row["status"]: row["count"] for row in counts}
+
+    def get_schedule_cancellable(self, obj) -> bool:
+        return obj.schedule.cancelled_at is None and obj.schedule.occurrences.filter(status__in=OPEN_RUNS).exists()
+
+
+class AttemptSerializer(DistributionSerializer):
+    class Meta:
+        model = CampaignDeliveryAttempt
+        fields = ["number", "provider", "status", "reason_code", "provider_message_id", "reference", "started_at",
+                  "finished_at", "reconcile_at", "lookup_count", "transient_failure"]
+
+    def to_representation(self, instance):
+        values = super().to_representation(instance)
+        if not self.context.get("can_manage"):
+            for field in ("provider_message_id", "reference"):
+                values.pop(field)
+        return values
+
+
+class DeliverySerializer(DistributionSerializer):
+    attempts = AttemptSerializer(many=True)
+    retry_available = serializers.SerializerMethodField()
+
+    class Meta:
+        model = CampaignMessage
+        fields = ["id", "occurrence_id", "recipient_id", "channel", "status", "reason_code", "preferred_language",
+                  "selected_language", "selection", "template_snapshot_id", "sms_encoding", "sms_segments",
+                  "attempt_count", "attempts", "created_at", "updated_at", "accepted_at", "delivered_at", "next_attempt_at",
+                  "retry_available"]
+
+    def get_retry_available(self, obj) -> bool:
+        if (not self.context.get("retry_open") or obj.status != DeliveryStatus.FAILED
+                or not 0 < obj.attempt_count < MAX_ATTEMPTS):
+            return False
+        attempts = list(obj.attempts.all())
+        return bool(attempts and attempts[-1].transient_failure)
+
+    def to_representation(self, instance):
+        values = super().to_representation(instance)
+        if not self.context.get("can_manage"):
+            values.pop("recipient_id")
+        return values
+
+
+class DeliveryFilter(serializers.Serializer):
+    channel = serializers.ChoiceField(choices=tuple(CHANNELS), required=False)
+    status = serializers.ChoiceField(choices=DeliveryStatus.choices, required=False)
+    reason_code = serializers.CharField(max_length=64, required=False)
+    selected_language = serializers.CharField(max_length=8, required=False)
+
+
+class DistributionViewSet(viewsets.GenericViewSet):
+    queryset = Campaign.objects.all()
+    serializer_class = RunSerializer
+    pagination_class = CampaignPagination
+
+    def get_permissions(self):
+        if self.action == "test_send":
+            return [IsAdminRole()]
+        if self.action in {"create_schedule", "reschedule", "cancel_schedule", "retry"}:
+            return [HasCampaignsManage()]
+        return [HasCampaignsView()]
+
+    def get_serializer_context(self):
+        return {**super().get_serializer_context(), "can_manage": HasCampaignsManage().has_permission(self.request, self)}
+
+    def paged(self, rows, serializer, **context):
+        page = self.paginate_queryset(rows)
+        return self.get_paginated_response(serializer(page, many=True, context={**self.get_serializer_context(), **context}).data)
+
+    def run_queryset(self):
+        return CampaignOccurrence.objects.filter(schedule__campaign_id=self.get_object().pk).select_related("schedule")
+
+    @extend_schema(request=ChannelInput, responses={200: dict})
+    def reach(self, request, pk=None):
+        serializer = ChannelInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        campaign = self.get_object()
+        return Response(reach_estimate(campaign, serializer.validated_data["channels"]))
+
+    @extend_schema(
+        request=ScheduleInput, responses={201: ScheduleSerializer, 200: ScheduleSerializer},
+        parameters=[OpenApiParameter("Idempotency-Key", str, OpenApiParameter.HEADER, required=True)],
+    )
+    def create_schedule(self, request, pk=None):
+        serializer = ScheduleInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        schedule, created = create_schedule(pk, key=request.headers.get("Idempotency-Key"), request=request,
+                                            **serializer.validated_data)
+        return Response(ScheduleSerializer(schedule).data, status=201 if created else 200)
+
+    @extend_schema(responses=ScheduleSerializer(many=True))
+    def schedules(self, request, pk=None):
+        rows = self.get_object().schedules.order_by("-pk").prefetch_related(
+            Prefetch("occurrences", queryset=CampaignOccurrence.objects.order_by("ordinal")),
+        )
+        return self.paged(rows, ScheduleSerializer)
+
+    @extend_schema(request=RescheduleInput, responses=ScheduleSerializer)
+    def reschedule(self, request, pk=None, schedule_id=None):
+        serializer = RescheduleInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        schedule = reschedule(pk, schedule_id, serializer.validated_data["scheduled_at"], request)
+        return Response(ScheduleSerializer(schedule).data)
+
+    @extend_schema(request=None, responses=ScheduleSerializer)
+    def cancel_schedule(self, request, pk=None, schedule_id=None):
+        return Response(ScheduleSerializer(cancel_schedule(pk, schedule_id, request)).data)
+
+    @extend_schema(responses=RunSerializer(many=True))
+    def runs(self, request, pk=None):
+        return self.paged(self.run_queryset().order_by("-scheduled_at", "-pk"), RunSerializer)
+
+    @extend_schema(responses=RunDetailSerializer)
+    def run_detail(self, request, pk=None, run_id=None):
+        return Response(RunDetailSerializer(get_object_or_404(self.run_queryset(), pk=run_id)).data)
+
+    @extend_schema(parameters=[DeliveryFilter], responses=DeliverySerializer(many=True))
+    def deliveries(self, request, pk=None, run_id=None):
+        run = get_object_or_404(self.run_queryset(), pk=run_id)
+        filters = DeliveryFilter(data=request.query_params)
+        filters.is_valid(raise_exception=True)
+        rows = run.messages.filter(**filters.validated_data).order_by("pk").prefetch_related(
+            Prefetch("attempts", queryset=CampaignDeliveryAttempt.objects.order_by("number")),
+        )
+        retry_open = (
+            HasCampaignsManage().has_permission(request, self) and run.schedule.cancelled_at is None
+            and run.status in {OccurrenceStatus.ACTIVE, OccurrenceStatus.COMPLETED}
+            and same_approval(run.schedule.campaign, run.schedule)
+            and not self.run_queryset().filter(status__in=OPEN_RUNS).exclude(schedule_id=run.schedule_id).exists()
+        )
+        return self.paged(rows, DeliverySerializer, retry_open=retry_open)
+
+    @extend_schema(request=None, responses={202: DeliverySerializer})
+    def retry(self, request, pk=None, run_id=None, message_id=None):
+        message = retry_message(pk, run_id, message_id, request)
+        return Response(DeliverySerializer(message, context=self.get_serializer_context()).data, status=202)
+
+    @extend_schema(responses={200: dict})
+    def readiness(self, request, pk=None):
+        self.get_object()
+        return Response({channel: provider_readiness(channel) for channel in CHANNELS})
+
+    @extend_schema(request=ProbeInput, responses={200: dict})
+    def test_send(self, request, pk=None):
+        self.get_object()
+        serializer = ProbeInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        channel = data["channel"].lower()
+        provider = configured_provider(channel)
+        if provider not in SMOKE_PROVIDERS[channel]:
+            provider = "disabled"
+        status = 200
+        try:
+            result = run_probe(channel, data["destination"], send=data["send"], sms_mock_only=True)
+        except SmokeError as error:
+            reason = str(error).split(":", 1)[0]
+            result = {"result": "failed", "reason_code": reason.upper()}
+            status = 502 if reason.startswith("provider_") and reason != "provider_disabled" else 400
+        distribution_audit(AuditAction.CAMPAIGN_DISTRIBUTION_TEST_SEND, pk, request, channel=data["channel"],
+                           provider=provider, result=result["result"], dry_run=not data["send"])
+        return Response({"provider": provider, "channel": data["channel"], **result}, status=status)
