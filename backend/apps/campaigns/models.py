@@ -21,6 +21,7 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 
+from .engagement_models import EngagementEvent, EngagementFeedback, EngagementLink  # noqa: F401
 from .distribution_models import (  # noqa: F401 - Django discovers these models here.
     CampaignDeliveryAttempt,
     CampaignMessage,

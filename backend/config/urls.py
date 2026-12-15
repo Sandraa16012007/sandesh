@@ -8,6 +8,7 @@ from drf_spectacular.views import (
     SpectacularRedocView,
     SpectacularSwaggerView,
 )
+from apps.campaigns.engagement_api import BrevoCallbackView, PublicEngagementView
 
 urlpatterns = [
     # Admin
@@ -27,6 +28,8 @@ urlpatterns = [
     ),
 
     # Version 1 API Root
+    path("api/v1/public/engagement/<str:action>", PublicEngagementView.as_view(), name="public-engagement"),
+    path("api/v1/webhooks/brevo", BrevoCallbackView.as_view(), name="brevo-callback"),
     path("api/v1/auth/", include("apps.accounts.urls", namespace="accounts")),
     re_path(r"^api/v1/users", include("apps.accounts.user_urls", namespace="users")),
     re_path(r"^api/v1/audit-logs", include("apps.audit_logs.urls", namespace="audit_logs")),

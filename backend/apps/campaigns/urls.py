@@ -65,6 +65,10 @@ campaign_templates_detail = CampaignViewSet.as_view(
 )
 
 urlpatterns = [
+    path("/<int:pk>/engagement", DistributionViewSet.as_view({"get": "engagement"}), name="campaign-engagement"),
+    path("/<int:pk>/runs/<int:run_id>/engagement", DistributionViewSet.as_view({"get": "engagement"}), name="campaign-run-engagement"),
+    path("/<int:pk>/runs/<int:run_id>/deliveries/<int:message_id>/mock-engagement-link", DistributionViewSet.as_view({"get": "mock_engagement_link"}), name="campaign-mock-engagement-link"),
+    path("/<int:pk>/runs/<int:run_id>/deliveries/<int:message_id>/revoke-engagement-link", DistributionViewSet.as_view({"post": "revoke_engagement_link"}), name="campaign-revoke-engagement-link"),
     path("/<int:pk>/reach-estimate", DistributionViewSet.as_view({"post": "reach"}), name="campaign-reach-estimate"),
     path("/<int:pk>/schedule", DistributionViewSet.as_view({"post": "create_schedule"}), name="campaign-schedule"),
     path("/<int:pk>/schedules", DistributionViewSet.as_view({"get": "schedules"}), name="campaign-schedules"),
@@ -74,6 +78,8 @@ urlpatterns = [
     path("/<int:pk>/runs/<int:run_id>", DistributionViewSet.as_view({"get": "run_detail"}), name="campaign-run"),
     path("/<int:pk>/runs/<int:run_id>/deliveries", DistributionViewSet.as_view({"get": "deliveries"}), name="campaign-deliveries"),
     path("/<int:pk>/runs/<int:run_id>/deliveries/<int:message_id>/retry", DistributionViewSet.as_view({"post": "retry"}), name="campaign-delivery-retry"),
+    path("/<int:pk>/runs/<int:run_id>/deliveries/<int:message_id>/content", DistributionViewSet.as_view({"get": "message_content"}), name="campaign-delivery-content"),
+    path("/<int:pk>/runs/<int:run_id>/deliveries/<int:message_id>/attempts/<int:attempt_number>/content", DistributionViewSet.as_view({"get": "message_content"}), name="campaign-attempt-content"),
     path("/<int:pk>/provider-readiness", DistributionViewSet.as_view({"get": "readiness"}), name="campaign-provider-readiness"),
     path("/<int:pk>/provider-test-send", DistributionViewSet.as_view({"post": "test_send"}), name="campaign-provider-test-send"),
     path("", campaign_list, name="campaign-list"),

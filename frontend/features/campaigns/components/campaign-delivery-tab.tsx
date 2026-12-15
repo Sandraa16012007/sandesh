@@ -1,15 +1,16 @@
 "use client";
 
 import React, { useCallback, useState } from "react";
-import { cancelSchedule, getRun, listDeliveries, listRuns, retryDelivery } from "@/api/distribution";
+import { cancelSchedule, getDeliveryContent, getMockEngagementLink, getRun, listDeliveries, listRuns, retryDelivery } from "@/api/distribution";
 import { Can } from "@/components/auth";
 import { Button } from "@/components/ui/button";
 import { ConfirmActionDialog } from "@/features/users/components/confirm-action-dialog";
 import { InlineAlert } from "@/features/users/components/inline-alert";
-import { DELIVERY_STATUSES, type DeliveryFilters, type DeliveryStatus, type DistributionChannel } from "@/types/distribution";
+import { Modal } from "@/features/users/components/modal";
+import { DELIVERY_STATUSES, DISTRIBUTION_CHANNELS, type DeliveryFilters, type DeliveryStatus, type DistributionChannel } from "@/types/distribution";
 import { useDistributionResource } from "../hooks/useDistributionResource";
 import {
-  CHANNEL_LABEL, DistributionPanel, StatusBadge, controlClass, formatInstant, labelClass, languageName, reasonName, stateName,
+  CHANNEL_LABEL, SIMULATION_LABEL, DistributionPanel, StatusBadge, controlClass, formatInstant, labelClass, languageName, reasonName, stateName,
 } from "./distribution-display";
 
 type DeliveryAction = { kind: "cancel"; scheduleId: number } | { kind: "retry"; messageId: number; runId: number };
@@ -53,6 +54,7 @@ function RunDelivery({ campaignId, runId, languages, refreshRuns }: {
   const [action, setAction] = useState<DeliveryAction | null>(null);
   const [notice, setNotice] = useState("");
   const [reason, setReason] = useState("");
+  const [viewMessage, setViewMessage] = useState<number | null>(null);
   const loadRun = useCallback((signal: AbortSignal) => getRun(campaignId, runId, signal), [campaignId, runId]);
   const loadRows = useCallback((signal: AbortSignal) => listDeliveries(campaignId, runId, page, filters, signal), [campaignId, runId, page, filters]);
   const run = useDistributionResource(`${campaignId}:run:${runId}`, loadRun, POLL_MS);
@@ -84,6 +86,7 @@ function RunDelivery({ campaignId, runId, languages, refreshRuns }: {
       {current && <>
         <div className="flex flex-wrap items-center gap-3" aria-label="Run status">
           <StatusBadge status={current.status} />
+          {current.status === "COMPLETED" && !Object.entries(totals).some(([status, count]) => status !== "SKIPPED" && count > 0) && <strong className="text-sm">Completed · 0 messages sent</strong>}
           <span className="text-xs text-[#5B607A]">Scheduled {formatInstant(current.scheduled_at)} IST</span>
           {current.membership_count !== null && <span className="text-xs text-[#5B607A]">{current.membership_count} resolved recipients</span>}
           {current.reason_code && <span className="text-xs text-[#5B607A]">{reasonName(current.reason_code)}</span>}
@@ -102,7 +105,7 @@ function RunDelivery({ campaignId, runId, languages, refreshRuns }: {
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <label className={labelClass}><span>Filter channel</span><select className={controlClass} value={filters.channel ?? ""}
           onChange={event => updateFilter("channel", event.target.value as DistributionChannel)}>
-          <option value="">All channels</option><option value="EMAIL">Email</option><option value="SMS">SMS</option>
+          <option value="">All channels</option>{DISTRIBUTION_CHANNELS.map(channel => <option key={channel} value={channel}>{CHANNEL_LABEL[channel]}</option>)}
         </select></label>
         <label className={labelClass}><span>Filter status</span><select className={controlClass} value={filters.status ?? ""}
           onChange={event => updateFilter("status", event.target.value as DeliveryStatus)}>
@@ -126,7 +129,7 @@ function RunDelivery({ campaignId, runId, languages, refreshRuns }: {
           <thead className="bg-[#F4F3FB] text-xs text-[#5B607A]"><tr>{["Delivery", "Channel", "Outcome", "Selected language", "Timestamps (IST)", "Reason / action"].map(label => <th className="px-3 py-2.5" key={label} scope="col">{label}</th>)}</tr></thead>
           <tbody className="divide-y divide-[#E3E1F1]">{rows.data.results.map(row => <tr key={row.id} className="align-top">
             <td className="px-3 py-3"><span className="font-semibold">#{row.id}</span><p className="text-xs text-[#5B607A]">Contact hidden</p></td>
-            <td className="px-3 py-3">{CHANNEL_LABEL[row.channel]}{row.sms_segments !== null && <p className="text-xs text-[#5B607A]">{row.sms_segments} {row.sms_segments === 1 ? "segment" : "segments"} · {row.sms_encoding}</p>}</td>
+            <td className="px-3 py-3">{CHANNEL_LABEL[row.channel]}{SIMULATION_LABEL[row.channel] && <p className="text-xs text-[#5B607A]">{SIMULATION_LABEL[row.channel]}</p>}{row.sms_segments !== null && <p className="text-xs text-[#5B607A]">{row.sms_segments} {row.sms_segments === 1 ? "segment" : "segments"} · {row.sms_encoding}</p>}</td>
             <td className="px-3 py-3"><StatusBadge status={row.status} /><p className="mt-1 text-xs text-[#5B607A]">{row.attempt_count} {row.attempt_count === 1 ? "attempt" : "attempts"}</p></td>
             <td className="px-3 py-3">{row.selected_language ? languageName(row.selected_language) : "—"}
               {row.selection === "DEFAULT" && <p className="text-xs text-[#5B607A]">Default for {languageName(row.preferred_language)}</p>}</td>
@@ -137,6 +140,8 @@ function RunDelivery({ campaignId, runId, languages, refreshRuns }: {
               {row.next_attempt_at && row.status === "RETRYING" && <p>Next attempt {formatInstant(row.next_attempt_at)}</p>}
             </td>
             <td className="px-3 py-3"><span title={row.reason_code}>{row.reason_code ? reasonName(row.reason_code) : "—"}</span>
+              {!!row.missing_placeholders?.length && <p className="text-xs text-[#5B607A]">{row.missing_placeholders.join(", ")}</p>}
+              <Can permission="campaigns.manage"><Button type="button" size="sm" variant="ghost" className="mt-1" onClick={() => setViewMessage(row.id)}>View message</Button></Can>
               {row.retry_available && <Can permission="campaigns.manage"><Button type="button" size="sm" variant="outline" className="mt-1"
                 onClick={() => setAction({ kind: "retry", messageId: row.id, runId })}>Retry delivery</Button></Can>}</td>
           </tr>)}</tbody>
@@ -148,6 +153,7 @@ function RunDelivery({ campaignId, runId, languages, refreshRuns }: {
           <Button type="button" variant="outline" size="sm" disabled={!rows.data.next} onClick={() => setPage(p => p + 1)}>Next page</Button></div>
       </div>}
     </DistributionPanel>
+    {viewMessage !== null && <Can permission="campaigns.manage"><MessageContent campaignId={campaignId} runId={runId} messageId={viewMessage} onClose={() => setViewMessage(null)} /></Can>}
     {action && <ConfirmActionDialog title={action.kind === "cancel" ? "Cancel this schedule?" : "Retry this delivery?"}
       description={action.kind === "cancel" ? "Stop pending work and future occurrences in this schedule. Provider submissions already made retain their outcomes." : "Queue another attempt. The worker checks current consent and contact details before handing it to the provider."}
       cancelLabel={action.kind === "cancel" ? "Keep schedule" : "Close"}
@@ -161,4 +167,43 @@ function RunDelivery({ campaignId, runId, languages, refreshRuns }: {
         refresh();
       }} />}
   </>;
+}
+
+function MessageContent({ campaignId, runId, messageId, onClose }: { campaignId: number; runId: number; messageId: number; onClose: () => void }) {
+  const load = useCallback((signal: AbortSignal) => getDeliveryContent(campaignId, runId, messageId, signal), [campaignId, runId, messageId]);
+  const { data, loading, error, refresh } = useDistributionResource(`${campaignId}:${runId}:${messageId}`, load);
+  const [fixture, setFixture] = useState<{ url?: string; error?: boolean; loading?: boolean }>({});
+
+  async function loadFixture() {
+    setFixture({ loading: true });
+    try {
+      const { url } = await getMockEngagementLink(campaignId, runId, messageId);
+      setFixture({ url });
+    } catch {
+      setFixture({ error: true });
+    }
+  }
+
+  return <Modal open size="lg" title="View message" onClose={onClose}>
+    {loading && <p role="status">Loading saved message…</p>}
+    {error && <InlineAlert tone="error">
+      <p>{error.message}</p>
+      <Button className="mt-2" size="sm" variant="outline" type="button" onClick={refresh}>Retry loading message</Button>
+    </InlineAlert>}
+    {data && <div className="space-y-4 text-sm">
+      <div className="flex flex-wrap items-center gap-2"><strong>{SIMULATION_LABEL[data.channel] ?? CHANNEL_LABEL[data.channel]}</strong><StatusBadge status={data.outcome} />
+        {data.payload?.language && <span>{languageName(data.payload.language)}</span>}{data.attempt_number && <span>Attempt {data.attempt_number}</span>}</div>
+      {data.payload ? <>
+        {data.payload.masked_destination && <p>Destination {data.payload.masked_destination}</p>}
+        {data.payload.subject && <p className="font-semibold whitespace-pre-wrap">{data.payload.subject}</p>}
+        <p className="whitespace-pre-wrap break-words rounded-lg border border-[#E3E1F1] bg-[#F9F8FD] p-4">{data.payload.body}</p>
+      </> : <p>Message content is unavailable for this attempt.</p>}
+      {data.mock_engagement_available && <div className="space-y-2">
+        {fixture.error && <InlineAlert tone="error">The local SMS link is unavailable.</InlineAlert>}
+        {fixture.url ? <a className="inline-flex min-h-10 items-center font-semibold text-[#5B3FBD] underline"
+          href={fixture.url} target="_blank" rel="noreferrer">Open mock SMS link</a>
+          : <Button type="button" variant="outline" isLoading={fixture.loading} onClick={() => void loadFixture()}>Reveal local SMS link</Button>}
+      </div>}
+    </div>}
+  </Modal>;
 }

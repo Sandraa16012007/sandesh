@@ -11,12 +11,16 @@ from apps.audience.models import AudienceMember
 from apps.audit_logs.constants import AuditAction
 from apps.segments.services import segment_members_queryset
 
-from .distribution_copy import choose_delivery, organization_name, provider_readiness
+from apps.core.masking import mask_email, mask_phone
+
+from .distribution_copy import choose_delivery, organization_render_values, provider_readiness
 from .distribution_models import (
     PENDING_DELIVERIES, CampaignDeliveryAttempt, CampaignMessage, CampaignOccurrence, DeliveryStatus, OccurrenceStatus,
 )
 from .distribution_providers import failure_outcome, lookup, submit
 from .distribution_schedules import distribution_audit
+from .engagement import apply_evidence, local_evidence, process_engagement
+from .engagement_links import issue_link
 from .models import Campaign, CampaignStatus
 from .services import Conflict
 from .smoke_delivery import SmokeError
@@ -114,6 +118,7 @@ def save_choice(message, choice):
     message.selection = choice.selection
     message.sms_encoding = choice.encoding
     message.sms_segments = choice.segments
+    message.missing_placeholders = list(choice.missing_placeholders)
 
 
 def retry_due_at(attempt, now, seconds):
@@ -133,7 +138,11 @@ def finish_attempt(attempt, message, run, status, now, *, reason="", provider_id
     attempt.transient_failure = transient
     if status in {DeliveryStatus.UNKNOWN, DeliveryStatus.ACCEPTED} and attempt.provider in {"mailpit", "brevo"}:
         attempt.reconcile_at = now + timedelta(seconds=LOOKUP_DELAYS[0])
-    attempt.save(update_fields=["status", "finished_at", "reason_code", "provider_message_id", "transient_failure", "reconcile_at"])
+    attempt.save(update_fields=["status", "finished_at", "reason_code", "provider_message_id", "transient_failure", "reconcile_at",
+                                "submitted_payload"])
+    local_evidence(attempt, message, status.lower(), now, provider_id=provider_id)
+    if message.status != DeliveryStatus.SENDING:
+        return
     message.status = status
     message.reason_code = reason
     if status == DeliveryStatus.ACCEPTED:
@@ -142,7 +151,8 @@ def finish_attempt(attempt, message, run, status, now, *, reason="", provider_id
         message.status = DeliveryStatus.RETRYING
         message.next_attempt_at = retry_due_at(attempt, now, BACKOFF_SECONDS[attempt.number - 1])
     message.save(update_fields=["status", "reason_code", "accepted_at", "next_attempt_at", "preferred_language",
-                                "selected_language", "selection", "template_snapshot_id", "sms_encoding", "sms_segments", "updated_at"])
+                                "selected_language", "selection", "template_snapshot_id", "sms_encoding", "sms_segments",
+                                "missing_placeholders", "updated_at"])
     finish_if_done(run, now)
 
 
@@ -151,9 +161,12 @@ def perform_attempt(attempt_id):
     attempt = CampaignDeliveryAttempt.objects.get(pk=attempt_id)
     campaign, message, run = locked_message(attempt.message_id)
     attempt.refresh_from_db()
-    if attempt.status != DeliveryStatus.SENDING or message.status != DeliveryStatus.SENDING:
+    if attempt.status != DeliveryStatus.SENDING:
         return
     now = timezone.now()
+    if message.status != DeliveryStatus.SENDING:
+        finish_attempt(attempt, message, run, DeliveryStatus.CANCELLED, now, reason="MESSAGE_NO_LONGER_PENDING")
+        return
     if attempt.lease_until <= now:
         finish_attempt(attempt, message, run, DeliveryStatus.UNKNOWN, now, reason="ATTEMPT_LEASE_EXPIRED")
         return
@@ -164,16 +177,28 @@ def perform_attempt(attempt_id):
     member = AudienceMember.objects.select_for_update(of=("self",)).with_related().filter(pk=message.recipient_id).first()
     provider = provider_readiness(message.channel)
     choice = choose_delivery(member, message.channel, run.schedule.approved_copy, run.schedule.campaign_title,
-                             organization_name(), provider)
+                             organization_render_values(), provider, link_url="")
     save_choice(message, choice)
     reason = choice.reason or ("PROVIDER_CHANGED" if attempt.provider != provider["provider"] else "")
     if reason:
         finish_attempt(attempt, message, run, DeliveryStatus.SKIPPED, timezone.now(), reason=reason)
         return
+    if link_url := issue_link(attempt, message.channel, now):
+        choice = choice.with_tracking(message.channel, link_url)
+        save_choice(message, choice)
+    destination = None
+    if message.channel == "EMAIL":
+        destination = mask_email(choice.destination)
+    elif message.channel in {"SMS", "WHATSAPP"}:
+        destination = mask_phone(choice.destination)
+    attempt.submitted_payload = {"subject": choice.subject, "body": choice.body,
+                                 "language": choice.variant["language"], "masked_destination": destination}
     try:
         status, provider_id = submit(attempt.provider, choice, attempt.reference)
     except SmokeError as error:
         status, reason, transient = failure_outcome(error)
+        if status == DeliveryStatus.SKIPPED:
+            attempt.submitted_payload = None
         finish_attempt(attempt, message, run, status, timezone.now(), reason=reason, transient=transient)
     else:
         finish_attempt(attempt, message, run, status, timezone.now(), provider_id=provider_id)
@@ -200,19 +225,13 @@ def reconcile_attempt(attempt_id, now):
         attempt.lookup_count += 1
         if evidence:
             status, provider_id = evidence
-            attempt.status = message.status = status
-            attempt.reason_code = message.reason_code = "PROVIDER_DELIVERY_FAILED" if status == DeliveryStatus.FAILED else ""
-            attempt.provider_message_id = provider_id or attempt.provider_message_id
-            if status in {DeliveryStatus.ACCEPTED, DeliveryStatus.DELIVERED} and message.accepted_at is None:
-                message.accepted_at = now
-            if status == DeliveryStatus.DELIVERED:
-                message.delivered_at = now
-            message.save(update_fields=["status", "reason_code", "accepted_at", "delivered_at", "updated_at"])
+            event = local_evidence(attempt, message, status.lower(), now, source="lookup", provider_id=provider_id)
+            apply_evidence(event, attempt, message)
         if attempt.lookup_count < len(LOOKUP_DELAYS) and attempt.status in {DeliveryStatus.ACCEPTED, DeliveryStatus.UNKNOWN}:
             attempt.reconcile_at = now + timedelta(seconds=LOOKUP_DELAYS[attempt.lookup_count])
         else:
             attempt.reconcile_at = None
-        attempt.save(update_fields=["status", "reason_code", "provider_message_id", "lookup_count", "reconcile_at"])
+        attempt.save(update_fields=["lookup_count", "reconcile_at"])
 
 
 @transaction.atomic
@@ -228,7 +247,7 @@ def retry_message(campaign_id, run_id, message_id, request):
         raise Conflict("Only confirmed transient failures in a valid run can be retried.", code="retry_ineligible")
     member = AudienceMember.objects.with_related().filter(pk=message.recipient_id).first()
     choice = choose_delivery(member, message.channel, run.schedule.approved_copy, run.schedule.campaign_title,
-                             organization_name(), provider_readiness(message.channel))
+                             organization_render_values(), provider_readiness(message.channel))
     if choice.reason:
         raise Conflict("Delivery is no longer eligible.", code=choice.reason)
     message.status = DeliveryStatus.RETRYING
@@ -273,6 +292,7 @@ def dispatch_due():
                       .order_by("reconcile_at", "pk").values_list("pk", flat=True)[:4])
         for attempt_id in checks:
             reconcile_attempt(attempt_id, timezone.now())
+        process_engagement()
     finally:
         with connection.cursor() as cursor:
             cursor.execute("SELECT pg_advisory_unlock(%s)", [TICK_LOCK])

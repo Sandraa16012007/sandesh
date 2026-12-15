@@ -1,6 +1,6 @@
 # Milestone 3 Local Guide
 
-Phase 1A verifies the approval workflow. Phase 1B adds a one-recipient provider smoke command. Phase 2A adds backend reach estimates, scheduling, dispatch, and delivery outcomes. Phase 2B adds the Distribution, Delivery, and Integrations screens. The isolated demo uses Mailpit and mock SMS.
+Phase 1A verifies campaign approval. Phase 1B adds the protected provider smoke command. Phases 2A–2B add distribution, scheduling, delivery, and integration controls. Phases 3A–3B add delivery evidence, tracked links, public response pages, and campaign engagement reporting. The isolated demo uses Mailpit and mock SMS, WhatsApp, and Push.
 
 ## Local setup and regression commands
 
@@ -171,7 +171,7 @@ python scripts/studio_demo.py --phase-2a
 
 `campaigns.0010_distribution` creates schedules, occurrences, per-recipient/channel messages, and delivery attempts. The backend entrypoint applies it. For a stack already running, use `docker compose exec -T backend python manage.py migrate` and `docker compose restart worker translation-worker` to load the task and updated Beat configuration. The existing Beat process in `translation-worker` publishes `campaigns.dispatch_due_runs` on `celery` every five seconds. `worker` consumes it. The translation queue remains dedicated to translation steps.
 
-The demo creates a temporary Compose project, seeds the Phase 1A fixture, approves English and Hindi copy, estimates reach, submits Send now twice using the same idempotency key, and polls the worker-backed run and deliveries. It expects **5 Mailpit receipts, 3 simulated SMS, 2 SMS skips, and 10 unique delivery rows**. The isolated Mailpit and database are removed with the demo project. Add `--reuse-images` after building the regular stack to reuse its backend and AI images. The demo pins `mailpit` and `mock` even if the regular stack has provider credentials.
+The demo creates a temporary Compose project, seeds the Phase 1A fixture, approves English and Hindi copy, estimates reach, submits Send now twice using the same idempotency key, and polls the worker-backed run and deliveries. Under strict language selection it expects **4 Mailpit receipts, 2 simulated SMS, 4 skips, and 10 unique delivery rows**. The isolated Mailpit and database are removed with the demo project. Add `--reuse-images` after building the regular stack to reuse its backend and AI images. The demo pins `mailpit` and `mock` even if the regular stack has provider credentials.
 
 ### API calls and permissions
 
@@ -213,13 +213,15 @@ For a future weekly series send the following JSON to `/schedule` with a fresh i
 ### Run and delivery semantics
 
 - A schedule pins the complete approved template set, including language, default marker, channel hint, subject, and body. The campaign stays `APPROVED` while its occurrences move through `SCHEDULED`, `ACTIVE`, and `COMPLETED`. Revert requires closing or cancelling outstanding runs first. `CANCELLED` stops future work. `MISSED` means the scheduled start was over one hour old when the worker resumed. Recurrence advances by 24 hours or seven days in UTC.
-- At run start the worker resolves the current eligible segment once and persists recipient/channel rows in one transaction. An existing run resumes those rows after restart. Each attempt rechecks current cancellation, contact, consent, and opt-out under database locks. The approved preferred-language variant takes precedence over the approved compatible default. Rendering uses current recipient fields without preview sample values. The SMS count uses the final body, including GSM-7 escape units and UTF-16 surrogate pairs.
+- At run start the worker resolves the current eligible segment once and persists recipient/channel rows in one transaction. An existing run resumes those rows after restart. Each attempt rechecks current cancellation, contact, consent, and opt-out under database locks. Dispatch requires a compatible approved variant in the recipient’s preferred language. Rendering uses real audience and organization inputs. The SMS count uses the final body, including GSM-7 escape units and UTF-16 surrogate pairs.
 - `PENDING`, `SENDING` and `RETRYING` describe work in progress. `SIMULATED` records mock SMS. `ACCEPTED` means the provider accepted submission. `DELIVERED` requires positive evidence from Mailpit capture or a Brevo delivery event. `FAILED` records a confirmed rejection or a known failed delivery. `SKIPPED` includes a reason such as `GLOBAL_OPT_OUT`, `MISSING_CONTACT`, `CHANNEL_CONSENT_MISSING`, `NO_COMPATIBLE_APPROVED_COPY`, or `LIVE_CAP_REACHED`. `CANCELLED` marks unsent work stopped by cancellation.
 - `UNKNOWN` means a timeout, ambiguous response, or expired attempt lease could have crossed provider handoff. The stored attempt reference is used for bounded lookup. Mailpit searches the exact Message-ID. Brevo searches by provider ID or the unique tag attached to the request. A missing result leaves the attempt unresolved and ineligible for retry. `COMPLETED` means the run has no remaining send work, even when delivery reconciliation is pending. [Mailpit search](https://mailpit.axllent.org/docs/usage/search-filters/) · [Brevo event lookup](https://developers.brevo.com/reference/get-email-event-report)
 - Confirmed transient SMTP rejections or Brevo HTTP 429 responses can retry twice with 30- and 120-second minimum delays. Brevo retries also wait for the next UTC cap window. The worker processes bounded batches and keeps provider acceptance separate from receipt. TextBee and Gmail are outside dispatch. Brevo inbox receipt was confirmed for the Phase 1B smoke test. Phase 2A demo sends use Mailpit.
 - The scheduler takes a PostgreSQL advisory lock per tick. It uses 500-row membership inserts, starts up to four within-window runs, and claims up to eight message attempts per tick subject to a 20-second send budget. A crashed worker's outstanding claim becomes `UNKNOWN` after its two-minute lease. This leaves PostgreSQL as the source of truth even when a broker tick is lost.
 
 ### Phase 2B browser walkthrough
+
+Current runs use strict language selection. The Phase 2B verification log below records the earlier fallback behavior.
 
 From a clean checkout with Docker Desktop running, open a PowerShell window at the repository root. This command seeds the approved synthetic campaign in a fresh Compose project and keeps the project running until you press Enter. The terminal prints the campaign path, temporary credentials for each role, project name, and the loopback Mailpit URL. Keep this window open during the walkthrough.
 
@@ -237,9 +239,9 @@ $env:NEXT_PUBLIC_ENABLE_MSW = 'false'
 npm run dev -- --hostname 127.0.0.1 --port 3100
 ```
 
-1. Sign in at `http://127.0.0.1:3100/login` as the fixture manager. Open the printed campaign path, normally `/campaigns/1?tab=distribution`, or find **Community library hours** under **Campaigns** and open **Distribution**. Keep Email and SMS checked. Expect **5 email, 3 SMS, 5 distinct recipients** and **3 rendered SMS segments**. The SMS exclusions are missing contact and missing SMS consent. English is the approved default. Hindi has its own approved copy.
+1. Sign in at `http://127.0.0.1:3100/login` as the fixture manager. Open the printed campaign path, normally `/campaigns/1?tab=distribution`, or find **Community library hours** under **Campaigns** and open **Distribution**. Keep Email and SMS checked. Expect **4 email, 2 SMS, 4 distinct recipients** and **2 rendered SMS segments**. Tamil is missing on both channels. SMS also excludes one missing contact and one missing SMS consent.
 2. Under **Send or schedule**, choose **Schedule for later**. Pick a time at least a minute in the future and select the timezone used to enter it. Choose **Once**, review the schedule, and confirm. The app opens **Delivery** for the new run. It updates automatically. Expect **Scheduled → Active → Completed**. `Active` can be brief because the worker handles batches every five seconds. Daily and weekly schedules accept two through twelve occurrences.
-3. In **Delivery**, wait for totals of **5 Delivered, 3 Simulated, 2 Skipped**. A short **Provider accepted** interval can precede Mailpit confirmation. Filter by SMS or status, then inspect the English **Default for Tamil** row and the Hindi preferred-language row. Open the printed Mailpit URL and check the five captured library messages. The Tamil synthetic recipient gets the approved English body. `Unknown outcome` keeps Retry unavailable. A confirmed eligible failure can expose **Retry delivery** for a manager.
+3. In **Delivery**, wait for totals of **4 Delivered, 2 Simulated, 4 Skipped**. A short **Provider accepted** interval can precede Mailpit confirmation. Filter by status or channel. The Tamil recipient has two missing-translation skips. Open the printed Mailpit URL and check the four captured library messages. `Unknown outcome` keeps Retry unavailable. A confirmed eligible failure can expose **Retry delivery** for a manager.
 4. Schedule another run several minutes in the future. Open **Delivery**, choose **Cancel schedule**, and confirm. Expect **Cancelled** and no additional Mailpit messages from that run.
 5. Sign in as the fixture administrator. Open **Integrations** from the sidebar, pick the campaign, or use the campaign’s own **Integrations** tab. Expect Mailpit and Mock SMS readiness with configured live caps. Select SMS, enter `+12025550101`, choose **Dry run**, then **Review test send** and confirm. Expect **Test SMS simulated**. The administrator probe is hidden for the manager and the backend enforces that role. Provider credentials and allowlist entries stay in the backend.
 6. Press Enter in the fixture terminal to remove only its temporary project. Stop the fixture frontend with Ctrl+C. Start the same two commands again for a clean approved campaign and a fresh Mailpit inbox.
@@ -265,6 +267,20 @@ docker compose logs --tail 40 worker translation-worker
 ```
 
 If a fixture run stays Scheduled, confirm the time entered and its displayed timezone, then check Beat and the `celery` queue. If it completes with **Provider accepted**, allow time for lookup and check the Mailpit inbox. **Unknown outcome** needs positive receipt evidence. Cancelling a schedule stops pending work and future occurrences while preserving submissions already handed to a provider.
+
+### Delivery regression and four-channel walkthrough
+
+`CMP-2026-00005` had one frozen English `ANY` template. Its body referenced `organization_name` and `contact_info`. The two recipients had no organization name, the local database had no active organization, and the worker left `contact_info` out of the render context. The historical run retains its four `RENDER_FAILED` rows. New runs use configured `CAMPAIGN_ORGANIZATION_NAME` and `CAMPAIGN_CONTACT_INFO`, or the active organization name and website. Provide real organizational details for that campaign or revise its draft to remove the unsupported placeholders, link approved Hindi copy, and reapprove it. No historical payload was reconstructed.
+
+```powershell
+docker compose exec -T backend python manage.py migrate
+docker compose restart worker translation-worker
+python scripts/studio_demo.py --delivery-fix --reuse-images
+```
+
+For the interactive fixture use `python scripts/studio_demo.py --delivery-fix --phase-2b` and the Phase 2B frontend commands above. Open Distribution and check all four channels. Each has two reachable recipients and one missing approved Tamil translation, counted once across the selected channels. Queue Send now. Delivery should settle at **2 Delivered, 6 Simulated, 4 Skipped**. Use **View message** for the English and Hindi SMS, WhatsApp, and Push rows. Compare the two email subjects and bodies with the fixture Mailpit inbox printed by the runner. On the regular stack, Mailpit is `http://localhost:8025`. The isolated fixture can publish that port with `--mailpit-port 8025` when it is free. Mock WhatsApp requires a phone and channel consent. Mock Push uses the internal audience ID and Push consent. To add Tamil copy, use the manual template creation link, link the language on a draft campaign, and submit that campaign for approval.
+
+Managers and administrators can use `GET /api/v1/campaigns/{id}/runs/{run_id}/deliveries/{message_id}/content`, or `/attempts/{number}/content` under the same delivery path, to read the saved payload for that attempt. The response includes the outcome, provider, language, subject, body and masked destination. Older attempts and skips can return `payload: null`.
 
 ### Phase 2B regressions
 
@@ -335,15 +351,143 @@ The run reused existing frontend dependencies and environment files. Real model 
 | Celery and Compose | `config.settings.base` uses JSON, Redis `/1` for broker and `/2` for results, and the Django timezone. The single Beat process in `translation-worker` publishes `campaigns.dispatch_translation_step` and `campaigns.dispatch_due_runs` to `celery`, consumed by `worker`. `campaigns.translate_job_step` routes to `translation`, consumed by `translation-worker` with concurrency and prefetch of 1. |
 | Campaign detail and components | `frontend/app/campaigns/[id]/page.tsx` renders `frontend/features/campaigns/pages/detail.tsx`. The existing tabs are **Overview**, **Templates** (`?tab=templates`), and **Generate with AI** (`?tab=ai`). Extend this tab navigation for Distribution. Reuse `CampaignTemplatesTab` for approved-copy preview and the Overview history section for lifecycle context. Keep `AuthGate permission="campaigns.view"` on the page and use `Can permission="campaigns.manage"` for controls. Reuse `AppShell`, `Badge`, `Button`, `InlineAlert`, `ConfirmActionDialog`, `useCampaign`, and `useCampaignHistory`. Dashboard `kpi-cards.tsx` and `audience-language-chart.tsx` provide the patterns for reach and language summaries. |
 
-## Later-phase engagement contract
+## Phase 3A engagement
 
-Paths below are proposed relative to `/api/v1`.
+### Local setup and fixture replay
 
-| Operation | Request | Minimum response |
+Run from the repository root. The first command builds disposable images if needed and replays authenticated callbacks with a generated fixture secret. Pass `--reuse-images` when the regular Compose images are already built.
+
+```powershell
+python scripts/studio_demo.py --phase-3a
+python scripts/studio_demo.py --phase-3a --phase-2b
+```
+
+The interactive fixture prints the manager credentials and Mailpit URL. In a second PowerShell window, start a frontend for this fixture. A running frontend in the same directory has a Next.js dev lock. Use a separate checkout for that frontend if you need both servers.
+
+```powershell
+Set-Location frontend
+npm ci --cache .npm --no-audit --no-fund
+$env:BACKEND_INTERNAL_URL = 'http://127.0.0.1:18000'
+$env:NEXT_PUBLIC_ENABLE_MSW = 'false'
+npm run dev -- --port 3101
+```
+
+1. Sign in at `http://localhost:3101/login`. Open the printed campaign path, select **Distribution**, and enable Email, SMS, WhatsApp, and Push. It should show two reachable recipients on each channel and one recipient missing approved Tamil copy. Queue **Send now**.
+2. In **Delivery**, wait for **2 Delivered, 6 Simulated, 4 Skipped**. Use **View message** to check the English and Hindi simulations. Open both email messages in Mailpit and compare their subjects and bodies with the saved payloads. The English subject is **Library hours** and the Hindi subject is **पुस्तकालय का समय**.
+3. Open the email’s final link. For SMS, use the manager-only fixture route below to retrieve the URL from a simulated row. Both open the same **Campaign response** screen. Opening a second time counts once per message. Submit feedback and confirm participation separately. The unsubscribe button reveals a second confirmation. Only the confirmation POST changes consent.
+4. Read the run summary. Expect one visit per distinct message opened. On the automated fixture, expect **2 visits, 1 feedback, 1 participation, 1 unsubscribe**, one classified comment, no Brevo opens, and one authenticated unmatched callback retained after replay. To rerun from scratch, press Enter in the fixture terminal and start it again.
+
+For the standard local Compose stack, set the following in the ignored root `.env` file. Apply migrations `0011_saved_delivery_payload` and `0012_engagement_events` before running the worker with the new code. Use `docker compose up -d backend worker translation-worker` to apply environment changes and keep the single Beat process in `translation-worker`. Mailpit is at `http://localhost:8025`.
+
+```dotenv
+CAMPAIGN_EMAIL_PROVIDER=mailpit
+CAMPAIGN_SMS_PROVIDER=mock
+CAMPAIGN_ENGAGEMENT_ENABLED=true
+CAMPAIGN_PUBLIC_BASE_URL=http://localhost:3000
+CAMPAIGN_ENGAGEMENT_FIXTURE=false
+CAMPAIGN_ENGAGEMENT_DESTINATION=
+CAMPAIGN_BREVO_WEBHOOK_SECRET=
+```
+
+```powershell
+docker compose exec -T backend python manage.py migrate
+docker compose up -d backend worker translation-worker
+docker compose exec -T backend python manage.py makemigrations --check --dry-run
+docker compose exec -T backend python -m pytest -p no:cacheprovider -q apps/campaigns/tests/test_distribution.py apps/campaigns/tests/test_engagement.py
+docker compose logs --tail 100 worker translation-worker
+```
+
+If a receipt remains **Provider accepted**, check the worker for due-run ticks and Mailpit lookup. The same tick processes unmatched callbacks and one pending local sentiment analysis. If tracking links are missing, check `CAMPAIGN_ENGAGEMENT_ENABLED` and the frontend origin in both backend and worker. Existing sent payloads retain their original text and links. The public URL uses HTTP only on loopback and rejects the example `.invalid` placeholder.
+
+### Phase 3B API handoff
+
+Paths are relative to `/api/v1`. Use the authenticated campaign client and reuse the existing `campaigns.view` route guard, `campaigns.manage` controls, and Delivery status badges. The summary covers the lifetime of the selected campaign or run.
+
+| Route | Request and permission | Response |
 | --- | --- | --- |
-| Engagement ingestion, provider callback or tracking endpoint | Verified provider event ID or signed opaque tracking token referencing a delivery, `event_type` (`OPEN`, `CLICK`, `RESPONSE`, `UNSUBSCRIBE`), `occurred_at`, source/provider, deduplication identifier, and optional allowlisted metadata such as `link_id` | `event_id`, server-derived `delivery_id`, `run_id`, `campaign_id`, `channel`, selected `language`, `event_type`, `occurred_at`, `received_at`, and replay outcome for authenticated ingestion. Public tracking responses minimize exposed data. |
-| `GET /campaigns/{id}/runs/{run_id}/engagement` | Time window, optional `channel`, `language`, `event_type` and pagination | Counts by event type, channel and selected language, unique engaged recipients, delivered denominator, reporting window and `as_of`. A scoped event view can expose the ingestion response fields with masking. `campaigns.view`. |
+| `GET /campaigns/{id}/engagement` | `campaigns.view` | Campaign totals with `run_id: null`. |
+| `GET /campaigns/{id}/runs/{run_id}/engagement` | `campaigns.view` and run belongs to the campaign | Same schema for one run. |
+| `GET /campaigns/{id}/runs/{run_id}/deliveries/{message_id}/mock-engagement-link` | `campaigns.manage`, fixture enabled, unexpired simulated SMS | `{"url":"…/engage#…"}`. Keep the response out of logs and caches. |
+| `POST /campaigns/{id}/runs/{run_id}/deliveries/{message_id}/revoke-engagement-link` | `campaigns.manage`, empty body | `{"revoked": number}`. Revokes links already issued for the message and audits the mutation. |
+| `POST /public/engagement/visit` | `{"token":"…"}` | `{"action":"visit","recorded":true,"destination":null}`. Duplicate valid POSTs return `recorded:false`. |
+| `POST /public/engagement/status` | `{"token":"…"}` | Read-only `has_destination`, `feedback_submitted`, `participation_confirmed`, `unsubscribe_processed`, and `unsubscribed` flags. |
+| `POST /public/engagement/feedback` | Token, integer `rating` from 1 to 5, optional `comment` up to 1,000 characters | Same response shape. The first submission is retained. |
+| `POST /public/engagement/participate` and `/public/engagement/unsubscribe` | Token and `confirm:true` | Same response shape. Each action has its own deduplication key. |
+| `POST /webhooks/brevo` | `X-Sandesh-Webhook-Secret`, JSON `event`, `message-id` or the campaign tag, `ts_event` or `ts` | HTTP 202 with `result` of `matched`, `pending`, or `ignored`. HTTP 403 for missing or incorrect authentication. |
 
-Deduplicate callbacks and engagement events, verify their origin, and handle out-of-order receipts without regressing a terminal delivery state. Unsubscribe must update the audience's global opt-out so later attempts honor it. Compute rates from documented denominators and return a null rate where the denominator is zero.
+Summaries include `campaign_id`, `run_id`, `as_of`, `delivery[]` grouped by channel, selected language, and current status, `metrics` with unique message counts per action, `by_language[]` grouped by channel, sent language, and action, `unique_engaged_recipients` deduplicated across public visits, feedback and participation, `sentiment` status counts, `sentiment_labels` for classified feedback, and `availability`. Availability gives tracking configuration, tracked message evidence, configured Brevo callbacks, Brevo attempts, observed provider open events, and channels with a receipt-capable transport. A zero with unavailable evidence should display as unavailable. For denominators, use the relevant channel’s delivery rows and name the status used. Keep `ACCEPTED`, `DELIVERED`, `SIMULATED`, and `UNKNOWN` separate.
 
-For the next PRD update, record the local provider smoke gates and Phase 2 run-start membership rules in Section 17.2. Add the Distribution, Delivery, and Integrations screens and their endpoint permissions to the screen specification.
+Brevo callback authentication uses a dedicated header secret. Brevo’s `id` identifies the webhook configuration. Replay identity uses the provider message ID or campaign attempt tag, normalized event kind, and source timestamp. Early unmatched callbacks retry every minute for up to seven days. Provider lookups use the existing message ID or unique tag. A delivery confirmation can advance unknown or failed evidence. A delayed acceptance or bounce cannot downgrade a confirmed delivery. Provider opens, proxy opens, click reports, and campaign link visits are separate metrics. Brevo’s provider unsubscribe is retained as provider evidence. The SANDESH consent flag changes through the confirmed public POST or existing staff controls. SMS dispatch remains mock-only. [Brevo secure callbacks](https://developers.brevo.com/docs/secured-webhooks) · [Brevo transactional events](https://developers.brevo.com/docs/transactional-webhooks)
+
+Links expire seven days after issue. Tokens are opaque and hashed for lookup. Their URL fragment is cleared by the landing page and excluded from HTTP request paths. The optional onward destination comes from the server’s HTTPS `CAMPAIGN_ENGAGEMENT_DESTINATION` setting pinned at send time. The public API returns a generic unavailable response for expired, revoked, or unknown tokens and rate-limits submissions in Redis to 60 per minute per directly connected address. Its operator-only saved-message view contains the exact transmitted body. Treat that body as sensitive.
+
+Each first visit adds 1 point, feedback adds 8, and explicit participation adds 12, capped at 100. These actions update `last_engaged_at`. Provider open, proxy open, and unsubscribe add zero points. An audience member who opts out before the next run is excluded when membership is resolved. Send-time checks also block members who opt out after resolution. Feedback comments stay local. The local sentiment service supports English, Hindi, Malayalam, Bengali, and Marathi. Rating-only feedback, unsupported languages, and text the service cannot classify remain `unclassified`. The other statuses are `pending`, `classified`, and `failed`.
+
+For the next PRD update, record preferred-language-only delivery, confirmed opt-out and the scoring rule in Section 17.2. Phase 3B can consume the scoped summary and availability fields on campaign detail. Global dashboards and deployment belong to Phase 4.
+
+### Observed verification
+
+- Authenticated Edge walkthrough on 2026-12-14. Distribution showed two recipients per channel and one missing Tamil translation. Delivery showed two confirmed Mailpit receipts, six simulated records, and four Tamil skips. Both Mailpit messages were opened and checked against the approved English and Hindi subjects and bodies. All six simulated payloads were opened from Delivery. The browser used the isolated fixture’s printed Mailpit port.
+- The isolated replay recorded two unique visits across Mailpit and mock SMS, one rating, one participation, and one confirmed unsubscribe. The worker classified the fixture comment locally. The replay rejected an unauthenticated Brevo fixture and retained one early unmatched callback across duplicate deliveries. The browser opened the actual Mailpit link, recorded participation, and showed the separate unsubscribe confirmation.
+- The normal-stack Django suite passed 503 tests with the Mailpit receipt test enabled. The existing static-files and Celery collection warnings appeared. The local sentiment service passed 29 tests. Frontend passed 107 tests. The production build, standalone TypeScript check, and Ruff on changed files passed. Frontend lint reported 23 warnings and zero errors.
+- Migrations `0011` and `0012` applied to the regular local database. Rechecking `CMP-2026-00005` showed its original English approval and all four historical skips intact. Brevo verification used local fixtures. No live provider call was made.
+
+## Phase 3B browser walkthrough
+
+From a clean checkout with Docker Desktop open, run the isolated fixture in PowerShell. It prints the manager credentials, Compose project, Mailpit URL, campaign path, and offline Brevo run ID. Keep the terminal open. Use `--reuse-images` if the regular Compose images are already built.
+
+```powershell
+python scripts/studio_demo.py --phase-3b
+```
+
+In a second PowerShell window at the repository root, start Next.js. Use a separate checkout for this frontend if the regular frontend already holds this checkout’s Next.js dev lock.
+
+```powershell
+Set-Location frontend
+npm ci --cache .npm --no-audit --no-fund
+$env:BACKEND_INTERNAL_URL = 'http://127.0.0.1:18000'
+$env:NEXT_PUBLIC_ENABLE_MSW = 'false'
+npm run dev -- --hostname 127.0.0.1 --port 3101
+```
+
+1. Sign in at `http://127.0.0.1:3101/login` as the fixture manager. Open the printed campaign path. Select Email and SMS in **Distribution**. Schedule **Daily**, **2 occurrences**, with the first about a minute ahead. The first run should finish with **2 Delivered, 2 Simulated, 2 Skipped**. The Tamil recipient lacks approved copy.
+2. In the printed Mailpit inbox, open the English message **Library hours**. Before following its link, open **Engagement** for the first run. Expect **0 tracked visits** and **Unavailable** for provider and proxy opens. Opening a Mailpit message does not report a Brevo open. Follow the email link, then choose **Open campaign information** to exercise the server-approved redirect to the isolated backend’s local health page.
+3. In **Delivery** for the first run, open the English simulated SMS with **View message**, then **Reveal local SMS link** and **Open mock SMS link**. Select **Leave feedback or participate** and submit a rating of 5 with the optional comment **This notice was helpful.** Confirm participation separately. Reopen the link to check that both completed states are shown. Replayed POSTs return `recorded:false` and leave counts unchanged.
+4. Reopen the SMS link and choose **Unsubscribe**. Consent remains unchanged until you choose **Confirm unsubscribe**. Reopen the confirmation page to see **You are already unsubscribed**. The first run now has **2 tracked visits, 1 feedback response, 1 participation, 1 unsubscribe**. It should show a 5-star rating and one classified comment once the worker runs. SMS opens stay **Unavailable**.
+5. Move the remaining occurrence forward using the existing manager API below. It should resolve two recipients and produce **1 Delivered, 1 Simulated, 2 Skipped**. The unsubscribed English recipient is excluded before membership is saved, so Delivery has no row for that recipient. The two skip rows belong to the Tamil recipient.
+6. Select the printed offline Brevo run in **Engagement**. It starts with one **Provider accepted** email and open metrics unavailable. Replay the authenticated fixtures below and refresh. Expect **1 Delivered, 1 provider open, 1 proxy open** and a **Brevo · fixture** badge. Repeating the replay preserves the totals. The Mailpit run stays separate.
+7. Press Enter in the fixture terminal to remove its disposable Compose project. Restart the same script to reproduce the walkthrough from an approved campaign with an empty Mailpit inbox.
+
+Reschedule the pending occurrence from PowerShell. Enter the fixture manager password when prompted. The command uses the login API and keeps its bearer token out of the displayed output.
+
+```powershell
+$fixtureApi = 'http://127.0.0.1:18000/api/v1'
+$campaignId = Read-Host 'Campaign number from the printed browser path'
+$fixtureManager = Get-Credential -UserName 'manager@example.test' -Message 'Enter the fixture manager password'
+$loginBody = @{email = $fixtureManager.UserName; password = $fixtureManager.GetNetworkCredential().Password} | ConvertTo-Json
+$fixtureSession = Invoke-RestMethod -Method Post -Uri "$fixtureApi/auth/login" -ContentType 'application/json' -Body $loginBody
+$fixtureAuth = @{Authorization = "Bearer $($fixtureSession.access)"}
+$recurring = (Invoke-RestMethod -Uri "$fixtureApi/campaigns/$campaignId/schedules" -Headers $fixtureAuth).results |
+  Where-Object cadence -eq 'DAILY' | Select-Object -First 1
+$soon = @{scheduled_at = [DateTimeOffset]::UtcNow.AddSeconds(15).ToString('o')} | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri "$fixtureApi/campaigns/$campaignId/schedules/$($recurring.id)/reschedule" -Headers $fixtureAuth -ContentType 'application/json' -Body $soon
+$demoProject = Read-Host 'Fixture Compose project name'
+docker exec "${demoProject}-backend-1" python manage.py replay_engagement_fixture replay $campaignId
+```
+
+The public routes are `/engage`, `/engage/redirect`, `/engage/feedback`, and `/engage/unsubscribe`. They take their credential from the link fragment, then remove it from the current URL. Action pages inspect saved state without adding a visit or mutating consent. The redirect resolves its destination through the backend visit response. Invalid, expired, and revoked links use one unavailable state. The default isolated setup needs no provider keys, accounts, or tunnel. Its generated callback secret stays inside the fixture.
+
+The Engagement tab uses `campaigns.view`. The Delivery shortcut for the local SMS link uses `campaigns.manage` and only appears when the fixture flag is enabled. The summary API adds `coverage[]` with historical providers and tracked-action availability for each channel and sent language, plus `ratings`. Measured zero requires evidence that the corresponding group is tracked. Provider and proxy opens are shown for cohorts with observed provider open evidence. Clicks in SANDESH are labeled **Tracked visits** and are counted once per message. Historical provider badges distinguish Mailpit, simulated channels, live Brevo, and the offline Brevo fixture.
+
+```powershell
+docker compose exec -T -e RUN_MAILPIT_SMOKE_TEST=1 backend python -m pytest -p no:cacheprovider -q
+Set-Location frontend
+npm run test -- --maxWorkers=2
+npm run lint
+npm run build
+npx tsc --noEmit
+```
+
+The authenticated Edge run on 2026-12-15 verified the Mailpit and SMS links, the backend-approved redirect, mobile feedback and unsubscribe at 390px, duplicate POSTs, the already-completed states after reopening the link, and exclusion from the later occurrence. Before following either link, opening the Mailpit message left both provider open metrics unavailable and tracked visits at zero. The local run finished with **2 visits, 1 feedback, 1 participation, 1 unsubscribe** and one locally classified comment. The separately seeded Brevo fixture moved from **Provider accepted** to **Delivered** with **1 provider open and 1 proxy open** after authenticated replay.
+
+Local regressions passed with **504 Django tests** including Mailpit and **111 frontend tests**. The production build, TypeScript check, changed backend Ruff checks, and migration check passed. Frontend lint reported 23 existing warnings and zero errors. Live Brevo callback registration, receipt updates, and open classification still need verification against Brevo. SMS remains simulated.

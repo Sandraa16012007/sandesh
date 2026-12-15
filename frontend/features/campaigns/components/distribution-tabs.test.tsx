@@ -11,6 +11,7 @@ import { store } from "@/lib/store";
 import type { Campaign } from "@/types/campaigns";
 import type { DistributionDelivery, DistributionRunDetail, Readiness } from "@/types/distribution";
 import { CampaignDeliveryTab } from "./campaign-delivery-tab";
+import { CampaignEngagementTab } from "./campaign-engagement-tab";
 import { CampaignDistributionTab } from "./campaign-distribution-tab";
 import { CampaignIntegrationsTab } from "./campaign-integrations-tab";
 import CampaignDetailPage from "../pages/detail";
@@ -28,6 +29,8 @@ const campaign = {
 const readiness: Readiness = {
   EMAIL: { provider: "mailpit", mode: "local", ready: true, reason_code: "", live_daily_cap: null, allowlist_configured: null },
   SMS: { provider: "mock", mode: "local", ready: true, reason_code: "", live_daily_cap: null, allowlist_configured: null },
+  WHATSAPP: { provider: "mock", mode: "local", ready: true, reason_code: "", live_daily_cap: null, allowlist_configured: null },
+  PUSH: { provider: "mock", mode: "local", ready: true, reason_code: "", live_daily_cap: null, allowlist_configured: null },
 };
 const run: DistributionRunDetail = {
   id: 31, schedule_id: 16, ordinal: 1, channels: ["EMAIL", "SMS"], scheduled_at: date, status: "ACTIVE", reason_code: "",
@@ -132,7 +135,7 @@ describe("Campaign distribution screens", () => {
     expect(within(table).getAllByText("Contact hidden")).toHaveLength(3);
     const totals = screen.getByLabelText("Delivery totals");
     expect(within(totals).getByText("8")).toBeInTheDocument();
-    expect(within(within(table).getByText("Unknown outcome").closest("tr")!).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(within(table).getByText("Unknown outcome").closest("tr")!).queryByRole("button", { name: "Retry delivery" })).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Filter status"), { target: { value: "FAILED" } });
     await waitFor(() => expect(mockApi.listDeliveries).toHaveBeenLastCalledWith(7, 31, 1, { status: "FAILED" }, expect.any(AbortSignal)));
     fireEvent.click(await screen.findByRole("button", { name: "Next page" }));
@@ -154,6 +157,49 @@ describe("Campaign distribution screens", () => {
     expect(await screen.findByText("Schedule cancelled.")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole("button", { name: "Cancel schedule" })).not.toBeInTheDocument());
     expect(mockApi.cancelSchedule).toHaveBeenCalledWith(7, 16);
+  });
+
+  it("shows zero sends and unavailable payloads for historical skipped attempts", async () => {
+    mockApi.getRun.mockResolvedValue({ ...run, status: "COMPLETED", delivery_totals: { SKIPPED: 1 } });
+    mockApi.listDeliveries.mockResolvedValue({ count: 1, next: null, previous: null, results: [{
+      ...baseRow, status: "SKIPPED", selected_language: "", selection: "", reason_code: "MISSING_REQUIRED_PLACEHOLDER",
+      missing_placeholders: ["contact_info"],
+    }] });
+    mockApi.getDeliveryContent.mockResolvedValue({
+      channel: "SMS", outcome: "SKIPPED", attempt_number: 1, provider: "mock", payload: null,
+    });
+    mount(<CampaignDeliveryTab campaignId={7} selectedRun={31} onSelectRun={vi.fn()} languages={[]} />);
+    expect(await screen.findByText("Completed · 0 messages sent")).toBeInTheDocument();
+    expect(screen.getByText(/contact_info/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "View message" }));
+    expect(await screen.findByText("Message content is unavailable for this attempt.")).toBeInTheDocument();
+    expect(mockApi.getDeliveryContent).toHaveBeenCalledWith(7, 31, 71, expect.any(AbortSignal));
+  });
+
+  it("separates unavailable SMS opens from measured zero and selects a scoped run", async () => {
+    mockApi.getEngagement.mockResolvedValue({
+      campaign_id: 7, run_id: 31, as_of: date, unique_engaged_recipients: 1,
+      metrics: { visit: 1, feedback: 1, participate: 0, unsubscribe: 0, provider_open: 1, proxy_open: 1, provider_click: 0 },
+      delivery: [{ channel: "SMS", selected_language: "hi", status: "SIMULATED", count: 1 }],
+      by_language: [{ channel: "EMAIL", language: "en", kind: "provider_open", count: 1 }],
+      coverage: [
+        { channel: "SMS", language: "hi", providers: ["mock"], tracked_actions: true },
+        { channel: "EMAIL", language: "en", providers: ["brevo_fixture"], tracked_actions: false },
+      ],
+      ratings: { "5": 1 }, sentiment: { classified: 1 }, sentiment_labels: { positive: 1 },
+      availability: { tracked_actions: true, provider_open_events: true },
+    });
+    const select = vi.fn();
+    mount(<CampaignEngagementTab campaignId={7} runId={31} onSelectRun={select} />, "COMMUNICATION_TEAM");
+    const sms = await screen.findByRole("region", { name: "SMS · Hindi" });
+    expect(within(sms).getAllByText("Unavailable")).toHaveLength(2);
+    expect(within(sms).getAllByText("0")).toHaveLength(4);
+    expect(within(sms).getByText("Mock SMS · simulated")).toBeInTheDocument();
+    expect(screen.getByText("Brevo · fixture")).toBeInTheDocument();
+    expect(screen.getByLabelText("Ratings")).toHaveTextContent("5 out of 51");
+    expect(mockApi.getEngagement).toHaveBeenCalledWith(7, 31, expect.any(AbortSignal));
+    fireEvent.change(screen.getByLabelText("Engagement run"), { target: { value: "" } });
+    expect(select).toHaveBeenCalledWith(null);
   });
 
   it("lets only administrators probe a provider, starting with a dry run and explicit confirmation", async () => {

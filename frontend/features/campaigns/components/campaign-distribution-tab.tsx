@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { estimateReach, getReadiness, submitSchedule } from "@/api/distribution";
 import { Can } from "@/components/auth";
 import { Badge } from "@/components/ui/badge";
@@ -31,7 +32,7 @@ function requestIdentity(storageKey: string, payload: SchedulePayload, previous:
 }
 
 export function CampaignDistributionTab({ campaign, onScheduled }: { campaign: Campaign; onScheduled: (runId: number) => void }) {
-  const [selected, setSelected] = useState<DistributionChannel[]>([...DISTRIBUTION_CHANNELS]);
+  const [selected, setSelected] = useState<DistributionChannel[]>(["EMAIL", "SMS"]);
   const [timing, setTiming] = useState<"now" | "later">("now");
   const [startsAt, setStartsAt] = useState("");
   const [zone, setZone] = useState<ScheduleZone>("Asia/Kolkata");
@@ -87,7 +88,8 @@ export function CampaignDistributionTab({ campaign, onScheduled }: { campaign: C
               }} className="size-4 accent-[#6D4FD3]" />
               {CHANNEL_LABEL[channel]}
             </label>
-            <ProviderBadge readiness={provider} />
+            <ProviderBadge readiness={provider} channel={channel} />
+            {channel !== "EMAIL" && <p className="w-full text-xs text-[#5B607A]">Simulation only</p>}
             {provider?.reason_code && <p className="w-full text-xs text-[#5B607A]">{reasonName(provider.reason_code)}</p>}
           </div>;
         })}
@@ -97,10 +99,15 @@ export function CampaignDistributionTab({ campaign, onScheduled }: { campaign: C
     <DistributionPanel title="Reach estimate" action={<Button type="button" size="sm" variant="outline"
       disabled={!approved || !channels.length || estimate.loading} onClick={estimate.refresh}>Refresh estimate</Button>}>
       {!approved ? <p className="text-sm text-[#5B607A]">Approve the campaign and capture its templates to estimate reach.</p>
-        : channels.length === 0 ? <p className="text-sm text-[#5B607A]">Select Email, SMS, or both.</p>
+        : channels.length === 0 ? <p className="text-sm text-[#5B607A]">Select at least one channel.</p>
         : estimate.loading ? <p role="status" className="text-sm text-[#5B607A]">Estimating reach…</p> : null}
       {estimate.error && <InlineAlert tone="error" title="Could not estimate reach">{estimate.error.message}</InlineAlert>}
       {estimate.data && <>
+        {!!Object.keys(estimate.data.missing_languages ?? {}).length && <InlineAlert title="Approved translations needed">
+          <ul>{Object.entries(estimate.data.missing_languages ?? {}).map(([language, count]) =>
+            <li key={language}>{languageName(language)} · {count} {count === 1 ? "recipient" : "recipients"}</li>)}</ul>
+          <p>Return the campaign to draft. Prepare supported languages in <Link className="underline" href={`/ai-studio?campaign=${campaign.id}&tab=translations`}>AI Studio translations</Link> or <Link className="underline" href="/templates/new">create a translated template manually</Link>. Link the copy in <Link className="underline" href={`/campaigns/${campaign.id}?tab=templates`}>Campaign Templates</Link> and submit for approval again.</p>
+        </InlineAlert>}
         <dl className="grid gap-3 sm:grid-cols-3" aria-label="Estimated reach">
           <div className="rounded-lg bg-[#F4F3FB] p-3.5">
             <dt className="text-xs font-semibold text-[#5B607A]">Distinct recipients</dt>
@@ -118,13 +125,14 @@ export function CampaignDistributionTab({ campaign, onScheduled }: { campaign: C
             if (!counts) return null;
             return <div key={channel} className="space-y-2 rounded-lg border border-[#E3E1F1] p-3.5 text-sm">
               <h3 className="font-semibold">{CHANNEL_LABEL[channel]} breakdown</h3>
-              <p className="text-[#5B607A]">{counts.preferred_count} preferred language · {counts.fallback_count} default language</p>
+              <p className="text-[#5B607A]">{counts.preferred_count} preferred language</p>
               {Object.entries(counts.by_selected_language).map(([code, count]) => <Badge key={code} className="mr-1" size="sm" showDot={false}>{languageName(code)} {count}</Badge>)}
               {channel === "SMS" && <p className="font-medium">{counts.sms_segments} estimated rendered SMS segments</p>}
               <p className="text-xs font-semibold text-[#5B607A]">Exclusions</p>
               {Object.entries(counts.excluded_by_reason).length ? <ul className="space-y-1">
                 {Object.entries(counts.excluded_by_reason).map(([code, count]) => <li className="flex justify-between gap-2" key={code}><span>{reasonName(code)}</span><strong>{count}</strong></li>)}
               </ul> : <p className="text-[#5B607A]">No channel exclusions</p>}
+              {!!Object.keys(counts.missing_placeholders ?? {}).length && <p>Supply {Object.keys(counts.missing_placeholders ?? {}).join(", ")} in audience or organization settings, or revise and approve the copy.</p>}
             </div>;
           })}
         </div>

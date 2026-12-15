@@ -41,11 +41,12 @@ import { CampaignAiPanel } from "@/features/campaigns/components/campaign-ai-pan
 import { CampaignDistributionTab } from "@/features/campaigns/components/campaign-distribution-tab";
 import { CampaignDeliveryTab } from "@/features/campaigns/components/campaign-delivery-tab";
 import { CampaignIntegrationsTab } from "@/features/campaigns/components/campaign-integrations-tab";
+import { CampaignEngagementTab } from "@/features/campaigns/components/campaign-engagement-tab";
 import { studioText } from "@/il8n/en/ai-studio";
 
 const CAMPAIGN_TABS = [
   ["overview", "Overview"], ["templates", "Templates"], ["ai", "Generate with AI"],
-  ["distribution", "Distribution"], ["delivery", "Delivery"], ["integrations", "Integrations"],
+  ["distribution", "Distribution"], ["delivery", "Delivery"], ["engagement", "Engagement"], ["integrations", "Integrations"],
 ] as const;
 type CampaignTab = (typeof CAMPAIGN_TABS)[number][0];
 
@@ -125,11 +126,11 @@ function CampaignDetailContent() {
   const requestedRun = Number(searchParams.get("run"));
   const selectedRun = Number.isSafeInteger(requestedRun) && requestedRun > 0 ? requestedRun : null;
 
-  function setActiveTab(value: CampaignTab, runId?: number) {
+  function setActiveTab(value: CampaignTab, runId?: number | null) {
     const url = new URL(window.location.href);
     if (value === "overview") url.searchParams.delete("tab");
     else url.searchParams.set("tab", value);
-    if (value !== "delivery") url.searchParams.delete("run");
+    if ((value !== "delivery" && value !== "engagement") || runId === null) url.searchParams.delete("run");
     else if (runId !== undefined) url.searchParams.set("run", String(runId));
     window.history.replaceState(null, "", url);
   }
@@ -468,6 +469,9 @@ function CampaignDetailContent() {
               ) : activeTab === "delivery" ? (
                 <CampaignDeliveryTab key={campaign.id} campaignId={campaign.id} selectedRun={selectedRun}
                   onSelectRun={runId => setActiveTab("delivery", runId)} languages={campaign.linked_templates.map(copy => copy.language)} />
+              ) : activeTab === "engagement" ? (
+                <CampaignEngagementTab key={campaign.id} campaignId={campaign.id} runId={selectedRun}
+                  onSelectRun={runId => setActiveTab("engagement", runId)} />
               ) : activeTab === "integrations" ? (
                 <CampaignIntegrationsTab key={campaign.id} campaignId={campaign.id} />
               ) : (

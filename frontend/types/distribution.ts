@@ -1,4 +1,4 @@
-export const DISTRIBUTION_CHANNELS = ["EMAIL", "SMS"] as const;
+export const DISTRIBUTION_CHANNELS = ["EMAIL", "SMS", "WHATSAPP", "PUSH"] as const;
 export type DistributionChannel = (typeof DISTRIBUTION_CHANNELS)[number];
 export type Cadence = "ONCE" | "DAILY" | "WEEKLY";
 export type RunStatus = "SCHEDULED" | "ACTIVE" | "COMPLETED" | "CANCELLED" | "MISSED";
@@ -26,6 +26,8 @@ export interface ChannelReach {
   sms_segments: number;
   by_selected_language: Record<string, number>;
   excluded_by_reason: Record<string, number>;
+  missing_languages?: Record<string, number>;
+  missing_placeholders?: Record<string, number>;
 }
 
 export interface ReachEstimate {
@@ -33,6 +35,7 @@ export interface ReachEstimate {
   unique_reachable_count: number;
   estimated_at: string;
   channels: Partial<Record<DistributionChannel, ChannelReach>>;
+  missing_languages?: Record<string, number>;
 }
 
 export interface SchedulePayload {
@@ -94,6 +97,32 @@ export interface DistributionDelivery {
   delivered_at: string | null;
   next_attempt_at: string | null;
   retry_available: boolean;
+  missing_placeholders?: string[];
+}
+
+export interface DeliveryContent {
+  channel: DistributionChannel;
+  outcome: DeliveryStatus;
+  attempt_number: number | null;
+  provider: string | null;
+  payload: { subject: string; body: string; language: string; masked_destination: string | null } | null;
+  mock_engagement_available?: boolean;
+}
+
+export type EngagementMetric = "visit" | "feedback" | "participate" | "unsubscribe" | "provider_open" | "proxy_open" | "provider_click";
+export interface EngagementSummary {
+  campaign_id: number;
+  run_id: number | null;
+  as_of: string;
+  metrics: Record<EngagementMetric, number>;
+  unique_engaged_recipients: number;
+  delivery: { channel: DistributionChannel; selected_language: string; status: DeliveryStatus; count: number }[];
+  by_language: { channel: DistributionChannel; language: string; kind: EngagementMetric; count: number }[];
+  coverage: { channel: DistributionChannel; language: string; providers: string[]; tracked_actions: boolean }[];
+  ratings: Record<string, number>;
+  sentiment: Record<string, number>;
+  sentiment_labels: Record<string, number>;
+  availability: { tracked_actions: boolean; provider_open_events: boolean };
 }
 
 export interface DistributionPage<T> {

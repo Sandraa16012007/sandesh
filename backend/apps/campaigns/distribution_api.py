@@ -5,6 +5,7 @@ from datetime import timezone as utc
 from django.db import models
 from django.db.models import Count, Prefetch
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import serializers, viewsets
 from rest_framework.response import Response
@@ -16,6 +17,8 @@ from .distribution_copy import CHANNELS, provider_readiness, reach_estimate
 from .distribution_models import CampaignDeliveryAttempt, CampaignMessage, CampaignOccurrence, CampaignSchedule, DeliveryStatus, OccurrenceStatus
 from .distribution_schedules import CADENCES, MAX_OCCURRENCES, OPEN_RUNS, cancel_schedule, create_schedule, distribution_audit, reschedule
 from .distribution_worker import MAX_ATTEMPTS, retry_message, same_approval
+from .engagement_api import engagement_summary, fixture_link, has_fixture_link, private_response
+from .engagement_models import EngagementLink
 from .models import Campaign
 from .smoke_delivery import SMOKE_PROVIDERS, SmokeError, configured_provider, run_probe
 from .views import CampaignPagination
@@ -31,7 +34,7 @@ class DistributionSerializer(serializers.ModelSerializer):
 
 
 class ChannelInput(serializers.Serializer):
-    channels = serializers.ListField(child=serializers.ChoiceField(choices=tuple(CHANNELS)), min_length=1, max_length=2)
+    channels = serializers.ListField(child=serializers.ChoiceField(choices=tuple(CHANNELS)), min_length=1, max_length=len(CHANNELS))
 
     def validate_channels(self, value):
         if len(value) != len(set(value)):
@@ -50,7 +53,7 @@ class RescheduleInput(serializers.Serializer):
 
 
 class ProbeInput(serializers.Serializer):
-    channel = serializers.ChoiceField(choices=tuple(CHANNELS))
+    channel = serializers.ChoiceField(choices=("EMAIL", "SMS"))
     destination = serializers.CharField(max_length=254)
     send = serializers.BooleanField(default=False)
 
@@ -114,7 +117,7 @@ class DeliverySerializer(DistributionSerializer):
         fields = ["id", "occurrence_id", "recipient_id", "channel", "status", "reason_code", "preferred_language",
                   "selected_language", "selection", "template_snapshot_id", "sms_encoding", "sms_segments",
                   "attempt_count", "attempts", "created_at", "updated_at", "accepted_at", "delivered_at", "next_attempt_at",
-                  "retry_available"]
+                  "retry_available", "missing_placeholders"]
 
     def get_retry_available(self, obj) -> bool:
         if (not self.context.get("retry_open") or obj.status != DeliveryStatus.FAILED
@@ -145,7 +148,8 @@ class DistributionViewSet(viewsets.GenericViewSet):
     def get_permissions(self):
         if self.action == "test_send":
             return [IsAdminRole()]
-        if self.action in {"create_schedule", "reschedule", "cancel_schedule", "retry"}:
+        if self.action in {"create_schedule", "reschedule", "cancel_schedule", "retry", "message_content",
+                           "mock_engagement_link", "revoke_engagement_link"}:
             return [HasCampaignsManage()]
         return [HasCampaignsView()]
 
@@ -158,6 +162,29 @@ class DistributionViewSet(viewsets.GenericViewSet):
 
     def run_queryset(self):
         return CampaignOccurrence.objects.filter(schedule__campaign_id=self.get_object().pk).select_related("schedule")
+
+    @extend_schema(responses={200: dict})
+    def engagement(self, request, pk=None, run_id=None):
+        campaign = self.get_object()
+        messages = CampaignMessage.objects.filter(occurrence__schedule__campaign=campaign)
+        if run_id is not None:
+            run = get_object_or_404(self.run_queryset(), pk=run_id)
+            messages = messages.filter(occurrence=run)
+        return private_response(engagement_summary(campaign, messages, run_id))
+
+    @extend_schema(responses={200: dict})
+    def mock_engagement_link(self, request, pk=None, run_id=None, message_id=None):
+        run = get_object_or_404(self.run_queryset(), pk=run_id)
+        return fixture_link(get_object_or_404(run.messages, pk=message_id))
+
+    @extend_schema(request=None, responses={200: dict})
+    def revoke_engagement_link(self, request, pk=None, run_id=None, message_id=None):
+        run = get_object_or_404(self.run_queryset(), pk=run_id)
+        message = get_object_or_404(run.messages, pk=message_id)
+        revoked = EngagementLink.objects.filter(attempt__message=message, revoked_at__isnull=True).update(revoked_at=timezone.now())
+        if revoked:
+            distribution_audit(AuditAction.CAMPAIGN_ENGAGEMENT_REVOKE, pk, request, run_id=run_id, message_id=message_id)
+        return private_response({"revoked": revoked})
 
     @extend_schema(request=ChannelInput, responses={200: dict})
     def reach(self, request, pk=None):
@@ -223,6 +250,21 @@ class DistributionViewSet(viewsets.GenericViewSet):
     def retry(self, request, pk=None, run_id=None, message_id=None):
         message = retry_message(pk, run_id, message_id, request)
         return Response(DeliverySerializer(message, context=self.get_serializer_context()).data, status=202)
+
+    @extend_schema(responses={200: dict})
+    def message_content(self, request, pk=None, run_id=None, message_id=None, attempt_number=None):
+        run = get_object_or_404(self.run_queryset(), pk=run_id)
+        message = get_object_or_404(run.messages, pk=message_id)
+        attempt = message.attempts.filter(number=attempt_number).first() if attempt_number else message.attempts.order_by("-number").first()
+        if attempt_number and not attempt:
+            get_object_or_404(message.attempts, number=attempt_number)
+        response = Response({"channel": message.channel, "outcome": attempt.status if attempt else message.status,
+                             "attempt_number": attempt.number if attempt else None,
+                             "provider": attempt.provider if attempt else None,
+                             "mock_engagement_available": has_fixture_link(attempt),
+                             "payload": attempt.submitted_payload if attempt else None})
+        response["Cache-Control"] = "no-store"
+        return response
 
     @extend_schema(responses={200: dict})
     def readiness(self, request, pk=None):

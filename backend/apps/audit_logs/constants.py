@@ -59,6 +59,7 @@ class AuditAction:
     CAMPAIGN_DISTRIBUTION_CANCEL = "campaign.distribution.cancel"
     CAMPAIGN_DISTRIBUTION_RETRY = "campaign.distribution.retry"
     CAMPAIGN_DISTRIBUTION_TEST_SEND = "campaign.distribution.test_send"
+    CAMPAIGN_ENGAGEMENT_REVOKE = "campaign.engagement.revoke"
     CAMPAIGN_RUN_START = "campaign.run.start"
     CAMPAIGN_RUN_FINISH = "campaign.run.finish"
     CAMPAIGN_TRANSLATION_REVIEW = "campaign.translation_review"

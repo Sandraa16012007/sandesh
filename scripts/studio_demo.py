@@ -213,7 +213,7 @@ def verify_workflow(api_url, ai_url, service_token, password):
     print(f"PASS campaign approval, five template snapshots and frozen preview for campaign #{campaign_id}", flush=True)
 
 
-def verify_milestone_3(api_url, password):
+def verify_milestone_3(api_url, password, delivery_fix=False):
     author, manager = Api(api_url), Api(api_url)
     author.login(AUTHOR, password)
     manager.login(MANAGER, password)
@@ -227,6 +227,8 @@ def verify_milestone_3(api_url, password):
         ("missing-phone", "en", None, True),
         ("no-sms-consent", "en", "0106", False),
     )
+    if delivery_fix:
+        recipients = recipients[:3]
     member_ids = {}
     for label, language, phone_suffix, consent_sms in recipients:
         member = manager("POST", "/audience", {
@@ -234,27 +236,32 @@ def verify_milestone_3(api_url, password):
             "phone": f"+1202555{phone_suffix}" if phone_suffix else None,
             "state": delhi, "preferred_language": language, "consent_given": True,
             "consent_email": True, "consent_sms": consent_sms,
+            "consent_whatsapp": delivery_fix, "consent_push": delivery_fix, "city": "Delhi",
             "consent_source": "Synthetic Milestone 3 demo",
         }, status=201)
         member_ids[label] = member["id"]
-    opted_out = manager("POST", f"/audience/{member_ids['opted-out']}/opt-out")
-    expect(opted_out["is_unsubscribed"], "global opt-out was not saved")
+    if not delivery_fix:
+        opted_out = manager("POST", f"/audience/{member_ids['opted-out']}/opt-out")
+        expect(opted_out["is_unsubscribed"], "global opt-out was not saved")
 
     rules = {"version": 1, "filters": {"state_ids": [delhi], "languages": ["en", "hi", "ta"]}}
     preview = manager("POST", "/segments/preview", {"rules": rules})
-    expect(preview["count"] == 5 and preview["reach_by_channel"] == {"email": 5, "sms": 4, "whatsapp": 0},
+    expected_members = 3 if delivery_fix else 5
+    expect(preview["count"] == expected_members and preview["reach_by_channel"] == (
+        {"email": 3, "sms": 3, "whatsapp": 3} if delivery_fix else {"email": 5, "sms": 4, "whatsapp": 0}),
            "unexpected segment count or channel consent counts")
     segment = manager("POST", "/segments", {"name": "M3 library audience", "rules": rules}, status=201)
     members = manager("GET", f"/segments/{segment['id']}/members")["results"]
     expect({member["id"] for member in members} == {pk for label, pk in member_ids.items() if label != "opted-out"},
            "unexpected segment membership")
-    print("PASS six synthetic recipients, five segment members, consent reach email=5 SMS=4", flush=True)
+    print(f"PASS {expected_members} eligible synthetic segment members", flush=True)
 
     campaign = draft_campaign(author, segment["id"])
     campaign_path = f"/campaigns/{campaign['id']}"
     generated = author("POST", campaign_path + "/generate", {"channels": ["SMS"]})
+    fields = " {{organization_name}} · {{city}} · {{contact_info}}" if delivery_fix else ""
     draft = author("PATCH", content_url(campaign["id"], generated), {
-        "subject": "Library hours", "content": "Library opens at 10 AM Saturday.", "variants": [],
+        "subject": "Library hours", "content": "Library opens at 10 AM Saturday." + fields, "variants": [],
     }, status=201)
     source = content_url(campaign["id"], draft)
     job = author("POST", source + "/translations", {"target_languages": ["hi"]}, status=202)
@@ -264,7 +271,7 @@ def verify_milestone_3(api_url, password):
     expect(result is not None, "Hindi translation did not complete")
     translation = author("POST", source + f"/translations/{result['translation_id']}/revisions", {
         "subject": "पुस्तकालय का समय",
-        "content": "शनिवार को सुबह 10 बजे पुस्तकालय खुलेगा।",
+        "content": "शनिवार को सुबह 10 बजे पुस्तकालय खुलेगा।" + fields,
     }, status=201)
     accepted = manager("PATCH", source + f"/translations/{translation['id']}", {
         "review_status": "approved", "review_notes": "Confirmed the Hindi library hours notice.",
@@ -281,15 +288,16 @@ def verify_milestone_3(api_url, password):
     expect(author("POST", campaign_path + "/submit", {})["status"] == "PENDING_APPROVAL", "submission failed")
     author("POST", campaign_path + "/approve", {}, status=403)
     approved = manager("POST", campaign_path + "/approve", {})
-    expect(approved["status"] == "APPROVED" and approved["audience_count_snapshot"] == 5
+    expect(approved["status"] == "APPROVED" and approved["audience_count_snapshot"] == expected_members
            and approved["template_snapshot_status"] == "captured", "campaign approval snapshots are missing")
     expect({row["language"] for row in approved["linked_templates"]} == {"en", "hi"},
            "unexpected approved languages")
     for link in approved["linked_templates"]:
         preview = manager("POST", campaign_path + "/preview", {"template_id": link["template_id"]})
         expect(preview["is_snapshot"] and preview["channel_hint"] == "ANY"
-               and preview["content"] == link["content_snapshot"], "approved preview does not match frozen ANY copy")
-    print(f"PASS approved campaign {approved['code']}: EN default and HI ANY snapshots, audience count=5", flush=True)
+               and (delivery_fix or preview["content"] == link["content_snapshot"]),
+               "approved preview does not match frozen ANY copy")
+    print(f"PASS approved campaign {approved['code']}: EN and HI ANY snapshots, audience count={expected_members}", flush=True)
     return manager, campaign_path, member_ids
 
 
@@ -299,9 +307,9 @@ def verify_distribution(manager, campaign_path, member_ids):
     expect(readiness["EMAIL"]["provider"] == "mailpit" and readiness["SMS"]["provider"] == "mock",
            "the dispatch demo requires local providers")
     estimate = manager("POST", campaign_path + "/reach-estimate", channels)
-    expect(estimate["eligible_segment_count"] == 5 and estimate["unique_reachable_count"] == 5
-           and estimate["channels"]["EMAIL"]["reachable_count"] == 5
-           and estimate["channels"]["SMS"]["reachable_count"] == 3, "unexpected estimated reach")
+    expect(estimate["eligible_segment_count"] == 5 and estimate["unique_reachable_count"] == 4
+           and estimate["channels"]["EMAIL"]["reachable_count"] == 4
+           and estimate["channels"]["SMS"]["reachable_count"] == 2, "unexpected estimated reach")
     schedule = manager("POST", campaign_path + "/schedule", channels, key="demo-send-now", status=201)
     replay = manager("POST", campaign_path + "/schedule", channels, key="demo-send-now")
     expect(replay["id"] == schedule["id"], "duplicate schedule submission was not replayed")
@@ -309,17 +317,83 @@ def verify_distribution(manager, campaign_path, member_ids):
     run = wait_for(lambda: manager("GET", run_path), lambda row: row["status"] == "COMPLETED", "due campaign run")
     expect(run["membership_count"] == 5, "unexpected saved membership count")
     deliveries = wait_for(lambda: manager("GET", run_path + "/deliveries")["results"],
-                          lambda rows: sum(row["status"] == "DELIVERED" for row in rows) == 5,
-                          "five confirmed Mailpit receipts")
-    expect(len(deliveries) == 10 and sum(row["status"] == "SIMULATED" for row in deliveries) == 3,
+                          lambda rows: sum(row["status"] == "DELIVERED" for row in rows) == 4,
+                          "four confirmed Mailpit receipts")
+    expect(len(deliveries) == 10 and sum(row["status"] == "SIMULATED" for row in deliveries) == 2,
            "unexpected delivery outcomes")
     skipped = {row["recipient_id"]: row["reason_code"] for row in deliveries if row["status"] == "SKIPPED"}
-    expect(skipped == {member_ids["missing-phone"]: "MISSING_CONTACT", member_ids["no-sms-consent"]: "CHANNEL_CONSENT_MISSING"},
+    expect(skipped == {member_ids["missing-phone"]: "MISSING_CONTACT", member_ids["no-sms-consent"]: "CHANNEL_CONSENT_MISSING",
+                       member_ids["fallback"]: "MISSING_APPROVED_TRANSLATION"},
            "unexpected delivery skips")
     fallback = [row for row in deliveries if row["recipient_id"] == member_ids["fallback"]]
-    expect(len(fallback) == 2 and all(row["selected_language"] == "en" and row["selection"] == "DEFAULT" for row in fallback),
-           "Tamil recipient did not use the approved default")
-    print("PASS due run: 5 Mailpit receipts, 3 simulated SMS, 2 SMS skips, 10 unique delivery rows", flush=True)
+    expect(len(fallback) == 2 and all(row["status"] == "SKIPPED" for row in fallback), "Tamil recipient should be skipped")
+    print("PASS due run: 4 Mailpit receipts, 2 simulated SMS, 4 skips, 10 unique delivery rows", flush=True)
+
+
+def verify_delivery_fix(manager, campaign_path, mailpit_url):
+    channels = {"channels": ["EMAIL", "SMS", "WHATSAPP", "PUSH"]}
+    estimate = manager("POST", campaign_path + "/reach-estimate", channels)
+    expect(estimate["missing_languages"] == {"ta": 1} and estimate["unique_reachable_count"] == 2,
+           "Tamil blocker was not visible before sending")
+    expect(all(row["reachable_count"] == 2 for row in estimate["channels"].values()), "unexpected channel reach")
+    schedule = manager("POST", campaign_path + "/schedule", channels, key="delivery-regression", status=201)
+    run_path = campaign_path + f"/runs/{schedule['occurrences'][0]['id']}"
+    deliveries = wait_for(lambda: manager("GET", run_path + "/deliveries")["results"],
+                          lambda rows: sum(row["status"] == "DELIVERED" for row in rows) == 2,
+                          "two confirmed Mailpit receipts")
+    expect(len(deliveries) == 12, "unexpected delivery membership")
+    saved_emails = {}
+    for row in deliveries:
+        if row["preferred_language"] == "ta":
+            expect(row["reason_code"] == "MISSING_APPROVED_TRANSLATION", "Tamil skip reason missing")
+            continue
+        content = manager("GET", run_path + f"/deliveries/{row['id']}/content")
+        payload = content["payload"]
+        expect(payload["language"] == row["preferred_language"] and "Demo Transit Office" in payload["body"]
+               and "https://transit.example.test/help" in payload["body"], "translated payload or render values missing")
+        if row["channel"] == "EMAIL":
+            saved_emails[payload["subject"]] = payload["body"]
+        else:
+            expect(content["outcome"] == "SIMULATED" and content["provider"] == "mock", "simulation outcome missing")
+    mailpit = Api(mailpit_url)
+    messages = mailpit("GET", "/api/v1/messages")["messages"]
+    receipts = [mailpit("GET", f"/api/v1/message/{row['ID']}") for row in messages]
+    received = {receipt["Subject"]: receipt["Text"].replace("\r\n", "\n").strip() for receipt in receipts}
+    expect(len(saved_emails) == 2 and received == saved_emails, "actual Mailpit subjects and bodies differ from saved attempts")
+    print("PASS delivery repair: two language-specific Mailpit receipts, six translated simulated payloads, four Tamil skips", flush=True)
+    return run_path, deliveries, saved_emails
+
+
+def verify_engagement(manager, campaign_path, mailpit_url, api_url, webhook_secret):
+    run_path, deliveries, saved_emails = verify_delivery_fix(manager, campaign_path, mailpit_url)
+    sms = next(row for row in deliveries if row["channel"] == "SMS" and row["status"] == "SIMULATED")
+    path = run_path + f"/deliveries/{sms['id']}"
+    sms_token = manager("GET", path + "/mock-engagement-link")["url"].split("#")[1]
+    mail_token = next(iter(saved_emails.values())).split("#")[-1]
+    public = Api(api_url)
+    for token in (sms_token, mail_token):
+        for expected in (True, False):
+            result = public("POST", "/public/engagement/visit", {"token": token})
+            expect(result["recorded"] is expected, "Tracked visit deduplication failed")
+    public("POST", "/public/engagement/feedback", {"token": sms_token, "rating": 5, "comment": "This notice was helpful."})
+    public("POST", "/public/engagement/participate", {"token": sms_token, "confirm": True})
+    public("POST", "/public/engagement/unsubscribe", {"token": sms_token, "confirm": True})
+    summary = wait_for(lambda: manager("GET", run_path + "/engagement"),
+                       lambda report: report["sentiment"].get("classified", 0) == 1, "local feedback sentiment")
+    expect(all(summary["metrics"][kind] == value for kind, value in {
+        "visit": 2, "feedback": 1, "participate": 1, "unsubscribe": 1,
+    }.items()), "unexpected engagement totals")
+    expect(manager("POST", path + "/revoke-engagement-link", {})["revoked"] == 1, "engagement link not revoked")
+    public("POST", "/public/engagement/visit", {"token": sms_token}, status=404)
+    callback = Api(api_url)
+    payload = {"event": "delivered", "message-id": "<fixture-early@provider.example.test>",
+               "ts_event": int(time.time()), "id": 17}
+    callback("POST", "/webhooks/brevo", payload, status=403)
+    callback.headers["X-Sandesh-Webhook-Secret"] = webhook_secret
+    for _ in range(2):
+        expect(callback("POST", "/webhooks/brevo", payload, status=202)["result"] == "pending",
+               "authenticated early callback should stay pending")
+    print("PASS engagement: local email and SMS links, deduplicated actions, local sentiment, revocation, authenticated callback replay", flush=True)
 
 
 def main():
@@ -331,6 +405,11 @@ def main():
     parser.add_argument("--milestone-3", action="store_true", help="Run the Phase 1A audience and approval fixture")
     parser.add_argument("--phase-2a", action="store_true", help="Run the isolated two-channel dispatch demo")
     parser.add_argument("--phase-2b", action="store_true", help="Keep an approved local fixture open for the browser walkthrough")
+    parser.add_argument("--delivery-fix", action="store_true", help="Use the strict-language four-channel regression fixture")
+    parser.add_argument("--phase-3a", action="store_true", help="Enable and exercise local engagement using the delivery fixture")
+    parser.add_argument("--phase-3b", action="store_true", help="Keep the engagement browser fixture open with an offline Brevo attempt")
+    parser.add_argument("--public-base-url", default="http://localhost:3101", help="Frontend origin for fixture engagement links")
+    parser.add_argument("--mailpit-port", type=int, help="Optional loopback port for isolated Mailpit")
     args = parser.parse_args()
     project = f"sandesh-studio-demo-{secrets.token_hex(4)}"
     service_token = secrets.token_urlsafe(32)
@@ -340,6 +419,17 @@ def main():
         "M2_SERVICE_TOKEN": service_token, "M2_DB_PASSWORD": secrets.token_urlsafe(32), "M2_DJANGO_SECRET": secrets.token_urlsafe(48),
     }
     env["M2_BACKEND_IMAGE"] = "sandesh-backend:latest" if args.reuse_images else f"{project}-backend:local"
+    if args.mailpit_port:
+        env["M3_MAILPIT_PORT"] = str(args.mailpit_port)
+    webhook_secret = secrets.token_urlsafe(32)
+    if args.phase_3b:
+        args.phase_2b = True
+    if args.phase_3a or args.phase_3b:
+        args.delivery_fix = True
+        env.update(M3_ENGAGEMENT_ENABLED="true", M3_PUBLIC_BASE_URL=args.public_base_url, M3_WEBHOOK_SECRET=webhook_secret)
+    else:
+        env.update(M3_ENGAGEMENT_ENABLED="false", M3_WEBHOOK_SECRET="")
+    env["M3_ENGAGEMENT_DESTINATION"] = f"http://127.0.0.1:{args.api_port}/api/v1/health/" if args.phase_3b else ""
     env["M2_AI_IMAGE"] = "sandesh-ai-service:latest" if args.reuse_images else f"{project}-ai-service:local"
     directory = Path(__file__).resolve().parent
     command = ["docker", "compose", "-p", project, "-f", str(directory / "studio-demo.compose.yaml")]
@@ -360,9 +450,17 @@ def main():
         )
         compose("exec", "-T", "backend", "python", "manage.py", "shell", input=setup, text=True, stdout=subprocess.DEVNULL)
         api_url = f"http://127.0.0.1:{args.api_port}/api/v1"
-        if args.milestone_3 or args.phase_2a or args.phase_2b:
-            manager, campaign_path, member_ids = verify_milestone_3(api_url, password)
-            if args.phase_2a:
+        if args.milestone_3 or args.phase_2a or args.phase_2b or args.delivery_fix:
+            manager, campaign_path, member_ids = verify_milestone_3(api_url, password, args.delivery_fix)
+            if args.phase_3b:
+                compose("exec", "-T", "backend", "python", "manage.py", "replay_engagement_fixture", "seed", campaign_path.split("/")[-1])
+            if args.delivery_fix and not args.phase_2b:
+                mailpit = compose("port", "mailpit", "8025", capture_output=True, text=True).stdout.strip()
+                if args.phase_3a:
+                    verify_engagement(manager, campaign_path, f"http://{mailpit}", api_url, webhook_secret)
+                else:
+                    verify_delivery_fix(manager, campaign_path, f"http://{mailpit}")
+            elif args.phase_2a:
                 verify_distribution(manager, campaign_path, member_ids)
             if args.phase_2b:
                 mailpit = compose("port", "mailpit", "8025", capture_output=True, text=True).stdout.strip()

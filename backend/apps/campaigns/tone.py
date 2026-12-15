@@ -5,7 +5,7 @@ import math
 from collections import Counter
 from datetime import timedelta
 from urllib.error import HTTPError, URLError
-from urllib.request import urlopen
+from urllib.request import build_opener, urlopen
 
 from django.conf import settings
 from django.db import transaction
@@ -22,6 +22,7 @@ from .models import (
     GenerationRequest,
 )
 from .personalization import PLACEHOLDER
+from .smoke_delivery import NoRedirect
 from .serializers import CampaignGenerateResponseSerializer
 from .services import (
     AIServiceBadGateway,
@@ -41,10 +42,11 @@ ANALYZER_PROFILE = "tone-v1:cbx-f93ae7ff:english-rules-v1"
 FALLBACK_TTL = timedelta(minutes=10)
 
 
-def request_copy_service(path, data, serializer_class):
+def request_copy_service(path, data, serializer_class, *, allow_redirects=True, timeout=None):
     request = http_request(path, json.dumps(data).encode("utf-8"))
+    opener = urlopen if allow_redirects else build_opener(NoRedirect()).open
     try:
-        with urlopen(request, timeout=settings.AI_SERVICE_TIMEOUT_SECONDS) as response:
+        with opener(request, timeout=timeout or settings.AI_SERVICE_TIMEOUT_SECONDS) as response:
             payload = json.load(response)
     except HTTPError as exc:
         with exc:

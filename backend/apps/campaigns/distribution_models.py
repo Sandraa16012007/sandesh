@@ -74,6 +74,7 @@ class CampaignMessage(models.Model):
     status = models.CharField(max_length=12, choices=DeliveryStatus.choices, default=DeliveryStatus.PENDING)
     reason_code = models.CharField(max_length=64, blank=True)
     next_attempt_at = models.DateTimeField(null=True)
+    missing_placeholders = models.JSONField(default=list, blank=True)
     preferred_language = models.CharField(max_length=8, blank=True)
     selected_language = models.CharField(max_length=8, blank=True)
     selection = models.CharField(max_length=10, blank=True)
@@ -99,6 +100,7 @@ class CampaignDeliveryAttempt(models.Model):
     status = models.CharField(max_length=12, choices=DeliveryStatus.choices, default=DeliveryStatus.SENDING)
     reason_code = models.CharField(max_length=64, blank=True)
     provider_message_id = models.CharField(max_length=255, blank=True)
+    submitted_payload = models.JSONField(null=True, blank=True)
     transient_failure = models.BooleanField(default=False)
     started_at = models.DateTimeField()
     lease_until = models.DateTimeField()
@@ -111,4 +113,5 @@ class CampaignDeliveryAttempt(models.Model):
         indexes = [
             models.Index(fields=["status", "lease_until"], name="campaign_attempt_lease_idx"),
             models.Index(fields=["reconcile_at"], name="campaign_attempt_lookup_idx"),
+            models.Index(fields=["provider", "provider_message_id"], name="campaign_attempt_provider_idx"),
         ]

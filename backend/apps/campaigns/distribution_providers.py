@@ -14,7 +14,7 @@ from .smoke_delivery import (
 
 def submit(provider, choice, reference):
     if provider == "mock":
-        return DeliveryStatus.SIMULATED, ""
+        return DeliveryStatus.SIMULATED, f"mock-{reference.hex}"
     if provider == "mailpit":
         message_id = f"<{reference.hex}@campaign.sandesh.test>"
         send_smtp(choice.destination, subject=choice.subject, body=choice.body, message_id=message_id)

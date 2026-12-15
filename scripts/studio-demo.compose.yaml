@@ -17,7 +17,7 @@ services:
   mailpit:
     image: axllent/mailpit:latest
     ports:
-      - "127.0.0.1::8025"
+      - "127.0.0.1:${M3_MAILPIT_PORT:-}:8025"
 
   ai-service:
     image: ${M2_AI_IMAGE:-sandesh-m2-ai-service:local}
@@ -60,6 +60,13 @@ services:
       CELERY_RESULT_BACKEND: redis://redis:6379/2
       CAMPAIGN_EMAIL_PROVIDER: mailpit
       CAMPAIGN_SMS_PROVIDER: mock
+      CAMPAIGN_ORGANIZATION_NAME: SANDESH Demo Transit Office
+      CAMPAIGN_CONTACT_INFO: https://transit.example.test/help
+      CAMPAIGN_ENGAGEMENT_ENABLED: ${M3_ENGAGEMENT_ENABLED:-false}
+      CAMPAIGN_ENGAGEMENT_FIXTURE: ${M3_ENGAGEMENT_ENABLED:-false}
+      CAMPAIGN_PUBLIC_BASE_URL: ${M3_PUBLIC_BASE_URL:-http://localhost:3101}
+      CAMPAIGN_BREVO_WEBHOOK_SECRET: ${M3_WEBHOOK_SECRET:-}
+      CAMPAIGN_ENGAGEMENT_DESTINATION: ${M3_ENGAGEMENT_DESTINATION:-}
       AI_SERVICE_URL: http://ai-service:8001
       AI_SERVICE_TOKEN: ${M2_SERVICE_TOKEN}
       AI_TRANSLATION_PROVIDER: mock

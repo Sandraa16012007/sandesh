@@ -1,8 +1,8 @@
 import { isAxiosError } from "axios";
 import { apiClient } from "./client";
 import type {
-  DeliveryFilters, DistributionChannel, DistributionDelivery, DistributionPage, DistributionRun,
-  DistributionRunDetail, DistributionSchedule, ProbeResult, ReachEstimate, Readiness, SchedulePayload,
+  DeliveryContent, DeliveryFilters, DistributionChannel, DistributionDelivery, DistributionPage, DistributionRun,
+  DistributionRunDetail, DistributionSchedule, EngagementSummary, ProbeResult, ReachEstimate, Readiness, SchedulePayload,
 } from "@/types/distribution";
 
 export async function getReadiness(id: number, signal?: AbortSignal) {
@@ -25,6 +25,19 @@ export async function listRuns(id: number, page: number, signal?: AbortSignal) {
 
 export async function getRun(id: number, runId: number, signal?: AbortSignal) {
   return (await apiClient.get<DistributionRunDetail>(`/campaigns/${id}/runs/${runId}`, { signal })).data;
+}
+
+export async function getDeliveryContent(id: number, runId: number, messageId: number, signal?: AbortSignal) {
+  return (await apiClient.get<DeliveryContent>(`/campaigns/${id}/runs/${runId}/deliveries/${messageId}/content`, { signal })).data;
+}
+
+export async function getEngagement(id: number, runId: number | null, signal?: AbortSignal) {
+  const path = runId === null ? `/campaigns/${id}` : `/campaigns/${id}/runs/${runId}`;
+  return (await apiClient.get<EngagementSummary>(`${path}/engagement`, { signal })).data;
+}
+
+export async function getMockEngagementLink(id: number, runId: number, messageId: number) {
+  return (await apiClient.get<{ url: string }>(`/campaigns/${id}/runs/${runId}/deliveries/${messageId}/mock-engagement-link`)).data;
 }
 
 export async function listDeliveries(id: number, runId: number, page: number, filters: DeliveryFilters, signal?: AbortSignal) {

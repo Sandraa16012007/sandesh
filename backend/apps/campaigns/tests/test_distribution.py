@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import pytest
-from django.db import close_old_connections
+from django.db import connections
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -39,6 +39,7 @@ def actors():
 def delivery_campaign(actors, settings, monkeypatch):
     settings.CAMPAIGN_EMAIL_PROVIDER = "mailpit"
     settings.CAMPAIGN_SMS_PROVIDER = "mock"
+    settings.CAMPAIGN_ENGAGEMENT_ENABLED = False
     segment = Segment.objects.create(name="Delivery audience", rules={"version": 1, "filters": {}})
     manager = actors[UserRole.CAMPAIGN_MANAGER]
     campaign = Campaign.objects.create(code="CMP-SCHEDULE", title="Library", category="PUBLIC_AWARENESS",
@@ -133,10 +134,10 @@ def test_reach_duplicate_submission_and_ticks_frozen_fallback(delivery_campaign)
     f.member("en", "0104", phone=None)
     f.member("en", "0105", is_unsubscribed=True)
     estimate = f.manager.post(f.path + "/reach-estimate", {"channels": ["EMAIL", "SMS"]}, format="json").data
-    assert estimate["eligible_segment_count"] == 4 and estimate["unique_reachable_count"] == 4
-    assert estimate["channels"]["EMAIL"]["fallback_count"] == 2
-    assert estimate["channels"]["SMS"]["excluded_by_reason"] == {"MISSING_CONTACT": 1}
-    assert estimate["channels"]["SMS"]["sms_segments"] == 4
+    assert estimate["eligible_segment_count"] == 4 and estimate["unique_reachable_count"] == 3
+    assert estimate["missing_languages"] == {"hi": 1, "ta": 1}
+    assert estimate["channels"]["SMS"]["excluded_by_reason"] == {"MISSING_CONTACT": 1, "MISSING_APPROVED_TRANSLATION": 1}
+    assert estimate["channels"]["SMS"]["sms_segments"] == 3
     created = schedule(f)
     replay = schedule(f, ("SMS", "EMAIL"))
     assert (created.status_code, replay.status_code) == (201, 200)
@@ -148,12 +149,12 @@ def test_reach_duplicate_submission_and_ticks_frozen_fallback(delivery_campaign)
         distribution_worker.dispatch_due()
     run = CampaignOccurrence.objects.get()
     assert run.status == "COMPLETED" and run.membership_count == 4
-    assert Counter(run.messages.values_list("status", flat=True)) == Counter(ACCEPTED=4, SIMULATED=3, SKIPPED=1)
-    assert run.messages.filter(recipient_id=hindi.pk, channel="EMAIL", selection="DEFAULT").exists()
+    assert Counter(run.messages.values_list("status", flat=True)) == Counter(ACCEPTED=2, SIMULATED=2, SKIPPED=4)
+    assert run.messages.filter(recipient_id=hindi.pk, channel="EMAIL", reason_code="NO_COMPATIBLE_APPROVED_COPY").exists()
     assert run.messages.filter(recipient_id=hindi.pk, channel="SMS", selection="PREFERRED", sms_encoding="UCS-2").exists()
-    assert run.messages.filter(recipient_id=tamil.pk, selection="DEFAULT").count() == 2
+    assert run.messages.filter(recipient_id=tamil.pk, reason_code="MISSING_APPROVED_TRANSLATION").count() == 2
     assert all(call.args[1].body != "Changed" for call in f.send.call_args_list)
-    assert f.send.call_count == 7
+    assert f.send.call_count == 4
     assert AuditLog.objects.filter(action="campaign.run.start").count() == 1
 
 
@@ -327,13 +328,13 @@ def test_concurrent_submission_and_ticks(delivery_campaign, actors):
             return client(manager).post(f.path + "/schedule", {"channels": ["SMS"]}, format="json",
                                         HTTP_IDEMPOTENCY_KEY="concurrent").status_code
         finally:
-            close_old_connections()
+            connections.close_all()
 
     def tick(_):
         try:
             distribution_worker.dispatch_due()
         finally:
-            close_old_connections()
+            connections.close_all()
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert sorted(pool.map(submit_schedule, range(2))) == [200, 201]
@@ -348,3 +349,30 @@ def test_sms_segment_encoding_counts_rendered_units():
     assert sms_size("{" * 153) == ("GSM-7", 3)  # Escape pairs cannot cross segment boundaries.
     assert sms_size("क" * 70) == ("UCS-2", 1)
     assert sms_size("😀" * 36) == ("UCS-2", 2)
+
+
+def test_bus_scheme_render_inputs_and_immutable_saved_message(delivery_campaign, actors, settings):
+    f = delivery_campaign
+    f.member("en", "0101", city="Delhi", consent_push=True, consent_whatsapp=True)
+    f.campaign.linked_templates.filter(language_id="en").update(
+        content_snapshot="{{recipient_name}} · {{organization_name}} · {{city}} · {{contact_info}}",
+    )
+    settings.CAMPAIGN_ORGANIZATION_NAME = ""
+    settings.CAMPAIGN_CONTACT_INFO = ""
+    estimate = f.manager.post(f.path + "/reach-estimate", {"channels": ["EMAIL"]}, format="json").data
+    assert estimate["channels"]["EMAIL"]["missing_placeholders"] == {"contact_info": 1, "organization_name": 1}
+    settings.CAMPAIGN_ORGANIZATION_NAME = "Transit office"
+    settings.CAMPAIGN_CONTACT_INFO = "https://transit.example.test/help"
+    run = start(f, ("EMAIL", "SMS", "WHATSAPP", "PUSH"))
+    distribution_worker.dispatch_due()
+    assert Counter(run.messages.values_list("status", flat=True)) == Counter(ACCEPTED=1, SIMULATED=3)
+    for row in run.messages.all():
+        url = f"{f.path}/runs/{run.pk}/deliveries/{row.pk}/content"
+        assert client(actors[UserRole.COMMUNICATION_TEAM]).get(url).status_code == 403
+        payload = f.manager.get(url).data["payload"]
+        assert payload["body"] == "Member 0101 · Transit office · Delhi · https://transit.example.test/help"
+        assert payload["language"] == "en"
+        if row.channel == "PUSH":
+            assert payload["masked_destination"] is None
+    MessageTemplate.objects.update(content="Edited after send")
+    assert f.manager.get(url).data["payload"] == payload

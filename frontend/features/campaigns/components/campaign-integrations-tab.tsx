@@ -22,8 +22,9 @@ export function CampaignIntegrationsTab({ campaignId }: { campaignId: number }) 
       {readiness.data && <div className="grid gap-3 sm:grid-cols-2">
         {DISTRIBUTION_CHANNELS.map(channel => {
           const provider = readiness.data![channel];
+          if (!provider) return null;
           return <div key={channel} className="space-y-3 rounded-lg border border-[#E3E1F1] bg-[#F9F8FD] p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{CHANNEL_LABEL[channel]}</h3><ProviderBadge readiness={provider} /></div>
+            <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{CHANNEL_LABEL[channel]}</h3><ProviderBadge readiness={provider} channel={channel} /></div>
             <dl className="space-y-2 text-sm">
               <div className="flex justify-between gap-2"><dt className="text-[#5B607A]">Readiness</dt><dd className="text-right font-medium">{provider.ready ? "Configured" : reasonName(provider.reason_code)}</dd></div>
               <div className="flex justify-between gap-2"><dt className="text-[#5B607A]">Live daily cap</dt><dd className="text-right font-medium">{provider.live_daily_cap === null ? "Unavailable" : `${provider.live_daily_cap} attempt${provider.live_daily_cap === 1 ? "" : "s"} per UTC day`}</dd></div>

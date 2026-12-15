@@ -100,7 +100,7 @@ For comprehensive guides, refer to the `docs/` directory:
 - [System Architecture](docs/architecture.md) — Architecture diagrams, authentication lifecycle, CSV import, and campaign approval flows.
 - [Project Structure](docs/project-structure.md) — Annotated directory tree of the frontend and backend applications.
 - [Milestone 1 Demo Script](docs/demo-script.md) — Reproducible end-to-end demonstration script with synthetic data.
-- [Milestone 3 Guide](docs/milestone-3-phase-1a.md) — Clean-checkout setup, guarded provider tests, and the Distribution, Delivery, and Integrations walkthrough.
+- [Milestone 3 Guide](docs/milestone-3-phase-1a.md) — Local setup, preferred-language delivery, Mailpit and simulator walkthroughs, public response pages, and the campaign Engagement tab.
 - [Known Limitations](docs/known-limitations.md) — Incomplete master data, host OS considerations, and features reserved for later milestones.
 - [Product Requirements Document](docs/PRD.md) — Full product specification and architecture.
 
@@ -443,7 +443,7 @@ docker compose exec backend python manage.py create_initial_admin
   - `genders`, `languages` (codes), `state_ids`, `district_ids`, `cities`
     (case-insensitive exact), `occupation_ids`, `department_ids`
   - `include_sub_departments` — includes nested sub-departments
-  - `engagement` — placeholder evaluated but yields no results until Milestone 3
+  - `engagement` — audience filters use the score and last-engaged date populated by tracked campaign actions
 - **Mandatory eligibility (PRD 8.4)**: `is_active=true`,
   `consent_given=true`, `is_unsubscribed=false` is always applied independently
   of caller rules and can never be overridden via JSON. Channel reach reported
