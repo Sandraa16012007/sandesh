@@ -14,7 +14,7 @@ from apps.segments.models import Segment
 from apps.segments.profiles import build_audience_profile
 
 from .generation import get_generated_content
-from .models import Campaign, CampaignStatus, GeneratedContent, GenerationRequest
+from .models import Campaign, COPY_EDITABLE_STATUSES, GeneratedContent, GenerationRequest
 from .serializers import CampaignGenerateResponseSerializer
 from .services import (
     AIServiceBadGateway,
@@ -102,8 +102,8 @@ def personalized_payload(source, drafts, texts, method, rules_version):
 @transaction.atomic
 def save_personalizations(campaign, content_id, segment_ids, method, actor):
     campaign = get_object_or_404(Campaign.objects.select_for_update(), pk=campaign.pk)
-    if campaign.status != CampaignStatus.DRAFT:
-        raise ValidationError({"detail": "Personalization is only allowed for draft campaigns."})
+    if campaign.status not in COPY_EDITABLE_STATUSES:
+        raise ValidationError({"detail": "Personalization is only allowed before campaign approval."})
     source = get_generated_content(campaign, content_id)
     source_hash, source_version, superseded = source_state(source)
     if superseded or source.payload["category"] != campaign.category:

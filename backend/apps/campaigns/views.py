@@ -10,6 +10,7 @@ entry (see apps.campaigns.services).
 """
 from __future__ import annotations
 
+from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
@@ -25,11 +26,13 @@ from apps.accounts.permissions import (
     HasCampaignsView,
     HasSegmentsView,
 )
+from apps.audit_logs.constants import AuditAction
 from apps.audit_logs.models import AuditLog
+from apps.audit_logs.services import record_audit_event
 from .filters import CampaignFilter
 from .generation import DraftStorageUnavailable, get_generated_content, is_missing_draft_storage, save_generated_content
-from .models import Campaign, GenerationRequest
-from .permissions import CanApproveCampaign, CanManageCampaign, CanSubmitCampaign
+from .models import COPY_EDITABLE_STATUSES, Campaign, GenerationRequest
+from .permissions import CanApproveCampaign, CanDeleteCampaign, CanManageCampaign, CanSubmitCampaign
 from .personalization import save_personalizations
 from .personalization_serializers import (
     CampaignPersonalizationBatchSerializer,
@@ -52,6 +55,7 @@ from .quality_serializers import (
     ReviewedTemplateLinkSerializer,
 )
 from .serializers import (
+    CampaignApprovalInput,
     CampaignDetailSerializer,
     CampaignGenerateRequestSerializer,
     CampaignGenerationOptionsSerializer,
@@ -73,7 +77,10 @@ from .services import (
     submit_for_approval,
     unlink_template,
     update_campaign,
+    Conflict,
 )
+from .rendering import organization_render_values, render_copy
+from .template_variants import draft_copies, frozen_copies
 from .tone import analyze_copy, get_review_content, save_optimization
 from .tone_serializers import ContentAnalysisSerializer, OptimizationRequestSerializer, OptimizedContentSerializer
 from .translation_serializers import (
@@ -140,7 +147,11 @@ class CampaignViewSet(viewsets.GenericViewSet):
             "check_generated_content_quality", "submit_content_review",
         }:
             return [CanManageCampaign()]
-        if self.action in {"update", "partial_update", "destroy"}:
+        if self.action == "destroy":
+            return [CanDeleteCampaign()]
+        if self.action == "edit_campaign_copy":
+            return [CanManageCampaign()]
+        if self.action in {"update", "partial_update"}:
             return [HasCampaignsCreate(), CanManageCampaign()]
         return [HasCampaignsView()]
 
@@ -230,7 +241,7 @@ class CampaignViewSet(viewsets.GenericViewSet):
 
     @extend_schema(
         summary="Delete a campaign",
-        description="Draft only.",
+        description="Managers may delete after scheduled work is cancelled and active sends finish. Creators may delete their own drafts.",
         responses={204: OpenApiResponse(description="Deleted.")},
     )
     def destroy(self, request, pk=None):
@@ -256,13 +267,17 @@ class CampaignViewSet(viewsets.GenericViewSet):
 
     @extend_schema(
         summary="Approve",
-        description="PENDING_APPROVAL -> APPROVED. Takes audience_count_snapshot.",
+        description="Approves and freezes the included copy in one transaction.",
+        request=CampaignApprovalInput,
         responses={200: CampaignDetailSerializer, 409: OpenApiResponse(description="invalid_transition")},
     )
     @action(detail=True, methods=["post"], url_path="approve")
     def approve(self, request, pk=None):
         campaign = self.get_object()
-        campaign = approve_campaign(campaign, actor=request.user, request=request)
+        serializer = CampaignApprovalInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        campaign = approve_campaign(campaign, actor=request.user, request=request,
+                                    expected_copy_revision=serializer.validated_data.get("copy_revision"))
         return Response(
             CampaignDetailSerializer(campaign, context={"request": request}).data
         )
@@ -341,6 +356,40 @@ class CampaignViewSet(viewsets.GenericViewSet):
             "linked_templates", []
         )
         return Response(data)
+
+    @transaction.atomic
+    def edit_campaign_copy(self, request, pk=None):
+        campaign = get_object_or_404(Campaign.objects.select_for_update(), pk=pk)
+        self.check_object_permissions(request, campaign)
+        if campaign.status not in COPY_EDITABLE_STATUSES:
+            raise Conflict("Revert to draft before changing approved copy.")
+        serializer = serializers.Serializer(data=request.data)
+        if "template_id" in request.data:
+            serializer.fields.update({
+                "template_id": serializers.IntegerField(min_value=1),
+                "language": serializers.CharField(max_length=8),
+                "subject": serializers.CharField(max_length=200, allow_blank=True),
+                "body": serializers.CharField(max_length=10000),
+            })
+            serializer.is_valid(raise_exception=True)
+            data = serializer.validated_data
+            links = list(campaign.linked_templates.select_related("template"))
+            ct = next((link for link in links if link.template_id == data["template_id"]), None)
+            if ct is None or data["language"] not in draft_copies(campaign, links)[ct.pk]:
+                raise ValidationError({"language": "Choose a saved language of the included template."})
+            ct.draft_variants[data["language"]] = {field: data[field] for field in ("subject", "body")}
+            ct.save(update_fields=["draft_variants"])
+            changes = {"template_id": ct.template_id, "language": data["language"]}
+        else:
+            serializer.fields.update({key: serializers.CharField(max_length=250, allow_blank=True)
+                                      for key in ("organization_name", "contact_info")})
+            serializer.is_valid(raise_exception=True)
+            campaign.render_values = serializer.validated_data
+            campaign.save(update_fields=["render_values", "updated_at"])
+            changes = {"render_values_updated": True}
+        record_audit_event(action=AuditAction.CAMPAIGN_UPDATE, actor=request.user, entity_type="campaign",
+                           entity_id=str(campaign.pk), changes=changes, request=request)
+        return Response(CampaignDetailSerializer(campaign, context={"request": request}).data)
 
     @extend_schema(
         summary="Link a template",
@@ -443,41 +492,35 @@ class CampaignViewSet(viewsets.GenericViewSet):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        is_snapshot = False
-        from .models import CampaignStatus
-        if campaign.status == CampaignStatus.APPROVED and ct.snapshot_at is not None:
-            subject_text = ct.subject_snapshot
-            content_text = ct.content_snapshot
-            channel_hint = ct.channel_hint_snapshot or (ct.template.channel_hint if ct.template else "ANY")
-            is_snapshot = True
-        else:
-            subject_text = ct.template.subject if ct.template else ct.subject_snapshot
-            content_text = ct.template.content if ct.template else ct.content_snapshot
-            channel_hint = ct.template.channel_hint if ct.template else ct.channel_hint_snapshot
+        from apps.masters.models import Language
+
+        is_snapshot = campaign.status not in COPY_EDITABLE_STATUSES
+        channel_hint = ct.channel_hint_snapshot if is_snapshot else ct.template.channel_hint
+        links = list(campaign.linked_templates.select_related("template"))
+        variants = frozen_copies(ct) if is_snapshot else draft_copies(campaign, links)[ct.pk]
+        language = request.data.get("language", ct.language_id)
+        copy = variants.get(language) if isinstance(language, str) else None
+        if copy is None:
+            raise ValidationError({"language": "This template has no saved copy for that language."})
 
         recipient = None
         if recipient_id:
             from apps.audience.models import AudienceMember
             recipient = AudienceMember.objects.filter(pk=recipient_id).first()
 
-        from apps.templates.services import build_preview_values, render_template
-        from apps.organizations.models import Organization
-
-        org = Organization.objects.first()
-        values = build_preview_values(recipient=recipient, campaign=campaign, organization=org)
-        if not recipient_id:
-            values.pop("email", None)
-
-        rendered_subject, missing_sub = render_template(subject_text, values)
-        rendered_content, missing_cnt = render_template(content_text, values)
-        missing_values = sorted(list(set(missing_sub + missing_cnt)))
+        values = campaign.render_values_snapshot if is_snapshot else None
+        if values is None:
+            values = organization_render_values(campaign.render_values)
+        rendered_subject, rendered_content, missing_values = render_copy(
+            copy["subject"], copy["body"], campaign.title, values, recipient,
+        )
 
         return Response({
             "campaign_id": campaign.pk,
             "template_id": ct.template_id,
             "template_name": ct.template.name if ct.template else ct.template_name,
-            "language": ct.language.code,
-            "language_name": ct.language.name,
+            "language": language,
+            "language_name": Language.objects.filter(pk=language).values_list("name", flat=True).first() or language,
             "channel_hint": channel_hint,
             "subject": rendered_subject,
             "content": rendered_content,
@@ -614,7 +657,7 @@ class CampaignViewSet(viewsets.GenericViewSet):
         review.stale = False
         return Response(ContentReviewSerializer(review).data, status=response_status, headers={"Cache-Control": "no-store"})
 
-    @extend_schema(summary="Create or link a campaign template from approved AI copy",
+    @extend_schema(summary="Include saved AI copy in campaign approval",
                    request=ReviewedTemplateInputSerializer,
                    responses={201: ReviewedTemplateLinkSerializer,
                               409: OpenApiResponse(description="Review conflict, mismatched template or duplicate language.")})
@@ -625,7 +668,7 @@ class CampaignViewSet(viewsets.GenericViewSet):
         link = link_reviewed_template(campaign, content_id, review_id, serializer.validated_data, request)
         return Response(ReviewedTemplateLinkSerializer(link).data, status=status.HTTP_201_CREATED)
 
-    @extend_schema(summary="List active templates matching the approved copy",
+    @extend_schema(summary="List active templates matching the selected copy",
                    parameters=[ReviewedTemplateFilterSerializer], filters=False,
                    responses={200: MatchingReviewedTemplateSerializer(many=True), 409: REVIEW_CONFLICT})
     def list_matching_reviewed_templates(self, request, pk=None, content_id=None, review_id=None):

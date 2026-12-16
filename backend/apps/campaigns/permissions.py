@@ -4,20 +4,17 @@ Campaign-specific permissions.
 PRD Section 6.3:
 - ``campaigns.create``: create campaigns; edit, submit, link templates to, and
   delete **own drafts**.
-- ``campaigns.manage``: edit/delete **any** draft; approve; reject; revert to
-  draft; cancel.
+- ``campaigns.manage``: edit any draft, approve, reject, revert to draft,
+  cancel, or delete a campaign when dispatch is idle.
 
 Object-level rules enforce creator-versus-manager (PRD 6.3 / 10.10).
 Backend is authoritative; frontend visibility is only a mirror.
 """
 from rest_framework.permissions import BasePermission
 
-from apps.accounts.permissions import (
-    HasCampaignsCreate,
-    HasCampaignsManage,
-    PermissionCode,
-    user_has_permission,
-)
+from apps.accounts.permissions import PermissionCode, user_has_permission
+
+from .models import CampaignStatus
 
 
 class CanManageCampaign(BasePermission):
@@ -78,6 +75,13 @@ class CanSubmitCampaign(BasePermission):
         if user_has_permission(user, PermissionCode.CAMPAIGNS_MANAGE):
             return True
         return getattr(obj, "created_by_id", None) == user.pk
+
+
+class CanDeleteCampaign(CanManageCampaign):
+    def has_object_permission(self, request, view, obj):
+        return user_has_permission(request.user, PermissionCode.CAMPAIGNS_MANAGE) or (
+            obj.status == CampaignStatus.DRAFT and super().has_object_permission(request, view, obj)
+        )
 
 
 class CanApproveCampaign(BasePermission):

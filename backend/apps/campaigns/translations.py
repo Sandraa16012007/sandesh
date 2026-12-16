@@ -18,7 +18,7 @@ from apps.audit_logs.services import record_audit_event
 from apps.templates.services import extract_placeholders
 
 from .generation import get_generated_content
-from .models import Campaign, CampaignStatus, GeneratedContent, GenerationRequest
+from .models import Campaign, COPY_EDITABLE_STATUSES, GeneratedContent, GenerationRequest
 from .services import AIServiceBadGateway, AIServiceTimeout, AIServiceUnavailable, Conflict
 
 COPY_FIELDS = ("campaign_title", "subject", "content")
@@ -146,6 +146,9 @@ def call_translation(texts, languages, *, provider, revision):
                     if "\x00" in value:
                         raise ValueError
                     value.encode("utf-8")  # Reject unpaired surrogates before JSONField writes.
+                if any(Counter(extract_placeholders(translated[key])) != Counter(extract_placeholders(value))
+                       for key, value in texts.items()):
+                    result = {"language": language, "status": "error", "code": "placeholder_mismatch"}
             elif result["status"] != "error" or result["code"] not in ERROR_CODES:
                 raise ValueError
             results[language] = result
@@ -155,7 +158,7 @@ def call_translation(texts, languages, *, provider, revision):
 
 
 def check_source(campaign, state):
-    if campaign.status != CampaignStatus.DRAFT:
+    if campaign.status not in COPY_EDITABLE_STATUSES:
         raise ValidationError({"detail": "Translations can only be written for draft campaigns."})
     if state[2]:
         raise Conflict("Use the latest version of this draft.", code="stale_version")

@@ -67,7 +67,7 @@ class ReviewedTemplateInputSerializer(serializers.Serializer):
 
 
 class ReviewedTemplateLinkSerializer(serializers.Serializer):
-    content_review_id = serializers.IntegerField()
+    content_review_id = serializers.IntegerField(allow_null=True)
     template_id = serializers.IntegerField()
     template_name = serializers.CharField(source="template.name")
     language = serializers.CharField(source="language.code")

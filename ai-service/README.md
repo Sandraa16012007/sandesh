@@ -8,7 +8,7 @@ Day 3 adds service-token-authenticated `POST /v1/translate` backed by offline In
 - **FastAPI + Pydantic v2**: High-performance asynchronous API with OpenAPI interactive documentation.
 - **Provider Adapters**:
   - `MockProvider`: Deterministic, zero-cost generation for offline development and CI tests.
-  - `GeminiProvider`: Google GenAI SDK integration (`google-genai`) with configurable `GEMINI_MODEL` (`gemini-2.5-flash`).
+  - `GeminiProvider` uses the Google GenAI SDK and the configured `GEMINI_MODEL`, which defaults to `gemini-3.1-flash-lite`.
 - **Atomic Redis Rate Limiting**: Global sliding window enforcing max 2 Gemini API attempts per rolling 60 seconds across all containers. Exhaustion returns HTTP 429 with `Retry-After`. Redis unavailability returns HTTP 503 before Gemini is called.
 - **Internal Security**: Service-to-service authentication via `X-Service-Token` or `Bearer` tokens.
 - **SANDESH Placeholders**: Native support for the 10 standard placeholders (`{{recipient_name}}`, `{{district}}`, `{{department}}`, `{{contact_info}}`, etc.).

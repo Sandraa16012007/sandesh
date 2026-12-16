@@ -43,7 +43,7 @@ export function ContentWorkspace({
   const user = useAppSelector((state) => state.auth.user);
   const pending = useAppSelector((state) => state.draftWrites.byCampaign[campaign.id]?.pending);
   const quota = useAppSelector((state) => state.draftWrites.quota);
-  const { canEdit } = getCampaignActions(campaign, user);
+  const { canEditCopy: canEdit } = getCampaignActions(campaign, user);
   const [clock, setClock] = useState(Date.now);
   const [promptType, setPromptType] = useState<StudioPromptType | "">("");
   const [channel, setChannel] = useState<ChannelVariant["channel"] | "">("");
@@ -130,17 +130,19 @@ export function ContentWorkspace({
     } catch (failure) {
       const issue = failure as Partial<StudioApiError>;
       keepKey = !issue.status || issue.status === 429 || issue.status >= 500;
-      if (issue.status === 429 && operation !== "revise") {
+      const projectQuota = issue.code === "gemini_quota_exhausted";
+      if (issue.status === 429 && operation !== "revise" && (issue.retryAfter || !projectQuota)) {
         const startedAt = Date.now();
         cooldown = { startedAt, until: startedAt + (issue.retryAfter ?? 60) * 1000 };
-      } else {
+      }
+      if (!cooldown || projectQuota) {
         const fields = Object.values(issue.details ?? {}).flat().filter(Boolean);
         let message = fields.join(" ") || issue.message || text.unknownError;
         if (issue.code === "stale_version") message = text.stale;
         if (operation !== "revise" && issue.code === "network_error") message = text.generationDisconnected;
         if (operation !== "revise" && issue.code === "timeout") message = text.generationTimeout;
         setError({
-          title: operation === "revise" ? text.writeError : text.generationError,
+          title: projectQuota ? "Gemini project quota reached" : operation === "revise" ? text.writeError : text.generationError,
           message,
         });
       }
@@ -292,6 +294,8 @@ export function ContentWorkspace({
         </div>
         <section className={panelClass} aria-labelledby="draft-preview-title">
           <h2 id="draft-preview-title" className="font-semibold">{text.preview}</h2>
+          {draft?.provider === "gemini" && <p className="mt-1 text-xs text-[#5B607A]">Generated with Gemini · {draft.model}</p>}
+          {draft?.provider === "mock" && <p className="mt-1 text-xs text-[#5B607A]">Generated with the mock provider</p>}
           {draft && <div className="mt-2">
             {campaignMode ? <Link className="text-sm font-semibold text-[#6D4FD3] hover:underline"
               href={studioHref(campaign.id, "quality", { source: draft.id, copy: draft.id })}>Open in Quality &amp; Review</Link>

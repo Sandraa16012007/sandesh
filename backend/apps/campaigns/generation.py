@@ -5,7 +5,7 @@ from django.db import OperationalError, ProgrammingError, transaction
 from django.shortcuts import get_object_or_404
 from rest_framework.exceptions import APIException, ValidationError
 
-from .models import Campaign, CampaignStatus, GeneratedContent, GenerationRequest
+from .models import Campaign, COPY_EDITABLE_STATUSES, GeneratedContent, GenerationRequest
 from .serializers import CampaignGenerateResponseSerializer
 from .services import AIServiceBadGateway, Conflict, generate_campaign_content
 
@@ -48,8 +48,8 @@ def save_generated_content(campaign, *, operation, options, content_id=None, req
     # The lock covers replay lookup, the bounded upstream call and the save. A
     # duplicate worker cannot spend quota or append a second version meanwhile.
     campaign = get_object_or_404(Campaign.objects.select_for_update(), pk=campaign.pk)
-    if campaign.status != CampaignStatus.DRAFT:
-        raise ValidationError({"detail": "AI content generation and revision are only allowed for draft campaigns."})
+    if campaign.status not in COPY_EDITABLE_STATUSES:
+        raise ValidationError({"detail": "AI content generation and revision are only allowed before campaign approval."})
 
     key = get_idempotency_key(request)
     parameters = {"parent_id": content_id, **options}

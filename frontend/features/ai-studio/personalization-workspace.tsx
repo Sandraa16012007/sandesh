@@ -59,7 +59,7 @@ export function PersonalizationWorkspace({ campaign, sourceId, analysisId, optim
   campaign: Campaign; sourceId?: number | null; analysisId?: number | null; optimizationId?: number | null;
 }) {
   const user = useAppSelector((state) => state.auth.user);
-  const { canEdit } = getCampaignActions(campaign, user);
+  const { canEditCopy: canEdit } = getCampaignActions(campaign, user);
   const canChooseSegments = hasPermission(user, "segments.view");
   const history = useDraftHistoryInfiniteQuery(campaign.id, { refetchOnMountOrArgChange: true });
   const drafts = historyItems(history.currentData?.pages);

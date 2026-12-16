@@ -34,7 +34,7 @@ class Settings(BaseSettings):
 
     # Gemini settings
     GEMINI_API_KEY: Optional[str] = None
-    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_MODEL: str = "gemini-3.1-flash-lite"
 
     # Redis settings (Database 3 reserved for AI service cache & rate limiting)
     REDIS_URL: str = "redis://redis:6379/3"
@@ -61,7 +61,7 @@ class Settings(BaseSettings):
     @property
     def is_gemini_active(self) -> bool:
         """Return True if Gemini provider is configured and has an API key."""
-        return self.AI_PROVIDER.lower() == "gemini" and bool(self.GEMINI_API_KEY)
+        return self.AI_PROVIDER.strip().lower() == "gemini" and bool((self.GEMINI_API_KEY or "").strip())
 
 
 @lru_cache()

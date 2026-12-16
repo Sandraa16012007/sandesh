@@ -50,6 +50,14 @@ export async function deleteCampaignApi(id: number | string): Promise<void> {
   await apiClient.delete(`/campaigns/${id}`);
 }
 
+export async function saveCampaignCopyApi(
+  id: number,
+  payload: { organization_name: string; contact_info: string } |
+    { template_id: number; language: string; subject: string; body: string },
+): Promise<void> {
+  await apiClient.patch(`/campaigns/${id}/copy`, payload);
+}
+
 export async function submitCampaignApi(
   id: number | string
 ): Promise<Campaign> {
@@ -61,11 +69,12 @@ export async function submitCampaignApi(
 }
 
 export async function approveCampaignApi(
-  id: number | string
+  id: number | string,
+  copyRevision?: string,
 ): Promise<Campaign> {
   const response = await apiClient.post<Campaign>(
     `/campaigns/${id}/approve`,
-    {}
+    copyRevision ? { copy_revision: copyRevision } : {}
   );
   return response.data;
 }

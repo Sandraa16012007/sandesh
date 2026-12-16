@@ -78,7 +78,7 @@ function mockApi({
   let versions = [...saved];
   const request = vi.spyOn(apiClient, "request");
   request.mockImplementation(async (config) => {
-    if (/\/(review-candidates|quality-check|reviews|review-audit)(\/|$)/.test(config.url || "")) {
+    if (/\/(review-candidates|quality-check|reviews|review-audit|template)(\/|$)/.test(config.url || "")) {
       if (quality) return quality(config);
       if (!config.method) return paginated([]);
       throw new Error(`Unexpected quality request to ${config.url}`);
@@ -672,6 +672,19 @@ describe("AI Content Studio", () => {
     fireEvent.click(campaignGenerate);
     await waitFor(() => expect(writes(request)).toHaveLength(2));
     expect(writes(request)[1].headers).toEqual(writes(request)[0].headers);
+  });
+
+  it.each([
+    [429, "gemini_quota_exhausted", "Gemini’s project quota is exhausted."],
+    [503, "gemini_unavailable", "Gemini is temporarily unavailable."],
+  ])("shows the provider error on the campaign generation panel (%s)", async (status, code, message) => {
+    const request = mockApi({ mutation: () => { throw mockError(status, code, message); } });
+    render(campaignPanel());
+    const generate = await screen.findByRole("button", { name: "Generate Campaign Copy" });
+    fireEvent.click(generate);
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(generate).toBeEnabled();
+    expect(writes(request)).toHaveLength(1);
   });
 
   it("keeps typed changes after a failed save and shows the backend error", async () => {

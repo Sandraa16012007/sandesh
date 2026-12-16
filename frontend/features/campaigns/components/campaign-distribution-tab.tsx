@@ -11,6 +11,7 @@ import { InlineAlert } from "@/features/users/components/inline-alert";
 import type { Campaign } from "@/types/campaigns";
 import { DISTRIBUTION_CHANNELS, type Cadence, type DistributionChannel, type SchedulePayload } from "@/types/distribution";
 import { useDistributionResource } from "../hooks/useDistributionResource";
+import { ApprovalCopy } from "./approval-copy";
 import {
   CHANNEL_LABEL, DistributionPanel, ProviderBadge, ZONES, controlClass, formatInstant, labelClass, languageName,
   reasonName, scheduleInstant, type ScheduleZone,
@@ -42,7 +43,7 @@ export function CampaignDistributionTab({ campaign, onScheduled }: { campaign: C
   const [scheduleError, setScheduleError] = useState("");
   const pendingKey = useRef<RequestIdentity | null>(null);
   const startedRun = useRef<number | null>(null);
-  const approved = campaign.status === "APPROVED" && campaign.template_snapshot_status === "captured";
+  const approved = campaign.approval_summary?.ready ?? (campaign.status === "APPROVED" && campaign.template_snapshot_status === "captured");
   const channels = useMemo(() => DISTRIBUTION_CHANNELS.filter(channel => selected.includes(channel)), [selected]);
   const loadReadiness = useCallback((signal: AbortSignal) => getReadiness(campaign.id, signal), [campaign.id]);
   const loadEstimate = useCallback((signal: AbortSignal) => estimateReach(campaign.id, channels, signal), [campaign.id, channels]);
@@ -75,6 +76,11 @@ export function CampaignDistributionTab({ campaign, onScheduled }: { campaign: C
   }
 
   return <div className="space-y-5">
+    {approved && <InlineAlert tone="success" title="Approved copy ready">Send now or schedule using the frozen campaign copy.</InlineAlert>}
+    {!approved && campaign.status === "APPROVED" && <InlineAlert tone="error" title="Campaign needs a fresh approval">
+      Revert to draft, fix the included copy or audience, then submit and approve the campaign again. Previous runs stay in Delivery.
+    </InlineAlert>}
+    {(!approved || !!campaign.approval_summary?.issues.length) && <ApprovalCopy campaign={campaign} showCopy={false} />}
     <DistributionPanel title="Channels">
       {readiness.error && <InlineAlert tone="error" title="Could not load provider readiness">{readiness.error.message}</InlineAlert>}
       <div className="grid gap-3 sm:grid-cols-2">
@@ -132,7 +138,7 @@ export function CampaignDistributionTab({ campaign, onScheduled }: { campaign: C
               {Object.entries(counts.excluded_by_reason).length ? <ul className="space-y-1">
                 {Object.entries(counts.excluded_by_reason).map(([code, count]) => <li className="flex justify-between gap-2" key={code}><span>{reasonName(code)}</span><strong>{count}</strong></li>)}
               </ul> : <p className="text-[#5B607A]">No channel exclusions</p>}
-              {!!Object.keys(counts.missing_placeholders ?? {}).length && <p>Supply {Object.keys(counts.missing_placeholders ?? {}).join(", ")} in audience or organization settings, or revise and approve the copy.</p>}
+              {!!Object.keys(counts.missing_placeholders ?? {}).length && <p>Resolve {Object.keys(counts.missing_placeholders ?? {}).join(", ")} in <Link className="underline" href={`/campaigns/${campaign.id}?tab=templates`}>Campaign Templates</Link> or the audience record, then approve the revised copy.</p>}
             </div>;
           })}
         </div>
@@ -140,13 +146,13 @@ export function CampaignDistributionTab({ campaign, onScheduled }: { campaign: C
     </DistributionPanel>
 
     <DistributionPanel title="Approved language previews">
-      {campaign.linked_templates.filter(copy => copy.snapshot_at).length === 0 && <p className="text-sm text-[#5B607A]">Approved copy will appear here.</p>}
-      {campaign.linked_templates.filter(copy => copy.snapshot_at).map(copy => <details key={copy.template_id} open={copy.is_default || undefined} className="rounded-lg border border-[#E3E1F1] px-4 py-3">
+      {campaign.status !== "APPROVED" && <p className="text-sm text-[#5B607A]">Approved copy will appear here.</p>}
+      {campaign.status === "APPROVED" && campaign.approval_summary?.copies.filter(copy => copy.usable).map(copy => <details key={`${copy.template_id}:${copy.language}`} className="rounded-lg border border-[#E3E1F1] px-4 py-3">
         <summary className="cursor-pointer text-sm font-semibold">
-          {copy.language_name || languageName(copy.language)} {copy.is_default && <Badge size="sm" variant="purple" showDot={false}>Default</Badge>} {copy.channel_hint_snapshot && <Badge size="sm" showDot={false}>{copy.channel_hint_snapshot}</Badge>}
+          {languageName(copy.language)} <Badge size="sm" showDot={false}>{copy.channel}</Badge>
         </summary>
-        {copy.subject_snapshot && <p className="mt-3 text-sm font-medium">{copy.subject_snapshot}</p>}
-        <p className="mt-2 whitespace-pre-wrap break-words text-sm text-[#5B607A]">{copy.content_snapshot}</p>
+        {copy.subject && <p className="mt-3 text-sm font-medium">{copy.subject}</p>}
+        <p className="mt-2 whitespace-pre-wrap break-words text-sm text-[#5B607A]">{copy.body}</p>
       </details>)}
     </DistributionPanel>
 

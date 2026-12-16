@@ -1,6 +1,6 @@
 # Milestone 3 Local Guide
 
-Phase 1A verifies campaign approval. Phase 1B adds the protected provider smoke command. Phases 2A–2B add distribution, scheduling, delivery, and integration controls. Phases 3A–3B add delivery evidence, tracked links, public response pages, and campaign engagement reporting. The isolated demo uses Mailpit and mock SMS, WhatsApp, and Push.
+Phase 1A verifies campaign approval. Phase 1B adds the protected provider smoke command. Phases 2A–2B add distribution, scheduling, delivery, and integration controls. Phases 3A–3B add delivery evidence, tracked links, public response pages, and campaign engagement reporting. Phase 4A makes campaign approval the send authorization and adds analytics endpoints. The isolated demo uses Mailpit and mock SMS, WhatsApp, and Push.
 
 ## Local setup and regression commands
 
@@ -491,3 +491,117 @@ npx tsc --noEmit
 The authenticated Edge run on 2026-12-15 verified the Mailpit and SMS links, the backend-approved redirect, mobile feedback and unsubscribe at 390px, duplicate POSTs, the already-completed states after reopening the link, and exclusion from the later occurrence. Before following either link, opening the Mailpit message left both provider open metrics unavailable and tracked visits at zero. The local run finished with **2 visits, 1 feedback, 1 participation, 1 unsubscribe** and one locally classified comment. The separately seeded Brevo fixture moved from **Provider accepted** to **Delivered** with **1 provider open and 1 proxy open** after authenticated replay.
 
 Local regressions passed with **504 Django tests** including Mailpit and **111 frontend tests**. The production build, TypeScript check, changed backend Ruff checks, and migration check passed. Frontend lint reported 23 existing warnings and zero errors. Live Brevo callback registration, receipt updates, and open classification still need verification against Brevo. SMS remains simulated.
+
+## Phase 4A single approval and analytics
+
+Studio previously required both content approval and translation acceptance before linking a version. Campaign submission and approval also rechecked those child statuses. **Approve campaign** now validates and freezes the included copy and changes the campaign status in one transaction. Quality checks, decisions, and translation feedback remain available. The existing appearance of a pending child decision has no effect on approval or dispatch. Select and link the copy you want approved. Revising an unlinked Studio version leaves the linked template unchanged until you replace the selection.
+
+### Local browser walkthrough
+
+```powershell
+# From the repository root
+python scripts/studio_demo.py --phase-4a
+```
+
+Add `--reuse-images` when the regular Compose images are available. In a second terminal at the repository root, run the frontend workflow from Phase 3B above, with `BACKEND_INTERNAL_URL=http://127.0.0.1:18000` and port `3101`. A running Next.js instance in the same checkout holds the dev lock. The normal stack needs migration `0013_campaign_copy_per_channel`.
+
+```powershell
+docker compose exec -T backend python manage.py migrate
+docker compose exec -T backend python manage.py makemigrations --check --dry-run
+```
+
+1. Sign in with the printed fixture manager credentials at `http://127.0.0.1:3101/login`. Open the printed campaign path. The linked English and Hindi versions have pending content reviews, and the Hindi translation is pending. Tamil is present as an extra coverage-gap case.
+2. In the campaign overview, choose **Approve campaign** and confirm the single campaign approval. Review the channel, language, subject, body, and Tamil coverage warning in the confirmation. The app opens **Distribution** and shows **Approved copy ready**.
+3. Select Email, SMS, WhatsApp, and Push. Choose **Send now**, then **Review send now** and **Queue delivery**. Wait for **2 Delivered, 6 Simulated, 4 Skipped**. Open each **View message** record and compare the sent language and saved text with its approved copy. A language-specific channel variant takes precedence over an `ANY` template in the same language.
+4. Open both receipts in the printed Mailpit inbox. The English subject is **Library hours** and the Hindi subject is **पुस्तकालय का समय**. Compare their bodies with the saved payloads. Follow exactly one email’s tracked link, then open **Engagement** for the run and refresh. Expect **1 tracked visit**.
+5. Leave the fixture open to query the same run with the commands below. Press Enter in the fixture terminal when finished. That removes the disposable fixture project.
+
+For older approved campaigns, valid frozen versions are usable even if review statuses are pending. Unusable or missing legacy variants are excluded from reach. If no usable frozen copy remains, use **Revert to draft**, fix the linked copy, submit, and use **Approve campaign** again. Update the planned campaign dates if they are past. Completed runs and saved attempt payloads remain in Delivery.
+
+### Scheduled multilingual delivery regression
+
+Campaign `CMP-2026-00005`, run **3**, had two Email skips. The Hindi translation was saved in Studio, but the schedule contained only the English `ANY` snapshot. The English snapshot reached the render step with empty `organization_name` and `contact_info`. Both recorded skips happened before SMTP. The existing campaign and run retain their original outcomes.
+
+The original Studio copy and saved translations appear under the same linked template. The language selector shows the newest saved translation of the selected source. A campaign edit takes precedence over the saved Studio copy for that language. Existing separate template links continue to take precedence for their own channel and language. Legacy drafts can recover the associated source through their review link or an exact copy match. For an older approved or cancelled campaign, use **Revert to draft**, check the included copy and dates, submit, then use **Approve campaign**. Past schedules and sent payloads keep their original values.
+
+```powershell
+# From the repository root. Use --reuse-images when the normal Compose images already exist.
+python scripts/studio_demo.py --multilingual-scheduled --mailpit-port 18025
+```
+
+```powershell
+# Second PowerShell window, from the repository root
+Set-Location frontend
+npm ci
+$env:BACKEND_INTERNAL_URL = 'http://127.0.0.1:18000'
+npm run dev -- --port 3101
+```
+
+Use a separate frontend checkout if another server holds the Next.js dev lock. The fixture uses `http://localhost:18025` for isolated Mailpit. The regular Compose inbox is `http://localhost:8025`. Use `--mailpit-port 8025` for the fixture if that port is free. For the regular stack, apply `docker compose exec -T backend python manage.py migrate` to install migration `0014_multilingual_campaign_delivery`, and restart the backend and worker so both use the same code.
+
+1. Sign in at `http://localhost:3101/login` as the printed fixture manager. The fixture calls the Studio generation and translation APIs with local mock providers and saves English and Hindi. Open its printed **Studio draft** URL. In **Quality review**, select **Create new template**, keep **ANY**, name the template, and choose **Create and link template**. The Hindi translation remains pending.
+2. Open the campaign’s **Templates** tab. Switch **Template language** between English and Hindi, reload, then switch again. Verify that one linked template still exposes both subjects and bodies. Use **Campaign placeholder values** to save `Fixture Transit Office` and `https://library.example.test/contact`. The preview uses the same placeholder resolution as the worker. Without a selected recipient, audience fields in the preview use sample values. The test recipients both live in Delhi.
+3. In **Overview**, choose **Submit for approval** and then **Approve campaign**. Check both languages in the confirmation and approve once. Distribution shows approved copy ready and the Email breakdown shows English **1** and Hindi **1**. Choose Email, SMS, WhatsApp, and Push. Choose **Schedule for later**, select UTC, set a time at least two minutes ahead, and confirm **Schedule delivery**. Leave Beat and the worker running.
+4. In **Delivery**, select the scheduled occurrence. After **Completed**, expect **2 Delivered** and **6 Simulated**. Open **View message** for the English and Hindi rows of each channel. Compare both email subjects and exact bodies with the two Mailpit messages. Subjects are **Library hours** and **पुस्तकालय का समय**. Bodies start with `Library opens at 10 AM Saturday.` and `शनिवार को सुबह 10 बजे पुस्तकालय खुलेगा।`. Each continues with `Fixture Transit Office · Delhi · https://library.example.test/contact` and the tracked email link. SMS also has a tracked link. WhatsApp and Push remain simulation-only. Follow one email link and verify **1 tracked visit** for that run under **Engagement**.
+5. After saving your evidence, go to **Overview → Delete campaign** and confirm. The fixture campaign disappears from the list and its old tracking link shows the unavailable state. The shared template and audience records remain. On a campaign with pending occurrences, cancel them from **Delivery** and wait for any claimed attempts to finish before retrying deletion. Press Enter in the fixture terminal to remove only the disposable project.
+
+The browser verification used synthetic campaign and run **1** in an isolated project. Beat started the occurrence at **2026-12-15 15:06 UTC**. The worker completed with two Mailpit deliveries, six simulations, and zero skips. The two Mailpit messages matched the saved English and Hindi payloads. Engagement recorded one visit. Before deletion, the run analytics returned two confirmed recipients, a tracked-visit CTR of **1/2**, and unavailable Mailpit opens. The Hindi mock SMS filter returned one message with zero confirmed reach.
+
+The regression suite passed **510 Django tests** and **111 frontend tests**. The browser deletion removed the fixture from the campaign list and invalidated the visited link. The deletion regression also checks that already-queued worker operations exit after the rows have been removed.
+
+`PATCH /api/v1/campaigns/{id}/copy` accepts either `{organization_name, contact_info}` or `{template_id, language, subject, body}` in Draft or Pending Approval. `POST /api/v1/campaigns/{id}/preview` accepts `template_id` and optional `language` and `recipient_id`. `DELETE /api/v1/campaigns/{id}` returns 204 on success or 409 while a scheduled occurrence or claimed send remains. Campaign managers can delete any eligible campaign. Creators can delete their own drafts. The campaign deletion audit entry records the code and title.
+
+### Phase 4B analytics handoff
+
+All three GET routes require `campaigns.view`, the same permission as the Campaign and Engagement reads. A run must belong to its campaign on the scoped route. Responses contain aggregate data.
+
+| Route | Scope |
+| --- | --- |
+| `/api/v1/analytics` | All visible campaign runs or filters `campaign_id` and `run_id` |
+| `/api/v1/campaigns/{id}/analytics` | One campaign |
+| `/api/v1/campaigns/{id}/runs/{run_id}/analytics` | One run |
+
+Each route accepts `start_date`, `end_date`, `channel`, `sent_language`, and `provider_mode`. Date bounds use **UTC days of occurrence scheduled time**. The start is inclusive and end is exclusive. Omitted bounds are open. Engagement for included messages is current as of the report, so a late receipt or action can change an earlier cohort. Provider modes are `mailpit`, `live`, `simulated`, `fixture`, and `unavailable`.
+
+The envelope contains `as_of`, `timezone`, `date_basis`, `filters`, `totals`, and `by_channel`, `by_sent_language`, `by_provider_mode`, `by_campaign`, and `by_run` arrays. Each breakdown row includes its grouping key and the same metrics as `totals`. Sent language uses the saved attempt copy, with the recorded selected language for older attempts. A null language indicates no recorded sent language. Historical fallback is reported separately as `fallback_messages`.
+
+| Metric | Definition |
+| --- | --- |
+| `confirmed_reach` | Distinct internal recipients with confirmed delivery across the selected channels and runs. Recipient counts from different rows can overlap. |
+| `confirmed_deliveries`, `provider_accepted`, `accepted_only` | Confirmed messages, messages with explicit provider acceptance evidence, and messages still only accepted. An earlier acceptance can count for a later confirmed message. |
+| `open_rate`, `proxy_open_rate` | Unique messages with the corresponding provider open evidence divided by confirmed emails with open measurement available. Explicit tracking is pinned when configured for Brevo. Historical authenticated open evidence can establish coverage for its own attempt. Proxy opens have their own rate. |
+| `ctr` | Unique message visits divided by confirmed messages whose delivered attempt offered a tracked link. |
+| `response_rate`, `participation_rate` | Unique feedback or participation messages divided by confirmed messages whose delivered attempt offered the action. Current campaign links offer both actions. |
+| `engagement`, `sentiment` | Unique raw message actions and feedback status and label counts, including tracked simulator actions when selected. Simulated messages contribute zero confirmed reach and are excluded from confirmed-delivery rate denominators. |
+
+A message is attributed to its confirmed attempt or, if confirmation is absent, its latest attempt with recorded send evidence. An earlier failed attempt cannot add another message to a rate or put the same message in a second provider group. The rate object has `state`, `numerator`, `denominator`, `candidate_messages`, and `value`. Values are fractions. **measured** can return zero. **no_eligible_data** returns a null rate and denominator zero. **unavailable** returns null for the rate and denominator when there are candidate messages without verified coverage.
+
+To report live Brevo coverage based on configuration, set `CAMPAIGN_BREVO_OPEN_TRACKING=true` only after open callbacks have been configured and verified, alongside the existing webhook secret. This flag applies to newly recorded attempts. The local default stays off. The offline fixture and Mailpit need no provider keys. Live provider behavior remains outside this verification.
+
+```powershell
+$fixtureApi = 'http://127.0.0.1:18000/api/v1'
+$fixtureManager = Get-Credential -UserName 'manager@example.test' -Message 'Enter the fixture manager password'
+$body = @{email = $fixtureManager.UserName; password = $fixtureManager.GetNetworkCredential().Password} | ConvertTo-Json
+$fixtureSession = Invoke-RestMethod -Method Post -Uri "$fixtureApi/auth/login" -ContentType 'application/json' -Body $body
+$fixtureAuth = @{Authorization = "Bearer $($fixtureSession.access)"}
+$report = Invoke-RestMethod -Uri "$fixtureApi/campaigns/1/runs/1/analytics" -Headers $fixtureAuth
+$report.totals | ConvertTo-Json -Depth 7
+Invoke-RestMethod -Uri "$fixtureApi/analytics?campaign_id=1&channel=SMS&provider_mode=simulated" -Headers $fixtureAuth
+Invoke-RestMethod -Uri "$fixtureApi/campaigns/1/analytics?sent_language=hi&provider_mode=mailpit" -Headers $fixtureAuth
+$start = [DateTime]::UtcNow.Date.ToString('yyyy-MM-dd')
+$end = [DateTime]::UtcNow.Date.AddDays(1).ToString('yyyy-MM-dd')
+Invoke-RestMethod -Uri "$fixtureApi/analytics?start_date=$start&end_date=$end" -Headers $fixtureAuth
+```
+
+The verified browser run returned **12 messages, confirmed reach 2, provider accepted 2, accepted only 0, fallback 0, CTR 1/2**, and unavailable provider and proxy open rates. The SMS simulator filter returned **2 messages and zero confirmed reach**. The approval was performed in Edge before the analytics endpoints were added, and the analytics calls used that same persisted run.
+
+```powershell
+docker compose exec -T -e RUN_MAILPIT_SMOKE_TEST=1 backend python -m pytest -p no:cacheprovider -q
+Set-Location frontend
+npm run test -- --maxWorkers=2
+npm run lint
+npm run build
+npx tsc --noEmit
+```
+
+The local regression run passed **508 Django tests** and **111 frontend tests**. The changed backend files passed Ruff, and migration `0013`, the migration check, the Next.js build, and the standalone TypeScript check passed. Frontend lint reported 23 existing warnings and zero errors. The focused approval and analytics tests cover a stale copy revision, failed approval with no snapshots, notification payload preservation, duplicate events, cohort attribution, date and provider filters, and permission checks.

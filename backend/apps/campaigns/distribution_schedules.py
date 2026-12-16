@@ -12,10 +12,13 @@ from rest_framework.exceptions import ValidationError
 
 from apps.audit_logs.constants import AuditAction
 from apps.audit_logs.services import record_audit_event
+from apps.templates.services import extract_placeholders
 
+from .approval import missing_campaign_values
 from .distribution_copy import approval_copy
 from .distribution_models import CampaignMessage, CampaignOccurrence, CampaignSchedule, DeliveryStatus, OccurrenceStatus
 from .models import Campaign
+from .rendering import organization_render_values
 from .services import Conflict
 
 OPEN_RUNS = (OccurrenceStatus.SCHEDULED, OccurrenceStatus.ACTIVE)
@@ -62,11 +65,25 @@ def create_schedule(campaign_id, *, key, channels, scheduled_at, cadence, occurr
     if (cadence == "ONCE" and occurrence_count != 1) or (cadence != "ONCE" and not 2 <= occurrence_count <= MAX_OCCURRENCES):
         raise ValidationError({"occurrence_count": "Use 1 for ONCE or 2–12 for DAILY and WEEKLY."})
     variants = approval_copy(campaign)
+    values = campaign.render_values_snapshot
+    if values is None:
+        values = organization_render_values(campaign.render_values)
+    for variant in variants:
+        for channel in channels:
+            if variant["channel"] not in {channel, "ANY"}:
+                continue
+            text = variant["body"]
+            if channel in {"EMAIL", "PUSH"}:
+                text += "\n" + variant["subject"]
+            missing = list(missing_campaign_values(campaign, variant["language"], set(extract_placeholders(text)), values))
+            if missing:
+                raise ValidationError({"copy": f"{channel} / {variant['language']}: supply {', '.join(missing)} in Templates and approve again."})
     times = schedule_times(scheduled_at, cadence, occurrence_count, timezone.now())
     schedule = CampaignSchedule.objects.create(
         campaign=campaign, idempotency_key=key, request_hash=fingerprint, channels=channels,
         cadence=cadence, approval_revision=campaign.approved_at, campaign_title=campaign.title,
         approved_copy=variants, created_by=request.user,
+        render_values=values,
     )
     CampaignOccurrence.objects.bulk_create([
         CampaignOccurrence(schedule=schedule, ordinal=index, scheduled_at=start_time)

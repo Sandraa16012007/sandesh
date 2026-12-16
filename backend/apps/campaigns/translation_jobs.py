@@ -11,7 +11,7 @@ from django.utils import timezone
 from rest_framework.exceptions import Throttled
 
 from .generation import get_generated_content
-from .models import Campaign, CampaignStatus, TranslationJob
+from .models import Campaign, COPY_EDITABLE_STATUSES, TranslationJob
 from .translations import cached_translations, check_source, persist_translation, source_state
 
 ACTIVE = (TranslationJob.Status.QUEUED, TranslationJob.Status.RUNNING)
@@ -129,7 +129,7 @@ def locked_job(job_id, token, campaign_id):
 
 def verify_source(campaign, job, source):
     state = source_state(source)
-    if campaign.status != CampaignStatus.DRAFT:
+    if campaign.status not in COPY_EDITABLE_STATUSES:
         code = "campaign_not_draft"
     elif state[2] or state[:2] != (job.source_hash, job.source_version):
         code = "stale_version"

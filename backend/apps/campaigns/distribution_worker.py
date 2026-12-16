@@ -3,6 +3,7 @@
 from datetime import datetime, time, timedelta, timezone as utc
 from time import monotonic
 
+from django.conf import settings
 from django.db import connection, transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -13,7 +14,7 @@ from apps.segments.services import segment_members_queryset
 
 from apps.core.masking import mask_email, mask_phone
 
-from .distribution_copy import choose_delivery, organization_render_values, provider_readiness
+from .distribution_copy import choose_delivery, provider_readiness
 from .distribution_models import (
     PENDING_DELIVERIES, CampaignDeliveryAttempt, CampaignMessage, CampaignOccurrence, DeliveryStatus, OccurrenceStatus,
 )
@@ -22,6 +23,7 @@ from .distribution_schedules import distribution_audit
 from .engagement import apply_evidence, local_evidence, process_engagement
 from .engagement_links import issue_link
 from .models import Campaign, CampaignStatus
+from .rendering import organization_render_values
 from .services import Conflict
 from .smoke_delivery import SmokeError
 
@@ -39,8 +41,12 @@ def same_approval(campaign, schedule):
 
 @transaction.atomic
 def start_occurrence(run_id, now):
-    run = CampaignOccurrence.objects.select_related("schedule").get(pk=run_id)
-    campaign = Campaign.objects.select_for_update().get(pk=run.schedule.campaign_id)
+    run = CampaignOccurrence.objects.select_related("schedule").filter(pk=run_id).first()
+    if run is None:
+        return
+    campaign = Campaign.objects.select_for_update().filter(pk=run.schedule.campaign_id).first()
+    if campaign is None:
+        return
     run.refresh_from_db()
     if run.status != OccurrenceStatus.SCHEDULED or run.scheduled_at > now:
         return
@@ -91,14 +97,19 @@ def finish_if_done(run, now):
 
 def locked_message(message_id):
     row = CampaignMessage.objects.select_related("occurrence__schedule").get(pk=message_id)
-    campaign = Campaign.objects.select_for_update().get(pk=row.occurrence.schedule.campaign_id)
+    campaign = Campaign.objects.select_for_update().filter(pk=row.occurrence.schedule.campaign_id).first()
+    if campaign is None:
+        raise CampaignMessage.DoesNotExist
     row.refresh_from_db()
     return campaign, row, row.occurrence
 
 
 @transaction.atomic
 def claim_message(message_id, now):
-    _, message, run = locked_message(message_id)
+    try:
+        _, message, run = locked_message(message_id)
+    except CampaignMessage.DoesNotExist:
+        return None
     if (run.status != OccurrenceStatus.ACTIVE or message.status not in {DeliveryStatus.PENDING, DeliveryStatus.RETRYING}
             or message.next_attempt_at is None or message.next_attempt_at > now):
         return None
@@ -158,8 +169,13 @@ def finish_attempt(attempt, message, run, status, now, *, reason="", provider_id
 
 @transaction.atomic
 def perform_attempt(attempt_id):
-    attempt = CampaignDeliveryAttempt.objects.get(pk=attempt_id)
-    campaign, message, run = locked_message(attempt.message_id)
+    attempt = CampaignDeliveryAttempt.objects.filter(pk=attempt_id).first()
+    if attempt is None:
+        return
+    try:
+        campaign, message, run = locked_message(attempt.message_id)
+    except CampaignMessage.DoesNotExist:
+        return
     attempt.refresh_from_db()
     if attempt.status != DeliveryStatus.SENDING:
         return
@@ -177,7 +193,7 @@ def perform_attempt(attempt_id):
     member = AudienceMember.objects.select_for_update(of=("self",)).with_related().filter(pk=message.recipient_id).first()
     provider = provider_readiness(message.channel)
     choice = choose_delivery(member, message.channel, run.schedule.approved_copy, run.schedule.campaign_title,
-                             organization_render_values(), provider, link_url="")
+                             schedule_render_values(run.schedule), provider, link_url="")
     save_choice(message, choice)
     reason = choice.reason or ("PROVIDER_CHANGED" if attempt.provider != provider["provider"] else "")
     if reason:
@@ -193,6 +209,8 @@ def perform_attempt(attempt_id):
         destination = mask_phone(choice.destination)
     attempt.submitted_payload = {"subject": choice.subject, "body": choice.body,
                                  "language": choice.variant["language"], "masked_destination": destination}
+    if attempt.provider == "brevo" and settings.CAMPAIGN_BREVO_OPEN_TRACKING and settings.CAMPAIGN_BREVO_WEBHOOK_SECRET:
+        attempt.submitted_payload["open_tracking"] = True
     try:
         status, provider_id = submit(attempt.provider, choice, attempt.reference)
     except SmokeError as error:
@@ -206,8 +224,13 @@ def perform_attempt(attempt_id):
 
 @transaction.atomic
 def recover_attempt(attempt_id, now):
-    attempt = CampaignDeliveryAttempt.objects.get(pk=attempt_id)
-    _, message, run = locked_message(attempt.message_id)
+    attempt = CampaignDeliveryAttempt.objects.filter(pk=attempt_id).first()
+    if attempt is None:
+        return
+    try:
+        _, message, run = locked_message(attempt.message_id)
+    except CampaignMessage.DoesNotExist:
+        return
     attempt.refresh_from_db()
     if attempt.status == DeliveryStatus.SENDING and attempt.lease_until <= now:
         finish_attempt(attempt, message, run, DeliveryStatus.UNKNOWN, now, reason="ATTEMPT_LEASE_EXPIRED")
@@ -215,10 +238,15 @@ def recover_attempt(attempt_id, now):
 
 def reconcile_attempt(attempt_id, now):
     # Network lookup has no send side effects. Perform it without holding the campaign lock.
-    attempt = CampaignDeliveryAttempt.objects.get(pk=attempt_id)
+    attempt = CampaignDeliveryAttempt.objects.filter(pk=attempt_id).first()
+    if attempt is None:
+        return
     evidence = lookup(attempt)
     with transaction.atomic():
-        _, message, _ = locked_message(attempt.message_id)
+        try:
+            _, message, _ = locked_message(attempt.message_id)
+        except CampaignMessage.DoesNotExist:
+            return
         attempt.refresh_from_db()
         if attempt.reconcile_at is None or attempt.reconcile_at > now:
             return
@@ -237,7 +265,11 @@ def reconcile_attempt(attempt_id, now):
 @transaction.atomic
 def retry_message(campaign_id, run_id, message_id, request):
     get_object_or_404(CampaignMessage, pk=message_id, occurrence_id=run_id, occurrence__schedule__campaign_id=campaign_id)
-    campaign, message, run = locked_message(message_id)
+    try:
+        campaign, message, run = locked_message(message_id)
+    except CampaignMessage.DoesNotExist as exc:
+        from rest_framework.exceptions import NotFound
+        raise NotFound() from exc
     attempt = message.attempts.order_by("-number").first()
     if (message.status != DeliveryStatus.FAILED or message.attempt_count >= MAX_ATTEMPTS or not attempt
             or not attempt.transient_failure or run.status not in {OccurrenceStatus.COMPLETED, OccurrenceStatus.ACTIVE}
@@ -247,7 +279,7 @@ def retry_message(campaign_id, run_id, message_id, request):
         raise Conflict("Only confirmed transient failures in a valid run can be retried.", code="retry_ineligible")
     member = AudienceMember.objects.with_related().filter(pk=message.recipient_id).first()
     choice = choose_delivery(member, message.channel, run.schedule.approved_copy, run.schedule.campaign_title,
-                             organization_render_values(), provider_readiness(message.channel))
+                             schedule_render_values(run.schedule), provider_readiness(message.channel))
     if choice.reason:
         raise Conflict("Delivery is no longer eligible.", code=choice.reason)
     message.status = DeliveryStatus.RETRYING
@@ -257,6 +289,10 @@ def retry_message(campaign_id, run_id, message_id, request):
     run.save(update_fields=["status", "finished_at"])
     distribution_audit(AuditAction.CAMPAIGN_DISTRIBUTION_RETRY, campaign_id, request, run_id=run.pk, message_id=message.pk)
     return message
+
+
+def schedule_render_values(schedule):
+    return schedule.render_values if schedule.render_values is not None else organization_render_values()
 
 
 def dispatch_due():

@@ -21,8 +21,13 @@ vi.mock("@/api/campaigns");
 vi.mock("@/components/layout/app-shell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }));
 const mockApi = vi.mocked(api);
 const date = "2026-12-14T10:15:00Z";
+const approvalSummary: Campaign["approval_summary"] = { ready: true, copy_revision: "fixture", issues: [], gaps: [], copies: [
+    { template_id: 5, channel: "ANY", language: "en", subject: "Library hours", body: "Frozen library notice.", usable: true },
+    { template_id: 5, channel: "ANY", language: "hi", subject: "पुस्तकालय का समय", body: "शनिवार को खुलेगा।", usable: true },
+  ] };
 const campaign = {
   id: 7, status: "APPROVED", template_snapshot_status: "captured", approved_at: date,
+  approval_summary: approvalSummary,
   linked_templates: [{ template_id: 5, language: "en", language_name: "English", is_default: true,
     snapshot_at: date, channel_hint: "SMS", channel_hint_snapshot: "ANY", subject_snapshot: "Library hours", content_snapshot: "Frozen library notice." }],
 } as Campaign;
@@ -94,6 +99,7 @@ describe("Campaign distribution screens", () => {
     expect(await screen.findByText("Distinct recipients")).toBeInTheDocument();
     expect(await screen.findByText("3 estimated rendered SMS segments")).toBeInTheDocument();
     expect(screen.getByText("Frozen library notice.")).toBeInTheDocument();
+    expect(screen.getByText("पुस्तकालय का समय")).toBeInTheDocument();
     expect(screen.getByText("Missing channel contact")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Review send now" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: "Email" }));

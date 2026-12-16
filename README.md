@@ -100,7 +100,7 @@ For comprehensive guides, refer to the `docs/` directory:
 - [System Architecture](docs/architecture.md) — Architecture diagrams, authentication lifecycle, CSV import, and campaign approval flows.
 - [Project Structure](docs/project-structure.md) — Annotated directory tree of the frontend and backend applications.
 - [Milestone 1 Demo Script](docs/demo-script.md) — Reproducible end-to-end demonstration script with synthetic data.
-- [Milestone 3 Guide](docs/milestone-3-phase-1a.md) — Local setup, preferred-language delivery, Mailpit and simulator walkthroughs, public response pages, and the campaign Engagement tab.
+- [Milestone 3 Guide](docs/milestone-3-phase-1a.md) — Local setup, multilingual templates, single campaign approval, scheduled Mailpit and simulator delivery, permanent campaign deletion, engagement, and analytics.
 - [Known Limitations](docs/known-limitations.md) — Incomplete master data, host OS considerations, and features reserved for later milestones.
 - [Product Requirements Document](docs/PRD.md) — Full product specification and architecture.
 
@@ -112,7 +112,7 @@ SANDESH integrates an isolated generative AI microservice (`ai-service`) with th
 
 ### Architecture & Capabilities
 - **FastAPI Generative Service (`ai-service`)**: Independent Dockerized container communicating over internal network with service-token authentication (`X-Service-Token`).
-- **Provider Adapters**: Dual-provider design with `GeminiProvider` (Google `gemini-2.5-flash` via `google-genai`) and `MockProvider` (deterministic, zero-cost, zero-latency generation for testing and local dev).
+- **Provider adapters** support live campaign drafts with Gemini 3.1 Flash-Lite and deterministic copy in explicit mock mode. [Configure and troubleshoot live generation](docs/ai-studio.md#enable-live-gemini-generation)
 - **Atomic Sliding Window Rate Limiter**: Redis Lua script enforcing a global safety limit of **2 Gemini API attempts per rolling 60 seconds** (preventing free-tier exhaustion).
 - **Campaign AI Endpoint (`POST /api/v1/campaigns/{id}/generate`)**:
   - Gated by `campaigns.create` / `campaigns.manage` permissions and creator ownership.
@@ -577,6 +577,7 @@ The Communication Templates module enables creating, localizing, and managing re
   - Multiple templates per campaign; at most one template per language; exactly one default template.
   - Submission guard: campaign cannot be submitted for approval without at least one linked template and an active default template.
   - Immutable approval snapshots: on approval, atomically captures snapshots of `subject_snapshot`, `content_snapshot`, `template_name`, `channel_hint_snapshot`, `snapshot_at`, and `audience_count_snapshot`. Subsequent template edits or deactivation do not affect approved campaigns.
+  - Campaign copy omits `{{department}}`. The approval dialog warns about missing placeholder values and other delivery exclusions for the current audience and the channels represented by the included copy.
   - Reverting to draft clears snapshots and resets snapshot status.
   - Campaign preview API (`POST /api/v1/campaigns/{id}/preview/`): personalized preview using campaign's eligible segment audience members.
 

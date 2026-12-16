@@ -6,14 +6,16 @@ from dataclasses import dataclass, replace
 from django.conf import settings
 from django.utils import timezone
 
-from apps.organizations.models import Organization
 from apps.segments.services import segment_members_queryset
-from apps.templates.services import render_template
+
+from .approval import field_problems, usable_frozen_links
 
 from .engagement_links import TOKEN_LENGTH, tracking_url
 from .models import CampaignStatus
+from .rendering import organization_render_values, render_copy
 from .services import Conflict
 from .smoke_delivery import SmokeError, configured_provider, destination_for, live_destination_allowed, provider_credentials
+from .template_variants import frozen_copies
 
 CHANNELS = {"EMAIL": {"mailpit", "brevo"}, "SMS": {"mock"}, "WHATSAPP": {"mock"}, "PUSH": {"mock"}}
 GSM_BASIC = frozenset(
@@ -46,21 +48,14 @@ def approval_copy(campaign):
         raise Conflict("Campaign approval and a target segment are required.", code="approval_required")
     if not campaign.segment.is_active:
         raise Conflict("The target segment must be active.", code="segment_unavailable")
-    links = list(campaign.linked_templates.select_related("language").order_by("pk"))
-    if not links or any(not link.snapshot_at for link in links):
-        raise Conflict("Campaign approval must include frozen templates.", code="snapshot_required")
+    links = list(usable_frozen_links(campaign.linked_templates.order_by("pk")))
+    if not links:
+        raise Conflict("Revert to draft, fix the included copy, and submit for campaign approval again.", code="snapshot_required")
     return [{
-        "id": link.pk, "language": link.language.code, "is_default": link.is_default,
-        "channel": link.channel_hint_snapshot, "subject": link.subject_snapshot, "body": link.content_snapshot,
-    } for link in links]
-
-
-def organization_render_values():
-    organization = Organization.objects.filter(is_active=True).order_by("pk").values("name", "website").first() or {}
-    return {
-        "organization_name": settings.CAMPAIGN_ORGANIZATION_NAME.strip() or organization.get("name", ""),
-        "contact_info": settings.CAMPAIGN_CONTACT_INFO.strip() or organization.get("website", ""),
-    }
+        "id": link.pk, "language": language, "is_default": link.is_default and language == link.language_id,
+        "channel": link.channel_hint_snapshot, **copy,
+    } for link in links for language, copy in frozen_copies(link).items()
+        if not list(field_problems(link.channel_hint_snapshot, copy["subject"], copy["body"]))]
 
 
 def provider_readiness(channel):
@@ -106,7 +101,7 @@ class DeliveryChoice:
         return replace(self, body=body, encoding=encoding, segments=segments)
 
 
-def choose_delivery(member, channel, variants, title, organization, provider, *, link_url=None):
+def delivery_destination(member, channel, provider):
     if member is None:
         return DeliveryChoice(reason="RECIPIENT_MISSING")
     preferred = member.preferred_language.code
@@ -135,23 +130,20 @@ def choose_delivery(member, channel, variants, title, organization, provider, *,
             live_destination_allowed("email", destination)
         except SmokeError:
             return DeliveryChoice(reason="DESTINATION_NOT_ALLOWLISTED", preferred=preferred)
+    return DeliveryChoice(preferred=preferred, destination=destination)
 
-    copy = next((item for item in variants if item["language"] == preferred), None)
-    if not copy:
+
+def delivery_content(member, channel, variants, title, organization):
+    preferred = member.preferred_language_id
+    language_copy = [item for item in variants if item["language"] == preferred]
+    if not language_copy:
         return DeliveryChoice(reason="MISSING_APPROVED_TRANSLATION", preferred=preferred)
-    if copy["channel"] not in {channel, "ANY"}:
+    copy = next((item for hint in (channel, "ANY") for item in language_copy if item["channel"] == hint), None)
+    if not copy:
         return DeliveryChoice(reason="NO_COMPATIBLE_APPROVED_COPY", preferred=preferred)
-    values = {
-        "recipient_name": member.full_name, "email": member.email or "", "city": member.city,
-        "district": member.district.name if member.district_id else "", "state": member.state.name,
-        "preferred_language": member.preferred_language.name,
-        "department": member.department.name if member.department_id else "",
-        "organization_name": organization["organization_name"] or member.organization_name,
-        "contact_info": organization["contact_info"], "campaign_title": title,
-    }
-    body, missing = render_template(copy["body"], values)
-    subject, subject_missing = render_template(copy["subject"], values) if channel in {"EMAIL", "PUSH"} else ("", [])
-    placeholders = tuple(sorted(set(missing + subject_missing)))
+    subject, body, placeholders = render_copy(
+        copy["subject"] if channel in {"EMAIL", "PUSH"} else "", copy["body"], title, organization, member,
+    )
     if placeholders:
         return DeliveryChoice(reason="MISSING_REQUIRED_PLACEHOLDER", preferred=preferred, missing_placeholders=placeholders)
     if channel == "EMAIL" and not subject.strip():
@@ -160,15 +152,26 @@ def choose_delivery(member, channel, variants, title, organization, provider, *,
         return DeliveryChoice(reason="INVALID_EMAIL_SUBJECT", preferred=preferred)
     if not body.strip():
         return DeliveryChoice(reason="BLANK_MESSAGE_BODY", preferred=preferred)
+    return DeliveryChoice(preferred=preferred, variant=copy, subject=subject, body=body, selection="PREFERRED")
+
+
+def choose_delivery(member, channel, variants, title, organization, provider, *, link_url=None):
+    eligibility = delivery_destination(member, channel, provider)
+    if eligibility.reason:
+        return eligibility
+    content = delivery_content(member, channel, variants, title, organization)
+    if content.reason:
+        return content
     if link_url is None:
         link_url = tracking_url(channel, "x" * TOKEN_LENGTH)
-    return DeliveryChoice(preferred=preferred, variant=copy, destination=destination, subject=subject, body=body,
-                          selection="PREFERRED").with_tracking(channel, link_url)
+    return replace(content, destination=eligibility.destination).with_tracking(channel, link_url)
 
 
 def reach_estimate(campaign, channels):
     variants = approval_copy(campaign)
-    organization = organization_render_values()
+    organization = campaign.render_values_snapshot
+    if organization is None:
+        organization = organization_render_values(campaign.render_values)
     providers = {channel: provider_readiness(channel) for channel in channels}
     per_channel = {channel: {"reachable_count": 0, "preferred_count": 0, "fallback_count": 0,
                              "sms_segments": 0, "by_selected_language": Counter(), "excluded_by_reason": Counter(),

@@ -108,6 +108,7 @@ class CampaignDetailSerializer(serializers.ModelSerializer):
     segment_live_count = serializers.SerializerMethodField()
     linked_templates = serializers.SerializerMethodField()
     template_snapshot_status = serializers.SerializerMethodField()
+    approval_summary = serializers.SerializerMethodField()
     status_logs = CampaignStatusLogSerializer(many=True, read_only=True)
 
     class Meta:
@@ -135,6 +136,8 @@ class CampaignDetailSerializer(serializers.ModelSerializer):
             "audience_count_snapshot",
             "linked_templates",
             "template_snapshot_status",
+            "approval_summary",
+            "render_values",
             "status_logs",
             "created_by",
             "created_by_name",
@@ -183,17 +186,22 @@ class CampaignDetailSerializer(serializers.ModelSerializer):
         templates = list(obj.linked_templates.all())
         if obj.status != CampaignStatus.APPROVED or not templates:
             return "not_applicable"
-        if all(ct.snapshot_at is not None for ct in templates):
+        from .approval import approval_problems
+        if not approval_problems(templates, frozen=True):
             return "captured"
         return "pending"
+
+    def get_approval_summary(self, obj: Campaign) -> dict:
+        from .approval import approval_summary
+        return approval_summary(obj)
 
     def get_linked_templates(self, obj: Campaign) -> list[dict]:
         return [
             {
                 "template_id": ct.template_id,
                 "content_review_id": ct.content_review_id,
-                "template_name": ct.template.name if ct.template else ct.template_name,
-                "channel_hint": ct.template.channel_hint if ct.template else ct.channel_hint_snapshot,
+                "template_name": ct.template_name if ct.snapshot_at else ct.template.name,
+                "channel_hint": ct.channel_hint_snapshot if ct.snapshot_at else ct.template.channel_hint,
                 "channel_hint_snapshot": ct.channel_hint_snapshot,
                 "language": ct.language.code,
                 "language_name": ct.language.name,
@@ -204,6 +212,10 @@ class CampaignDetailSerializer(serializers.ModelSerializer):
             }
             for ct in obj.linked_templates.select_related("language", "template").all()
         ]
+
+
+class CampaignApprovalInput(serializers.Serializer):
+    copy_revision = serializers.RegexField(r"^[0-9a-f]{64}\Z", required=False)
 
 
 class CampaignWriteSerializer(serializers.Serializer):

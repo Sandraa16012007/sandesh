@@ -16,7 +16,7 @@ from rest_framework.exceptions import ValidationError
 from .generation import get_idempotency_key
 from .models import (
     Campaign,
-    CampaignStatus,
+    COPY_EDITABLE_STATUSES,
     ContentAnalysis,
     GeneratedContent,
     GenerationRequest,
@@ -137,8 +137,8 @@ def verify_copy_changes(original, revised, method):
 @transaction.atomic
 def save_optimization(campaign, content_id, options, request):
     campaign = get_object_or_404(Campaign.objects.select_for_update(), pk=campaign.pk)
-    if campaign.status != CampaignStatus.DRAFT:
-        raise ValidationError({"detail": "Optimization is only allowed for draft campaigns."})
+    if campaign.status not in COPY_EDITABLE_STATUSES:
+        raise ValidationError({"detail": "Optimization is only allowed before campaign approval."})
     source = get_review_content(campaign, content_id, source_only=True)
     operation = GenerationRequest.Operation.OPTIMIZE
     key = get_idempotency_key(request)

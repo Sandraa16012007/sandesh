@@ -61,6 +61,9 @@ class CampaignStatus(models.TextChoices):
         return [cls.CANCELLED, cls.COMPLETED]
 
 
+COPY_EDITABLE_STATUSES = (CampaignStatus.DRAFT, CampaignStatus.PENDING_APPROVAL)
+
+
 class CampaignCodeSequence(models.Model):
     """
     Database-backed sequence for campaign code generation.
@@ -83,6 +86,8 @@ class CampaignCodeSequence(models.Model):
 
 
 class Campaign(models.Model):
+    render_values = models.JSONField(default=dict, blank=True)
+    render_values_snapshot = models.JSONField(null=True, blank=True)
     """A planned communication effort (PRD 9.8)."""
 
     id = models.BigAutoField(primary_key=True)
@@ -245,6 +250,11 @@ class CampaignStatusLog(models.Model):
 
 
 class CampaignTemplate(models.Model):
+    studio_source = models.ForeignKey(
+        "GeneratedContent", null=True, blank=True, on_delete=models.SET_NULL, related_name="included_templates",
+    )
+    draft_variants = models.JSONField(default=dict, blank=True)
+    variant_snapshots = models.JSONField(default=dict, blank=True)
     """
     Campaign <-> message template linkage (PRD 9.8, Day 5).
     """
@@ -289,8 +299,8 @@ class CampaignTemplate(models.Model):
                 name="uniq_campaign_template",
             ),
             models.UniqueConstraint(
-                fields=["campaign", "language"],
-                name="uniq_campaign_template_language",
+                fields=["campaign", "language", "channel_hint_snapshot"],
+                name="uniq_campaign_template_lang_channel",
             ),
             models.UniqueConstraint(
                 fields=["campaign"],

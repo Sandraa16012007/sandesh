@@ -27,7 +27,7 @@ const secondaryText = "text-sm text-[#5B607A]";
 export function TranslationWorkspace({ campaign }: { campaign: Campaign }) {
   const params = useSearchParams();
   const user = useAppSelector((state) => state.auth.user);
-  const { canEdit } = getCampaignActions(campaign, user);
+  const { canEditCopy: canEdit } = getCampaignActions(campaign, user);
   const canReview = canEdit && hasPermission(user, "campaigns.manage");
   const sourceId = positiveId(params.get("source"));
   const drafts = useDraftHistoryInfiniteQuery(campaign.id, { refetchOnMountOrArgChange: true });

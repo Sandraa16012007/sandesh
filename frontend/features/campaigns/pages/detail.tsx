@@ -42,6 +42,7 @@ import { CampaignDistributionTab } from "@/features/campaigns/components/campaig
 import { CampaignDeliveryTab } from "@/features/campaigns/components/campaign-delivery-tab";
 import { CampaignIntegrationsTab } from "@/features/campaigns/components/campaign-integrations-tab";
 import { CampaignEngagementTab } from "@/features/campaigns/components/campaign-engagement-tab";
+import { ApprovalCopy } from "@/features/campaigns/components/approval-copy";
 import { studioText } from "@/il8n/en/ai-studio";
 
 const CAMPAIGN_TABS = [
@@ -144,7 +145,8 @@ function CampaignDetailContent() {
     setServerError(null);
     setReason("");
     setAction(next);
-  }, []);
+    if (next === "approve") refresh();
+  }, [refresh]);
 
   const afterAction = useCallback(() => {
     setAction(null);
@@ -161,7 +163,7 @@ function CampaignDetailContent() {
         await submitCampaignApi(campaign.id);
         break;
       case "approve":
-        await approveCampaignApi(campaign.id);
+        await approveCampaignApi(campaign.id, campaign.approval_summary?.copy_revision);
         break;
       case "reject":
         await rejectCampaignApi(campaign.id, reason.trim());
@@ -306,12 +308,10 @@ function CampaignDetailContent() {
                 </div>
               </div>
 
-              {campaign.template_snapshot_status === "deferred_day_5" && (
-                <InlineAlert tone="info" title="Template snapshots deferred">
-                  This campaign was approved before the Day 5 templates module
-                  existed. Frozen template subject/content snapshots are not
-                  captured yet; they will be added with the templates
-                  integration.
+              {campaign.status === "APPROVED" && campaign.approval_summary && !campaign.approval_summary.ready && (
+                <InlineAlert tone="info" title="Distribution needs a fresh approval">
+                  Revert to draft and resolve the copy or audience issues before submitting for approval again.
+                  Previous runs stay available in Delivery.
                 </InlineAlert>
               )}
 
@@ -458,6 +458,7 @@ function CampaignDetailContent() {
               ) : activeTab === "templates" ? (
                 <CampaignTemplatesTab
                   campaign={campaign}
+                  canEditCopy={permissions.canEditCopy}
                   canManage={Boolean(user && hasPermission(user, "campaigns.manage"))}
                   onRefresh={() => {
                     refresh();
@@ -506,7 +507,7 @@ function CampaignDetailContent() {
                     className="inline-flex items-center gap-2 rounded-md bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700"
                   >
                     <CheckCircleIcon size={16} strokeWidth={2.4} />
-                    Approve
+                    Approve campaign
                   </button>
                 )}
 
@@ -548,7 +549,7 @@ function CampaignDetailContent() {
                     onClick={() => openAction("delete")}
                     className="ml-auto text-xs font-semibold text-[#5B607A] underline underline-offset-4 transition-colors hover:text-rose-600"
                   >
-                    Delete draft
+                    Delete campaign
                   </button>
                 )}
               </div>
@@ -556,7 +557,7 @@ function CampaignDetailContent() {
               {action === "submit" && (
                 <ConfirmActionDialog
                   title="Submit for approval?"
-                  description="The campaign will move to Pending Approval and its details will lock until a manager approves or rejects it."
+                  description="The campaign will move to Pending Approval for a manager to check the included copy."
                   confirmLabel="Submit"
                   onClose={() => setAction(null)}
                   onConfirm={runAction}
@@ -564,21 +565,22 @@ function CampaignDetailContent() {
                 />
               )}
 
-              {action === "approve" && (
+              {action === "approve" && permissions.canApprove && (
                 <ConfirmActionDialog
                   title="Approve campaign?"
-                  description="Approval captures the audience count snapshot. Template snapshots are deferred until the Day 5 templates module."
-                  confirmLabel="Approve"
+                  description="Approve and freeze every included message and translation for distribution."
+                  confirmLabel="Approve campaign"
+                  size="lg"
                   onClose={() => setAction(null)}
                   onConfirm={runAction}
-                  onSuccess={afterAction}
-                />
+                  onSuccess={() => { afterAction(); setActiveTab("distribution"); }}
+                ><ApprovalCopy campaign={campaign} /></ConfirmActionDialog>
               )}
 
               {action === "delete" && (
                 <ConfirmActionDialog
-                  title="Delete draft?"
-                  description="This cannot be undone. The draft and its status history will be removed."
+                  title="Delete campaign permanently?"
+                  description="This permanently removes the campaign, its runs and engagement history. Shared templates and audience records are kept. Cancel scheduled work and let active sends finish first."
                   confirmLabel="Delete"
                   variant="danger"
                   onClose={() => setAction(null)}

@@ -2,6 +2,8 @@
 from unittest.mock import AsyncMock
 
 import fakeredis
+import pytest
+from google.genai.errors import APIError
 
 from app.limiter import RateLimiter
 from app.providers.gemini_provider import GeminiProvider
@@ -62,3 +64,32 @@ def test_redis_outage_blocks_gemini_but_mock_remains_available(
 
     override_settings.AI_PROVIDER = "mock"
     assert client.post("/v1/generate", json=PAYLOAD, headers=auth_headers).status_code == 200
+
+
+def test_gemini_without_key_never_generates_mock_copy(client, auth_headers, override_settings):
+    override_settings.AI_PROVIDER = "gemini"
+    override_settings.GEMINI_API_KEY = " "
+    response = client.post("/v1/generate", json=PAYLOAD, headers=auth_headers)
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "gemini_configuration"
+    assert client.get("/health").json()["provider"] == "gemini"
+    assert client.get("/health").json()["status"] == "degraded"
+
+
+@pytest.mark.parametrize(("provider_status", "http_status", "code"), [
+    (429, 429, "gemini_quota_exhausted"),
+    (503, 503, "gemini_unavailable"),
+    (403, 503, "gemini_configuration"),
+    (504, 504, "gemini_timeout"),
+])
+def test_gemini_provider_errors_are_distinct_and_sanitized(
+    client, auth_headers, override_settings, monkeypatch, provider_status, http_status, code,
+):
+    override_settings.AI_PROVIDER = "gemini"
+    override_settings.GEMINI_API_KEY = "test-key"
+    error = APIError(provider_status, {"error": {"message": "private provider detail"}})
+    generate = AsyncMock(side_effect=error)
+    monkeypatch.setattr(GeminiProvider, "generate_campaign", generate)
+    response = client.post("/v1/generate", json=PAYLOAD, headers=auth_headers)
+    assert (response.status_code, response.json()) == (http_status, {"detail": {"code": code}})
+    generate.assert_awaited_once()

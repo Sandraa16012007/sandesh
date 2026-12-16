@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import time
 from typing import Optional
 
@@ -29,9 +28,6 @@ from app.schemas.generation import (
     GenerateCampaignResponse,
 )
 from app.schemas.tone import GeminiStyleSelection
-
-logger = logging.getLogger(__name__)
-
 
 class GeminiProvider(BaseLLMProvider):
     """Google Gemini adapter via official google-genai SDK."""
@@ -59,6 +55,7 @@ class GeminiProvider(BaseLLMProvider):
                 api_key=self._api_key,
                 http_options=types.HttpOptions(
                     api_version="v1beta",
+                    timeout=15000,
                     retry_options=types.HttpRetryOptions(attempts=1),
                 ),
             )
@@ -66,11 +63,15 @@ class GeminiProvider(BaseLLMProvider):
 
     def _call_gemini_sync(self, prompt: str) -> str:
         """Execute synchronous call to Google GenAI in thread worker."""
+        thinking = None
+        if self._model_name in {"gemini-2.5-flash", "gemini-2.5-flash-lite"}:
+            thinking = types.ThinkingConfig(thinking_budget=0)
         config = types.GenerateContentConfig(
             system_instruction=SYSTEM_CAMPAIGN_PROMPT,
             temperature=0.3,
             response_mime_type="application/json",
             response_schema=GeminiDraft,
+            thinking_config=thinking,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         )
         response = self.client.models.generate_content(
@@ -79,7 +80,7 @@ class GeminiProvider(BaseLLMProvider):
             config=config,
         )
         if not response or not response.text:
-            raise RuntimeError("Empty response received from Gemini API.")
+            raise ValueError("Empty response received from Gemini API.")
         return response.text
 
     def choose_style_rules(self, category: str, language: str, edits: dict[str, str]) -> list[str]:
@@ -105,16 +106,12 @@ class GeminiProvider(BaseLLMProvider):
     async def generate_campaign(
         self, request: GenerateCampaignRequest
     ) -> GenerateCampaignResponse:
-        start_time = time.time()
+        start_time = time.monotonic()
         user_prompt = build_campaign_prompt(request)
         prompt_type, template = resolve_prompt(request)
 
         # Run the synchronous API call in asyncio threadpool to avoid blocking event loop
-        try:
-            raw_json_str = await asyncio.to_thread(self._call_gemini_sync, user_prompt)
-        except Exception as exc:
-            logger.error("Gemini API invocation failed (%s)", type(exc).__name__)
-            raise RuntimeError("Gemini API generation failed.") from exc
+        raw_json_str = await asyncio.to_thread(self._call_gemini_sync, user_prompt)
 
         # Parse JSON
         try:
@@ -146,7 +143,7 @@ class GeminiProvider(BaseLLMProvider):
         if set(placeholders).difference(SANDESH_SUPPORTED_PLACEHOLDERS):
             raise ValueError("Gemini returned unsupported placeholders.")
 
-        elapsed = time.time() - start_time
+        elapsed = time.monotonic() - start_time
 
         return GenerateCampaignResponse(
             campaign_title=draft.campaign_title,

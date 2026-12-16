@@ -47,6 +47,15 @@ export interface CampaignLinkedTemplate {
 }
 
 export interface Campaign {
+  render_values?: { organization_name?: string; contact_info?: string };
+  approval_summary?: {
+    ready: boolean;
+    copy_revision: string;
+    copies: { template_id: number; channel: string; language: string; subject: string; body: string; usable: boolean }[];
+    issues: { channel: string; language: string; field: string; message: string }[];
+    gaps: { channel: string; language: string; count: number }[];
+    delivery_warnings?: { reason: string; channel?: string; language?: string; count?: number; placeholders?: string[] }[];
+  };
   id: number;
   code: string;
   title: string;

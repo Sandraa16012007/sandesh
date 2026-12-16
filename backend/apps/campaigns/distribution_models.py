@@ -33,7 +33,7 @@ PENDING_DELIVERIES = (
 
 
 class CampaignSchedule(models.Model):
-    campaign = models.ForeignKey("campaigns.Campaign", on_delete=models.PROTECT, related_name="schedules")
+    campaign = models.ForeignKey("campaigns.Campaign", on_delete=models.CASCADE, related_name="schedules")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
     created_at = models.DateTimeField(auto_now_add=True)
     cancelled_at = models.DateTimeField(null=True)
@@ -42,6 +42,7 @@ class CampaignSchedule(models.Model):
     approval_revision = models.DateTimeField()
     campaign_title = models.CharField(max_length=200)
     approved_copy = models.JSONField()
+    render_values = models.JSONField(null=True, blank=True)
     channels = models.JSONField()
     cadence = models.CharField(max_length=8)
 
@@ -50,7 +51,7 @@ class CampaignSchedule(models.Model):
 
 
 class CampaignOccurrence(models.Model):
-    schedule = models.ForeignKey(CampaignSchedule, on_delete=models.PROTECT, related_name="occurrences")
+    schedule = models.ForeignKey(CampaignSchedule, on_delete=models.CASCADE, related_name="occurrences")
     ordinal = models.PositiveSmallIntegerField()
     scheduled_at = models.DateTimeField()
     status = models.CharField(max_length=12, choices=OccurrenceStatus.choices, default=OccurrenceStatus.SCHEDULED)
@@ -67,7 +68,7 @@ class CampaignOccurrence(models.Model):
 
 
 class CampaignMessage(models.Model):
-    occurrence = models.ForeignKey(CampaignOccurrence, on_delete=models.PROTECT, related_name="messages")
+    occurrence = models.ForeignKey(CampaignOccurrence, on_delete=models.CASCADE, related_name="messages")
     # Preserve resolved identity and deduplication even if the audience record is erased.
     recipient_id = models.PositiveBigIntegerField()
     channel = models.CharField(max_length=8)
@@ -93,7 +94,7 @@ class CampaignMessage(models.Model):
 
 
 class CampaignDeliveryAttempt(models.Model):
-    message = models.ForeignKey(CampaignMessage, on_delete=models.PROTECT, related_name="attempts")
+    message = models.ForeignKey(CampaignMessage, on_delete=models.CASCADE, related_name="attempts")
     number = models.PositiveSmallIntegerField()
     reference = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     provider = models.CharField(max_length=12)

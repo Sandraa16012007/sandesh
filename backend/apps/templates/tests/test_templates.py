@@ -236,7 +236,7 @@ class TestCampaignTemplateIntegration:
         assert ct.is_default is True
         assert ct.template_name == sample_template.name
 
-    def test_one_template_per_language(self, campaign, sample_template, language, admin_user):
+    def test_one_template_per_channel_and_language(self, campaign, sample_template, language, admin_user):
         link_template(campaign, template_id=sample_template.pk, actor=admin_user)
 
         second_template = MessageTemplate.objects.create(
@@ -248,9 +248,14 @@ class TestCampaignTemplateIntegration:
             created_by=admin_user,
         )
 
+        assert link_template(campaign, template_id=second_template.pk, actor=admin_user).language == language
+        duplicate = MessageTemplate.objects.create(
+            name="Health Hindi Third", category=TemplateCategory.HEALTH_AWARENESS, language=language,
+            channel_hint=ChannelHint.SMS, content="Another alert.", created_by=admin_user,
+        )
         from apps.campaigns.services import Conflict
         with pytest.raises(Conflict):
-            link_template(campaign, template_id=second_template.pk, actor=admin_user)
+            link_template(campaign, template_id=duplicate.pk, actor=admin_user)
 
     def test_delete_in_use_protection(self, campaign, sample_template, admin_user, manager_user):
         link_template(campaign, template_id=sample_template.pk, actor=admin_user)

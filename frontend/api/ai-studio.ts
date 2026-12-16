@@ -29,7 +29,7 @@ const axiosQuery: BaseQueryFn<AxiosRequestConfig, unknown, StudioApiError> = asy
     return {
       error: {
         ...parsed,
-        ...(parsed.status === 429 ? { retryAfter: Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 60 } : {}),
+        ...(parsed.status === 429 && Number.isFinite(retryAfter) && retryAfter > 0 ? { retryAfter } : {}),
       },
     };
   }
@@ -231,15 +231,15 @@ export const aiStudioApi = createApi({
       query: ({ action, comment, ...ref }) => ({ url: `${reviewUrl(ref)}/${action}`, method: "POST", data: { comment } }),
       invalidatesTags: (result, error, { campaignId }) => result || error?.status === 409 ? [qualityTag(campaignId)] : [],
     }),
-    matchingReviewedTemplates: build.infiniteQuery<StudioPage<{ id: number; name: string }>, ReviewRef & { channel: ChannelHint }, number>({
+    matchingReviewedTemplates: build.infiniteQuery<StudioPage<{ id: number; name: string }>, DraftRef & { channel: ChannelHint }, number>({
       infiniteQueryOptions: pageOptions<{ id: number; name: string }>(),
       query: ({ queryArg: { channel, ...ref }, pageParam }) => ({
-        url: `${reviewUrl(ref)}/template`, params: { channel_hint: channel, page: pageParam },
+        url: `${draftUrl(ref)}/template`, params: { channel_hint: channel, page: pageParam },
       }),
       providesTags: (_result, _error, { campaignId }) => [qualityTag(campaignId)],
     }),
-    publishReviewedTemplate: build.mutation<ReviewedTemplateLink, ReviewRef & { payload: ReviewedTemplateInput }>({
-      query: ({ payload, ...ref }) => ({ url: `${reviewUrl(ref)}/template`, method: "POST", data: payload }),
+    publishReviewedTemplate: build.mutation<ReviewedTemplateLink, DraftRef & { payload: ReviewedTemplateInput }>({
+      query: ({ payload, ...ref }) => ({ url: `${draftUrl(ref)}/template`, method: "POST", data: payload }),
       invalidatesTags: (result, error, { campaignId }) => result || error?.status === 409
         ? [campaignTag(campaignId), qualityTag(campaignId)] : [],
     }),

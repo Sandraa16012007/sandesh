@@ -221,7 +221,7 @@ export type ReviewedTemplateInput = ({ name: string } | { template_id: number })
 };
 
 export interface ReviewedTemplateLink {
-  content_review_id: number;
+  content_review_id: number | null;
   template_id: number;
   template_name: string;
   language: string;

@@ -49,7 +49,7 @@ describe("getCampaignActions", () => {
     ).toBe(true);
   });
 
-  it("grants no actions to read-only users or terminal campaigns", () => {
+  it("allows managers to restore or delete a cancelled campaign", () => {
     expect(
       getCampaignActions({ status: "DRAFT", created_by: 10 }, reader).canEdit
     ).toBe(false);
@@ -58,9 +58,7 @@ describe("getCampaignActions", () => {
       { status: "CANCELLED", created_by: 7 },
       manager
     );
-    expect(Object.values(cancelled).every((value) => value === false)).toBe(
-      true
-    );
+    expect(cancelled).toMatchObject({ canDelete: true, canRevert: true, canApprove: false, canSubmit: false });
   });
 
   it("grants no actions to anonymous users", () => {

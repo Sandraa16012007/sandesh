@@ -23,7 +23,6 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from apps.accounts.models import User, UserRole
 from apps.audit_logs.models import AuditLog
 from apps.campaigns.models import (
     Campaign,
@@ -371,7 +370,7 @@ class TestDraftEditDelete:
         assert resp.status_code == status.HTTP_204_NO_CONTENT
         assert not Campaign.objects.filter(pk=campaign.pk).exists()
 
-    def test_delete_non_draft_rejected(self, manager_user, active_segment):
+    def test_manager_can_delete_cancelled_campaign(self, manager_user, active_segment):
         client = APIClient()
         authenticate(client, manager_user)
         start = timezone.now() + timezone.timedelta(days=1)
@@ -382,7 +381,8 @@ class TestDraftEditDelete:
             start_at=start, end_at=end, status="CANCELLED", created_by=manager_user,
         )
         resp = client.delete(detail_url(campaign.pk))
-        assert resp.status_code == status.HTTP_409_CONFLICT
+        assert resp.status_code == status.HTTP_204_NO_CONTENT
+        assert not Campaign.objects.filter(pk=campaign.pk).exists()
 
     def test_manager_can_edit_any_draft(self, manager_user, comm_user, active_segment):
         client = APIClient()
@@ -792,7 +792,7 @@ class TestLogging:
         client.post(submit_url(campaign.pk), {}, format="json")
         client.post(approve_url(campaign.pk), {}, format="json")
         logs = CampaignStatusLog.objects.filter(campaign=campaign).order_by("created_at")
-        statuses = [l.to_status for l in logs]
+        statuses = [log.to_status for log in logs]
         assert "PENDING_APPROVAL" in statuses
         assert "APPROVED" in statuses
         # Actor recorded
@@ -940,7 +940,7 @@ class TestCampaignFiltersAndSnapshots:
         )
         assert resp.status_code == status.HTTP_201_CREATED, resp.data
 
-        # One template per language.
+        # One template per channel and language.
         resp = client.post(
             templates_url(campaign.pk),
             {"template_id": tmpl_en_2.pk, "language": "en"},
@@ -958,7 +958,7 @@ class TestCampaignFiltersAndSnapshots:
         ct = CampaignTemplate.objects.get(campaign=campaign, template_id=tmpl_en_1.pk)
         assert ct.is_default is True
 
-        # Draft only.
+        # Included copy stays editable while awaiting approval.
         campaign.status = CampaignStatus.PENDING_APPROVAL
         campaign.save(update_fields=["status"])
         resp = client.patch(
@@ -966,7 +966,7 @@ class TestCampaignFiltersAndSnapshots:
             {"is_default": True},
             format="json",
         )
-        assert resp.status_code == status.HTTP_409_CONFLICT
+        assert resp.status_code == status.HTTP_200_OK
 
     def test_code_sequence_increments(self, manager_user, active_segment):
         from apps.campaigns.services import generate_campaign_code

@@ -143,17 +143,16 @@ def test_ai_generate_allowed_for_manager_on_any_draft(draft_campaign, manager_us
 
 
 # -----------------------------------------------------------------------------
-# 2. Status Guard (Draft Only)
+# 2. Status Guard (Before Approval)
 # -----------------------------------------------------------------------------
 
-def test_ai_generate_rejected_for_non_draft_campaign(approved_campaign, comm_user):
-    """Generation is rejected if campaign is not in DRAFT status (e.g. APPROVED)."""
+def test_ai_generate_rejected_after_campaign_approval(approved_campaign, comm_user):
     client = APIClient()
     client.force_authenticate(user=comm_user)
     url = f"/api/v1/campaigns/{approved_campaign.pk}/generate"
     response = client.post(url, data={})
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert "only allowed for draft campaigns" in response.json()["error"]["message"]
+    assert "only allowed before campaign approval" in response.json()["error"]["message"]
 
 
 # -----------------------------------------------------------------------------
@@ -221,6 +220,25 @@ def test_ai_generate_rate_limit_propagates_429(mock_urlopen, draft_campaign, com
     assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
     assert "Retry-After" in response.headers
     assert response.headers["Retry-After"] == "42"
+    assert not GenerationRequest.objects.exists()
+
+@pytest.mark.parametrize(("http_status", "code", "message"), [
+    (429, "gemini_quota_exhausted", "project quota"),
+    (503, "gemini_unavailable", "Gemini is temporarily unavailable"),
+    (503, "gemini_configuration", "check the API key"),
+    (504, "gemini_timeout", "too long"),
+])
+def test_generation_shows_sanitized_gemini_status(upstream, draft_campaign, generation_client, http_status, code, message):
+    upstream.side_effect = urllib.error.HTTPError(
+        "http://test/generate", http_status, "Provider error", {},
+        io.BytesIO(json.dumps({"detail": {"code": code, "message": "private provider detail"}}).encode()),
+    )
+    response = generation_client.post(f"/api/v1/campaigns/{draft_campaign.pk}/generate", {})
+    assert response.status_code == http_status
+    assert response.data["error"]["code"] == code
+    assert message in response.data["error"]["message"]
+    assert "private provider detail" not in str(response.data)
+    assert "Retry-After" not in response.headers
     assert not GenerationRequest.objects.exists()
 
 

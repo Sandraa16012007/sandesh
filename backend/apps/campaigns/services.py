@@ -22,13 +22,16 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import APIException, NotFound, Throttled, ValidationError
+from rest_framework.exceptions import PermissionDenied
 
 from apps.audit_logs.constants import AuditAction
+from apps.accounts.permissions import PermissionCode, user_has_permission
 from apps.audit_logs.services import record_audit_event
 from apps.segments.models import Segment
 from apps.segments.profiles import build_audience_profile
 
 from .models import (
+    COPY_EDITABLE_STATUSES,
     Campaign,
     CampaignCodeSequence,
     CampaignStatus,
@@ -64,19 +67,21 @@ ALLOWED_TRANSITIONS: dict[str, set[str]] = {
         CampaignStatus.DRAFT,
         CampaignStatus.CANCELLED,
     },
+    CampaignStatus.CANCELLED: {CampaignStatus.DRAFT},
 }
 
 # Transitions that require a reason (note).
 REASON_REQUIRED_TRANSITIONS = {
     (CampaignStatus.PENDING_APPROVAL, CampaignStatus.DRAFT),  # reject
     (CampaignStatus.APPROVED, CampaignStatus.DRAFT),          # revert
+    (CampaignStatus.CANCELLED, CampaignStatus.DRAFT),         # restore for a new approval
     (CampaignStatus.DRAFT, CampaignStatus.CANCELLED),         # cancel
     (CampaignStatus.PENDING_APPROVAL, CampaignStatus.CANCELLED),
     (CampaignStatus.APPROVED, CampaignStatus.CANCELLED),
 }
 
 # Statuses that are terminal (no outgoing transitions allowed in M1).
-TERMINAL_STATUSES = {CampaignStatus.CANCELLED, CampaignStatus.COMPLETED}
+TERMINAL_STATUSES = {CampaignStatus.COMPLETED}
 
 
 # ---------------------------------------------------------------------------
@@ -256,12 +261,19 @@ def update_campaign(
 def delete_campaign(
     campaign: Campaign, *, actor=None, request=None
 ) -> None:
-    """Delete a campaign. Only allowed while DRAFT."""
+    """Remove a campaign and its owned history after sends have stopped."""
+    from .distribution_models import CampaignDeliveryAttempt, DeliveryStatus
+    from .distribution_schedules import has_open_runs
+
     campaign = _lock_campaign(campaign)
-    if campaign.status != CampaignStatus.DRAFT:
-        raise Conflict("Only draft campaigns can be deleted.")
-    if campaign.schedules.exists():
-        raise Conflict("Campaign has distribution history.", code="distribution_history")
+    if actor is not None and campaign.status != CampaignStatus.DRAFT and not user_has_permission(
+        actor, PermissionCode.CAMPAIGNS_MANAGE,
+    ):
+        raise PermissionDenied()
+    if has_open_runs(campaign) or CampaignDeliveryAttempt.objects.filter(
+        message__occurrence__schedule__campaign=campaign, status=DeliveryStatus.SENDING,
+    ).exists():
+        raise Conflict("Cancel scheduled work and wait for active sends to finish before deleting.", code="open_schedule")
     campaign_id = campaign.pk
     code = campaign.code
     name = campaign.title
@@ -326,7 +338,6 @@ def submit_for_approval(
             }
         )
 
-    _get_links_for_approval(campaign)
     _check_transition(campaign, CampaignStatus.PENDING_APPROVAL, "")
     with transaction.atomic():
         old_status = campaign.status
@@ -356,14 +367,21 @@ def submit_for_approval(
 def _get_links_for_approval(campaign):
     from apps.templates.models import MessageTemplate
 
-    from .quality import validate_reviewed_links
+    from .approval import approval_problems
 
     # Lock live templates while comparing their copy and capturing approval snapshots.
     templates = MessageTemplate.objects.select_for_update(of=("self",)).filter(campaign_links__campaign=campaign)
     list(templates.order_by("pk").values_list("pk", flat=True))
-    links = list(campaign.linked_templates.select_related("template__language", "content_review__content"))
-    validate_reviewed_links(campaign, links)
-    return links
+    links = list(campaign.linked_templates.select_related("template"))
+    from .rendering import organization_render_values
+    from .template_variants import draft_copies
+    variants = draft_copies(campaign, links)
+    values = organization_render_values(campaign.render_values)
+    problems = approval_problems(links, False, variants, campaign, values)
+    if problems:
+        raise ValidationError({"copy": [f'{item["channel"] or "Campaign"} / {item["language"] or "all languages"} / '
+                                        f'{item["field"]}: {item["message"]}' for item in problems]})
+    return links, variants, values
 
 
 @transaction.atomic
@@ -372,6 +390,7 @@ def approve_campaign(
     *,
     actor=None,
     request=None,
+    expected_copy_revision=None,
 ) -> Campaign:
     """PENDING_APPROVAL -> APPROVED. Takes template snapshots and audience count."""
     campaign = _lock_campaign(campaign)
@@ -379,7 +398,14 @@ def approve_campaign(
         raise Conflict("Only pending-approval campaigns can be approved.")
 
     _check_transition(campaign, CampaignStatus.APPROVED, "")
-    links = _get_links_for_approval(campaign)
+    if not campaign.segment_id or not campaign.segment.is_active:
+        raise ValidationError({"segment": "Choose an active segment before approving."})
+    links, variants, values = _get_links_for_approval(campaign)
+    if expected_copy_revision:
+        from .approval import copy_revision
+        if expected_copy_revision != copy_revision(links, False, variants, values):
+            raise Conflict("Included copy changed. Close this dialog, refresh the campaign, and review the updated copy.",
+                           code="approval_copy_changed")
 
     # --- Audience count snapshot (live matching count of the segment) ---
     audience_count = 0
@@ -395,8 +421,10 @@ def approve_campaign(
     # --- Template snapshot integration point (Day 5) ---
     with transaction.atomic():
         for ct in links:
-            ct.subject_snapshot = ct.template.subject
-            ct.content_snapshot = ct.template.content
+            ct.variant_snapshots = variants[ct.pk]
+            original = ct.variant_snapshots[ct.language_id]
+            ct.subject_snapshot = original["subject"]
+            ct.content_snapshot = original["body"]
             ct.template_name = ct.template.name
             ct.channel_hint_snapshot = ct.template.channel_hint
             ct.snapshot_at = timezone.now()
@@ -407,6 +435,7 @@ def approve_campaign(
                     "template_name",
                     "channel_hint_snapshot",
                     "snapshot_at",
+                    "variant_snapshots",
                 ]
             )
 
@@ -414,6 +443,8 @@ def approve_campaign(
         campaign.status = CampaignStatus.APPROVED
         campaign.approved_by = actor
         campaign.approved_at = timezone.now()
+        campaign.render_values_snapshot = values
+        campaign.status_reason = ""
         campaign.audience_count_snapshot = audience_count
         campaign.updated_by = actor
         campaign.save()
@@ -496,8 +527,8 @@ def revert_campaign(
 ) -> Campaign:
     """APPROVED -> DRAFT. Reason required; clears snapshots."""
     campaign = _lock_campaign(campaign)
-    if campaign.status != CampaignStatus.APPROVED:
-        raise Conflict("Only approved campaigns can be reverted to draft.")
+    if campaign.status not in {CampaignStatus.APPROVED, CampaignStatus.CANCELLED}:
+        raise Conflict("Only approved or cancelled campaigns can be reverted to draft.")
     _check_transition(campaign, CampaignStatus.DRAFT, reason)
     from .distribution_schedules import has_open_runs
 
@@ -509,6 +540,7 @@ def revert_campaign(
     CampaignTemplate.objects.filter(campaign=campaign).update(
         subject_snapshot="",
         content_snapshot="",
+        variant_snapshots={},
         snapshot_at=None,
     )
 
@@ -517,6 +549,7 @@ def revert_campaign(
         campaign.status = CampaignStatus.DRAFT
         campaign.approved_by = None
         campaign.approved_at = None
+        campaign.render_values_snapshot = None
         campaign.audience_count_snapshot = None
         campaign.status_reason = (reason or "").strip()
         campaign.updated_by = actor
@@ -625,8 +658,8 @@ def link_template(
 ) -> CampaignTemplate:
     """Link a template to a campaign (draft only)."""
     campaign = _lock_campaign(campaign)
-    if campaign.status != CampaignStatus.DRAFT:
-        raise Conflict("Templates can only be linked while the campaign is a draft.")
+    if campaign.status not in COPY_EDITABLE_STATUSES:
+        raise Conflict("Templates can only be linked before campaign approval.")
 
     from apps.templates.models import MessageTemplate
 
@@ -637,8 +670,6 @@ def link_template(
 
     if not template.is_active:
         raise Conflict("Inactive templates cannot be newly linked to campaigns.")
-    if template.requires_content_review and content_review is None:
-        raise Conflict("Link this template from an approved version in AI Content Studio.", code="content_review_required")
 
     language = template.language
     if language_id:
@@ -648,8 +679,8 @@ def link_template(
 
     if CampaignTemplate.objects.filter(campaign=campaign, template_id=template_id).exists():
         raise Conflict("This template is already linked to the campaign.")
-    if CampaignTemplate.objects.filter(campaign=campaign, language=language).exists():
-        raise Conflict("A template for this language is already linked.")
+    if CampaignTemplate.objects.filter(campaign=campaign, language=language, channel_hint_snapshot=template.channel_hint).exists():
+        raise Conflict("A template for this channel and language is already linked.")
 
     # If first template linked or explicitly requested, set as default
     is_first = not CampaignTemplate.objects.filter(campaign=campaign).exists()
@@ -688,8 +719,8 @@ def set_default_template(
 ) -> CampaignTemplate:
     """Mark a linked template as the campaign default (draft only)."""
     campaign = _lock_campaign(campaign)
-    if campaign.status != CampaignStatus.DRAFT:
-        raise Conflict("Templates can only be changed while the campaign is a draft.")
+    if campaign.status not in COPY_EDITABLE_STATUSES:
+        raise Conflict("Templates can only be changed before campaign approval.")
     ct = CampaignTemplate.objects.filter(
         campaign=campaign, template_id=template_id
     ).first()
@@ -722,8 +753,8 @@ def unlink_template(
 ) -> None:
     """Unlink a template (draft only)."""
     campaign = _lock_campaign(campaign)
-    if campaign.status != CampaignStatus.DRAFT:
-        raise Conflict("Templates can only be unlinked while the campaign is a draft.")
+    if campaign.status not in COPY_EDITABLE_STATUSES:
+        raise Conflict("Templates can only be unlinked before campaign approval.")
     ct = CampaignTemplate.objects.filter(campaign=campaign, template_id=template_id).first()
     if not ct:
         raise NotFound("Template is not linked to this campaign.")
@@ -752,8 +783,8 @@ def unlink_template(
 class AIServiceThrottled(Throttled):
     """Rate limit exceeded on upstream AI service (429 with Retry-After)."""
 
-    def __init__(self, wait=60, detail=None):
-        super().__init__(wait=wait, detail=detail)
+    def __init__(self, wait=60, detail=None, code=None):
+        super().__init__(wait=wait, detail=detail, code=code)
 
 
 class AIServiceBadGateway(APIException):
@@ -801,8 +832,8 @@ def generate_campaign_content(
     import urllib.request
     from django.conf import settings
 
-    if campaign.status != CampaignStatus.DRAFT:
-        raise ValidationError({"detail": "AI content generation is only allowed for draft campaigns."})
+    if campaign.status not in COPY_EDITABLE_STATUSES:
+        raise ValidationError({"detail": "AI content generation is only allowed before campaign approval."})
 
     # 1. Assemble the campaign brief and use only an aggregate audience profile.
     # Combine title, description, and objectives for rich generation context
@@ -875,23 +906,46 @@ def generate_campaign_content(
             res_data = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as http_err:
         status_code = http_err.code
-        http_err.close()
-        if status_code == 429:
-            retry_after_hdr = http_err.headers.get("Retry-After", "60")
+        upstream_code = None
+        with http_err:
             try:
-                wait_sec = int(retry_after_hdr)
+                error = json.loads(http_err.read(4096))
+                detail = error.get("detail") if isinstance(error, dict) else None
+                if isinstance(detail, dict):
+                    upstream_code = detail.get("code")
+            except (OSError, ValueError):
+                pass
+        if status_code == 429:
+            upstream_quota = upstream_code == "gemini_quota_exhausted"
+            try:
+                wait_sec = max(1, int(http_err.headers.get("Retry-After", "")))
             except ValueError:
-                wait_sec = 60
+                wait_sec = None if upstream_quota else 60
+            if upstream_quota:
+                raise AIServiceThrottled(
+                    wait=wait_sec,
+                    detail="Gemini’s project quota or rate limit is exhausted. Check Gemini API usage and try again when quota is available.",
+                    code=upstream_code,
+                ) from http_err
             raise AIServiceThrottled(
                 wait=wait_sec,
-                detail=f"Gemini API rate limit reached (maximum 2 attempts per rolling 60 seconds). Please retry after {wait_sec} seconds.",
+                detail="SANDESH’s Gemini request limit is reached. Please wait before trying again.",
             )
         elif status_code in (401, 403):
             raise AIServiceBadGateway("Failed to authenticate with internal AI service.")
         elif status_code in (400, 422):
             raise ValidationError({"detail": "AI service rejected the generation input."})
+        elif status_code == 504:
+            raise AIServiceTimeout("Gemini took too long to generate copy. Try again.", code="gemini_timeout") from http_err
         elif status_code == 503:
-            raise AIServiceUnavailable("AI content generation service is temporarily unavailable.")
+            messages = {
+                "gemini_configuration": "Gemini generation is unavailable. Ask an administrator to check the API key and model access.",
+                "gemini_unavailable": "Gemini is temporarily unavailable. Try again in a moment.",
+                "gemini_limiter_unavailable": "The Gemini request limiter is temporarily unavailable. Try again in a moment.",
+            }
+            if isinstance(upstream_code, str) and upstream_code in messages:
+                raise AIServiceUnavailable(messages[upstream_code], code=upstream_code) from http_err
+            raise AIServiceUnavailable() from http_err
         else:
             raise AIServiceBadGateway()
     except ValueError as exc:

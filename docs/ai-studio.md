@@ -12,6 +12,17 @@
 
 The runner uses loopback ports `18000` and `18001`. Use `--api-port` and `--ai-port` if they are occupied. No model downloads, Gemini credentials or repository `.env` are required. Add `--reuse-images` to use existing local `sandesh-backend:latest` and `sandesh-ai-service:latest` images with the checked-out source. The script configures the mock providers even when reusing images. [Verification results](#verification-report)
 
+## Enable live Gemini generation
+
+Keep one `AI_PROVIDER=gemini` entry in the root `.env` and set `GEMINI_API_KEY` and `GEMINI_MODEL=gemini-3.1-flash-lite`. A repeated provider entry can override the earlier entry. Recreate the AI service after changing its environment.
+
+```powershell
+docker compose up -d --no-deps --force-recreate ai-service
+Invoke-RestMethod http://localhost:8001/health
+```
+
+Health reports the configured provider and Redis connection. Generate a new draft in **Campaign → Generate with AI** to verify Gemini access. The draft preview identifies the model that generated the copy. The app shows separate errors for the local request limit, Gemini project quota, unavailable service, timeout, and API key or model access. Generation makes one upstream attempt with a 15-second SDK timeout. Set `AI_PROVIDER=mock` for deterministic local demos.
+
 ## Set up the browser app
 
 1. Copy `.env.example` to `.env` if you are setting up the project for the first time. In the shared environment set `AI_PROVIDER=mock`, `AI_TRANSLATION_PROVIDER=mock`, `AI_SENTIMENT_USE_MODEL=false` and leave `GEMINI_API_KEY` blank. Generate a local `AI_SERVICE_TOKEN` and share it only between Django and FastAPI.

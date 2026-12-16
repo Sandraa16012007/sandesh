@@ -104,6 +104,7 @@ export async function previewCampaignTemplateApi(
   campaignId: number | string,
   payload: {
     template_id: number;
+    language?: string;
     recipient_id?: number | null;
   }
 ): Promise<TemplatePreviewResponse> {

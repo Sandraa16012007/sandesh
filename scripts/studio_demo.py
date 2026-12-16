@@ -213,7 +213,7 @@ def verify_workflow(api_url, ai_url, service_token, password):
     print(f"PASS campaign approval, five template snapshots and frozen preview for campaign #{campaign_id}", flush=True)
 
 
-def verify_milestone_3(api_url, password, delivery_fix=False):
+def verify_milestone_3(api_url, password, delivery_fix=False, single_approval=False, multilingual=False):
     author, manager = Api(api_url), Api(api_url)
     author.login(AUTHOR, password)
     manager.login(MANAGER, password)
@@ -227,7 +227,9 @@ def verify_milestone_3(api_url, password, delivery_fix=False):
         ("missing-phone", "en", None, True),
         ("no-sms-consent", "en", "0106", False),
     )
-    if delivery_fix:
+    if multilingual:
+        recipients = recipients[:2]
+    elif delivery_fix:
         recipients = recipients[:3]
     member_ids = {}
     for label, language, phone_suffix, consent_sms in recipients:
@@ -246,9 +248,10 @@ def verify_milestone_3(api_url, password, delivery_fix=False):
 
     rules = {"version": 1, "filters": {"state_ids": [delhi], "languages": ["en", "hi", "ta"]}}
     preview = manager("POST", "/segments/preview", {"rules": rules})
-    expected_members = 3 if delivery_fix else 5
+    expected_members = 2 if multilingual else 3 if delivery_fix else 5
     expect(preview["count"] == expected_members and preview["reach_by_channel"] == (
-        {"email": 3, "sms": 3, "whatsapp": 3} if delivery_fix else {"email": 5, "sms": 4, "whatsapp": 0}),
+        {"email": expected_members, "sms": expected_members, "whatsapp": expected_members}
+        if delivery_fix else {"email": 5, "sms": 4, "whatsapp": 0}),
            "unexpected segment count or channel consent counts")
     segment = manager("POST", "/segments", {"name": "M3 library audience", "rules": rules}, status=201)
     members = manager("GET", f"/segments/{segment['id']}/members")["results"]
@@ -273,20 +276,36 @@ def verify_milestone_3(api_url, password, delivery_fix=False):
         "subject": "पुस्तकालय का समय",
         "content": "शनिवार को सुबह 10 बजे पुस्तकालय खुलेगा।" + fields,
     }, status=201)
-    accepted = manager("PATCH", source + f"/translations/{translation['id']}", {
-        "review_status": "approved", "review_notes": "Confirmed the Hindi library hours notice.",
-    })
-    expect(accepted["review_status"] == "approved", "translation acceptance was not saved")
+    if not single_approval:
+        accepted = manager("PATCH", source + f"/translations/{translation['id']}", {
+            "review_status": "approved", "review_notes": "Confirmed the Hindi library hours notice.",
+        })
+        expect(accepted["review_status"] == "approved", "translation acceptance was not saved")
+    else:
+        expect(translation["review_status"] == "pending", "fixture translation should be pending")
+
+    if multilingual:
+        print(f"Studio draft: /ai-studio?campaign={campaign['id']}&tab=quality&source={draft['id']}&copy={draft['id']}", flush=True)
+        return manager, campaign_path, member_ids
 
     for copy, language in [(draft, "en"), (translation, "hi")]:
-        review = approve_copy(author, manager, content_url(campaign["id"], copy))
-        linked = manager("POST", review + "/template", {
+        copy_path = content_url(campaign["id"], copy)
+        if single_approval:
+            _, review = check_quality(author, copy_path)
+            author("POST", review + "/submit", {})
+            expect(author("GET", copy_path + "/reviews")["results"][0]["status"] == "PENDING_REVIEW", "fixture review should be pending")
+        else:
+            copy_path = approve_copy(author, manager, copy_path)
+        linked = manager("POST", copy_path + "/template", {
             "name": f"M3 library hours {language.upper()}", "channel_hint": "ANY",
         }, status=201)
         expect(linked["language"] == language and linked["is_default"] == (language == "en"),
                "unexpected linked template language or default")
     expect(author("POST", campaign_path + "/submit", {})["status"] == "PENDING_APPROVAL", "submission failed")
     author("POST", campaign_path + "/approve", {}, status=403)
+    if single_approval:
+        print("PASS campaign pending with both child content reviews and the Hindi translation still pending", flush=True)
+        return manager, campaign_path, member_ids
     approved = manager("POST", campaign_path + "/approve", {})
     expect(approved["status"] == "APPROVED" and approved["audience_count_snapshot"] == expected_members
            and approved["template_snapshot_status"] == "captured", "campaign approval snapshots are missing")
@@ -408,9 +427,13 @@ def main():
     parser.add_argument("--delivery-fix", action="store_true", help="Use the strict-language four-channel regression fixture")
     parser.add_argument("--phase-3a", action="store_true", help="Enable and exercise local engagement using the delivery fixture")
     parser.add_argument("--phase-3b", action="store_true", help="Keep the engagement browser fixture open with an offline Brevo attempt")
+    parser.add_argument("--phase-4a", action="store_true", help="Keep a campaign awaiting its single approval open for the browser")
+    parser.add_argument("--multilingual-scheduled", action="store_true", help="Keep saved English and Hindi drafts for browser approval and scheduling")
     parser.add_argument("--public-base-url", default="http://localhost:3101", help="Frontend origin for fixture engagement links")
     parser.add_argument("--mailpit-port", type=int, help="Optional loopback port for isolated Mailpit")
     args = parser.parse_args()
+    if args.multilingual_scheduled:
+        args.phase_4a = True
     project = f"sandesh-studio-demo-{secrets.token_hex(4)}"
     service_token = secrets.token_urlsafe(32)
     password = secrets.token_urlsafe(32)
@@ -422,9 +445,9 @@ def main():
     if args.mailpit_port:
         env["M3_MAILPIT_PORT"] = str(args.mailpit_port)
     webhook_secret = secrets.token_urlsafe(32)
-    if args.phase_3b:
+    if args.phase_3b or args.phase_4a:
         args.phase_2b = True
-    if args.phase_3a or args.phase_3b:
+    if args.phase_3a or args.phase_3b or args.phase_4a:
         args.delivery_fix = True
         env.update(M3_ENGAGEMENT_ENABLED="true", M3_PUBLIC_BASE_URL=args.public_base_url, M3_WEBHOOK_SECRET=webhook_secret)
     else:
@@ -451,7 +474,9 @@ def main():
         compose("exec", "-T", "backend", "python", "manage.py", "shell", input=setup, text=True, stdout=subprocess.DEVNULL)
         api_url = f"http://127.0.0.1:{args.api_port}/api/v1"
         if args.milestone_3 or args.phase_2a or args.phase_2b or args.delivery_fix:
-            manager, campaign_path, member_ids = verify_milestone_3(api_url, password, args.delivery_fix)
+            manager, campaign_path, member_ids = verify_milestone_3(
+                api_url, password, args.delivery_fix, args.phase_4a, args.multilingual_scheduled,
+            )
             if args.phase_3b:
                 compose("exec", "-T", "backend", "python", "manage.py", "replay_engagement_fixture", "seed", campaign_path.split("/")[-1])
             if args.delivery_fix and not args.phase_2b:
@@ -466,7 +491,7 @@ def main():
                 mailpit = compose("port", "mailpit", "8025", capture_output=True, text=True).stdout.strip()
                 print(f"Compose project: {project}", flush=True)
                 print(f"Backend http://127.0.0.1:{args.api_port} | Mailpit http://{mailpit}", flush=True)
-                print(f"Browser path: {campaign_path}?tab=distribution", flush=True)
+                print(f"Browser path: {campaign_path}{'' if args.phase_4a else '?tab=distribution'}", flush=True)
                 print(f"Manager: {MANAGER} | Administrator: {ADMIN} | Author: {AUTHOR}", flush=True)
                 print(f"Temporary password for these isolated accounts: {password}", flush=True)
                 input("Press Enter after the browser walkthrough to remove the demo stack. ")

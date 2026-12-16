@@ -549,7 +549,7 @@ Guards: an admin cannot deactivate or change the role of **themselves**; the **l
 | `segments.write` | Create/edit/archive/delete segments |
 | `campaigns.view` | View all campaigns |
 | `campaigns.create` | Create campaigns; **edit, submit, link templates to, and delete own drafts** |
-| `campaigns.manage` | Edit/delete **any** draft; approve; reject; revert to draft; cancel |
+| `campaigns.manage` | Edit any draft, approve, reject, revert to draft, cancel, and permanently delete campaigns after scheduled work and in-flight sends stop |
 | `templates.view` | View templates |
 | `templates.write` | Create, edit, duplicate templates |
 | `templates.manage` | Activate/deactivate and delete templates |
@@ -1869,7 +1869,7 @@ On push/PR: backend (Ruff, pytest with a Postgres service container), frontend (
 - Django and FastAPI Day 4 Phase 1: authorized campaign editors can personalize a saved English draft for multiple active segments. Local rules use allowlisted groups derived from saved filters and eligible aggregates. Each `PERSONALIZED` version records the exact source revision, audience profile, and method. Historical versions are readable through the campaign API. [Audience personalization API](api/campaigns.md#draft-personalizations)
 - Day 4 Phase 2: AI Studio Personalization supports audience variants, copy analysis in five languages, local style edits, before/after comparisons, and manual revisions. The system caches diagnostic reports for exact saved revisions and stores optimized copy independently of campaign approval. The optional Gemini-assisted action uses a single shared quota slot to select from eligible local style edits. [Sentiment and tone workflow](ai-service.md#sentiment-and-tone-optimization)
 - The authenticated `/ai-studio` workspace connects campaign selection to saved draft generation, previews, manual revisions, translations, personalization, sentiment and quality review. URLs retain the selected campaign, tab and saved copy. Campaign approval continues through the campaign detail workflow.
-- Day 5 Phase 1: FastAPI locally screens copy and returns field-level quality and compliance risk findings. Django records a version-specific `ContentReview` and requires an explicit human decision before using approved AI copy in a draft campaign template. Campaign submission and approval check reviewed links for stale reports and template edits. Campaign approval still captures template and audience snapshots. [Quality and review API](api/campaigns.md#quality-screening-and-content-review)
+- FastAPI screens copy locally and Django retains version-specific quality findings and human feedback. Campaign approval is the send authorization. It validates and freezes the selected channel and language versions and captures the audience count. Delivery resolves current membership and consent when dispatching. [Quality and review API](api/campaigns.md#quality-screening-and-content-review)
 - Day 5 Phase 2: Quality & Review displays findings, reviewer comments and scoped audit history for every saved copy type. Managers can publish accepted translations and approved copy as matching campaign templates. The mock-provider demonstration exercises the complete workflow with five campaign languages and a separate campaign approval. [Demo and test report](ai-studio.md)
 - **Hooks already present in Milestone 1:** template language and placeholders, audience language, campaign category and objectives, `engagement_score`.
 

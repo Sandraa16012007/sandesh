@@ -99,8 +99,10 @@ async def test_gemini_uses_api_schema_and_single_sdk_attempt():
         sdk.models.generate_content.return_value.text = MOCK_GEMINI_JSON_RESPONSE
         result = await GeminiProvider(api_key="mock-only").generate_campaign(request)
         assert client.call_args.kwargs["http_options"].retry_options.attempts == 1
+        assert client.call_args.kwargs["http_options"].timeout == 15000
         provider_args = sdk.models.generate_content.call_args.kwargs
         assert provider_args["config"].response_schema is GeminiDraft
+        assert provider_args["config"].thinking_config.thinking_budget == 0
         assert provider_args["config"].automatic_function_calling.disable is True
         assert "Template: awareness v1" in provider_args["contents"]
         assert [variant.channel for variant in result.variants] == [DeliveryChannelEnum.PUSH]

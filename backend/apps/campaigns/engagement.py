@@ -15,9 +15,10 @@ from rest_framework.exceptions import APIException, NotFound
 from apps.audience.models import AudienceMember
 from apps.audience.services import set_audience_opt_out
 
-from .distribution_models import CampaignDeliveryAttempt, DeliveryStatus
+from .distribution_models import CampaignDeliveryAttempt, CampaignMessage, DeliveryStatus
 from .engagement_links import digest
 from .engagement_models import EngagementEvent, EngagementFeedback, EngagementLink
+from .models import Campaign
 from .smoke_delivery import safe_message_id
 from .tone import request_copy_service
 from .tone_serializers import LANGUAGES, AnalysisPayloadSerializer
@@ -118,7 +119,9 @@ def receive_brevo(payload):
 
 
 def match_brevo(event_id):
-    event = EngagementEvent.objects.get(pk=event_id)
+    event = EngagementEvent.objects.filter(pk=event_id).first()
+    if event is None:
+        return False
     if event.attempt_id:
         return True
     match = Q(reference=event.reference) if event.reference else Q(provider_message_id=event.provider_message_id)
@@ -128,7 +131,10 @@ def match_brevo(event_id):
             from .distribution_worker import finish_if_done, locked_message
 
             attempt = attempts[0]
-            _, message, run = locked_message(attempt.message_id)
+            try:
+                _, message, run = locked_message(attempt.message_id)
+            except CampaignMessage.DoesNotExist:
+                return False
             attempt.refresh_from_db()
             event = EngagementEvent.objects.select_for_update().get(pk=event_id)
             if event.attempt_id:
@@ -152,6 +158,11 @@ def match_brevo(event_id):
 @transaction.atomic
 def record_action(token, action, values):
     now = timezone.now()
+    campaign_id = EngagementLink.objects.filter(digest=digest(token)).values_list(
+        "attempt__message__occurrence__schedule__campaign_id", flat=True,
+    ).first()
+    if campaign_id is None or not Campaign.objects.select_for_update().filter(pk=campaign_id).exists():
+        raise NotFound("This engagement link is unavailable.")
     link = active_link(token, lock=True)
     attempt = link.attempt
     message = attempt.message

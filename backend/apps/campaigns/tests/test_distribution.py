@@ -18,6 +18,7 @@ from apps.audit_logs.models import AuditLog
 from apps.campaigns import distribution_providers, distribution_worker
 from apps.campaigns.distribution_copy import sms_size
 from apps.campaigns.distribution_models import CampaignDeliveryAttempt, CampaignOccurrence
+from apps.campaigns.engagement_models import EngagementEvent, EngagementFeedback, EngagementLink
 from apps.campaigns.models import Campaign, CampaignStatus, CampaignTemplate
 from apps.campaigns.services import approve_campaign
 from apps.campaigns.smoke_delivery import SmokeError
@@ -304,17 +305,28 @@ def test_brevo_allowlist_applies_to_estimate_and_before_send(delivery_campaign, 
     f.send.assert_not_called()
 
 
-def test_cancel_between_claim_and_send_and_keep_history(delivery_campaign):
+def test_cancel_between_claim_and_send_and_delete_only_after_attempt_finishes(delivery_campaign, actors):
     f = delivery_campaign
     f.member("en", "0101")
     run = start(f, ("EMAIL",))
-    claimed = distribution_worker.claim_message(run.messages.get().pk, timezone.now())
+    message_id = run.messages.get().pk
+    assert f.manager.delete(f.path).status_code == 409
+    claimed = distribution_worker.claim_message(message_id, timezone.now())
     assert f.manager.post(f"{f.path}/schedules/{run.schedule_id}/cancel", {}).status_code == 200
+    assert f.manager.delete(f.path).status_code == 409
     distribution_worker.perform_attempt(claimed)
     assert run.messages.get().status == "CANCELLED"
     f.send.assert_not_called()
     assert f.manager.post(f.path + "/revert-to-draft", {"reason": "Update copy"}, format="json").status_code == 200
-    assert f.manager.delete(f.path).status_code == 409
+    assert run.messages.exists()
+    assert client(actors[UserRole.COMMUNICATION_TEAM]).delete(f.path).status_code == 403
+    assert f.manager.delete(f.path).status_code == 204
+    distribution_worker.start_occurrence(run.pk, timezone.now())
+    distribution_worker.claim_message(message_id, timezone.now())
+    distribution_worker.perform_attempt(claimed)
+    distribution_worker.recover_attempt(claimed, timezone.now())
+    distribution_worker.reconcile_attempt(claimed, timezone.now())
+    f.send.assert_not_called()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -351,12 +363,65 @@ def test_sms_segment_encoding_counts_rendered_units():
     assert sms_size("😀" * 36) == ("UCS-2", 2)
 
 
+def test_approval_warns_about_current_delivery_exclusions_and_omits_department(delivery_campaign):
+    f = delivery_campaign
+    f.campaign.status = CampaignStatus.PENDING_APPROVAL
+    f.campaign.save(update_fields=["status"])
+    link = f.campaign.linked_templates.get(language_id="en")
+    link.template.content = "Library hours for {{city}} {{ department }}"
+    link.template.save(update_fields=["content"])
+    f.member("en", "0101", email=None)
+    f.member("en", "0102", city="Delhi")
+    f.member("ta", "0103")
+
+    report = f.manager.get(f.path).json()["approval_summary"]
+    english = next(copy for copy in report["copies"] if copy["language"] == "en")
+    assert english["body"] == "Library hours for {{city}}"
+    assert not report["issues"]
+    warnings = {item["reason"]: item for item in report["delivery_warnings"] if item["channel"] == "EMAIL"}
+    assert warnings["MISSING_REQUIRED_PLACEHOLDER"]["placeholders"] == ["city"]
+    assert warnings["MISSING_CONTACT"]["count"] == 1
+    assert warnings["MISSING_APPROVED_TRANSLATION"]["language"] == "ta"
+
+    response = f.manager.post(f.path + "/approve", {"copy_revision": report["copy_revision"]}, format="json")
+    assert response.status_code == 200, response.data
+    link.refresh_from_db()
+    assert link.content_snapshot == "Library hours for {{city}}"
+
+    run = start(f, ("EMAIL",))
+    legacy_copy = next(copy for copy in run.schedule.approved_copy if copy["language"] == "en")
+    legacy_copy["body"] += " {{ department }}"
+    run.schedule.save(update_fields=["approved_copy"])
+    distribution_worker.dispatch_due()
+    assert f.send.call_count == 1
+    assert f.send.call_args.args[1].body == "Library hours for Delhi"
+
+
+def test_legacy_partial_snapshot_keeps_usable_copy_and_empty_snapshot_has_recovery(delivery_campaign):
+    f = delivery_campaign
+    f.member("en", "0101")
+    f.member("hi", "0102")
+    f.campaign.linked_templates.filter(language_id="en").update(snapshot_at=None)
+    report = f.manager.get(f.path).data["approval_summary"]
+    assert report["ready"] and report["issues"][0]["field"] == "snapshot"
+    estimate = f.manager.post(f.path + "/reach-estimate", {"channels": ["SMS"]}, format="json").data
+    assert estimate["channels"]["SMS"]["reachable_count"] == 1
+    assert estimate["missing_languages"] == {"en": 1}
+    f.campaign.linked_templates.update(snapshot_at=None)
+    response = schedule(f)
+    assert response.status_code == 409
+    assert response.data["error"]["code"] == "snapshot_required"
+    assert "Revert to draft" in response.data["error"]["message"]
+
+
 def test_bus_scheme_render_inputs_and_immutable_saved_message(delivery_campaign, actors, settings):
     f = delivery_campaign
     f.member("en", "0101", city="Delhi", consent_push=True, consent_whatsapp=True)
     f.campaign.linked_templates.filter(language_id="en").update(
         content_snapshot="{{recipient_name}} · {{organization_name}} · {{city}} · {{contact_info}}",
+        variant_snapshots={},
     )
+    Campaign.objects.filter(pk=f.campaign.pk).update(render_values_snapshot=None)
     settings.CAMPAIGN_ORGANIZATION_NAME = ""
     settings.CAMPAIGN_CONTACT_INFO = ""
     estimate = f.manager.post(f.path + "/reach-estimate", {"channels": ["EMAIL"]}, format="json").data
@@ -376,3 +441,28 @@ def test_bus_scheme_render_inputs_and_immutable_saved_message(delivery_campaign,
             assert payload["masked_destination"] is None
     MessageTemplate.objects.update(content="Edited after send")
     assert f.manager.get(url).data["payload"] == payload
+
+
+def test_delete_cascades_engagement_preserving_templates_and_opt_out(delivery_campaign, settings):
+    f = delivery_campaign
+    settings.CAMPAIGN_ENGAGEMENT_ENABLED = True
+    settings.CAMPAIGN_PUBLIC_BASE_URL = "http://localhost:3000"
+    f.send.side_effect = lambda *_: ("SIMULATED", "")
+    member = f.member("en", "0101")
+    run = start(f, ("SMS",))
+    distribution_worker.dispatch_due()
+    token = run.messages.get().attempts.get().submitted_payload["body"].rsplit("#", 1)[-1]
+    from apps.campaigns.engagement import record_action, link_status
+    from rest_framework.exceptions import NotFound
+
+    record_action(token, "feedback", {"rating": 4, "comment": "Synthetic"})
+    record_action(token, "unsubscribe", {})
+    assert link_status(token)["unsubscribed"]
+    assert f.manager.delete(f.path).status_code == 204
+    with pytest.raises(NotFound):
+        link_status(token)
+    assert not (EngagementFeedback.objects.exists() or EngagementEvent.objects.exists() or EngagementLink.objects.exists())
+    assert not CampaignOccurrence.objects.filter(pk=run.pk).exists()
+    assert MessageTemplate.objects.count() == 2
+    member.refresh_from_db()
+    assert member.is_unsubscribed and member.consent_sms

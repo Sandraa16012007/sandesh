@@ -59,7 +59,8 @@ class Command(BaseCommand):
             message=message, number=1, defaults={"provider": "brevo", "provider_message_id": f"{FIXTURE_RECEIPT_PREFIX}{run.pk}@example.test>",
                                                  "status": "ACCEPTED", "started_at": now, "finished_at": now, "lease_until": now,
                                                  "submitted_payload": {"subject": "Offline Brevo fixture", "body": "Synthetic provider evidence.",
-                                                                       "language": "en", "masked_destination": None}},
+                                                                       "language": "en", "masked_destination": None,
+                                                                       "open_tracking": True}},
         )
         local_evidence(attempt, message, "accepted", now, provider_id=attempt.provider_message_id)
         return f"Offline Brevo fixture run #{run.pk} starts Provider accepted."

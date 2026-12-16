@@ -3,6 +3,7 @@ import type { Campaign } from "@/types/campaigns";
 
 export interface CampaignActionFlags {
   canEdit: boolean;
+  canEditCopy: boolean;
   canSubmit: boolean;
   canDelete: boolean;
   canApprove: boolean;
@@ -30,11 +31,12 @@ export function getCampaignActions(
 
   return {
     canEdit: canDraftAction,
+    canEditCopy: (campaign.status === "DRAFT" || campaign.status === "PENDING_APPROVAL") && (manager || creator),
     canSubmit: canDraftAction,
-    canDelete: canDraftAction,
+    canDelete: manager || canDraftAction,
     canApprove: campaign.status === "PENDING_APPROVAL" && manager,
     canReject: campaign.status === "PENDING_APPROVAL" && manager,
-    canRevert: campaign.status === "APPROVED" && manager,
+    canRevert: (campaign.status === "APPROVED" || campaign.status === "CANCELLED") && manager,
     canCancel:
       ["DRAFT", "PENDING_APPROVAL", "APPROVED"].includes(campaign.status) &&
       manager,

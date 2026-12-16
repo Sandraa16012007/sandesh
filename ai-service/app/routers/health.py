@@ -3,7 +3,6 @@ from fastapi import APIRouter, Depends, status
 
 from app.config import Settings, get_settings
 from app.limiter import RateLimiter, get_rate_limiter
-from app.providers.factory import get_provider
 from app.schemas.health import HealthResponse
 
 router = APIRouter(tags=["Health"])
@@ -21,16 +20,16 @@ async def health_check(
     limiter: RateLimiter = Depends(get_rate_limiter),
 ) -> HealthResponse:
     """Return runtime health status and infrastructure dependencies."""
-    provider = get_provider(settings)
+    provider = settings.AI_PROVIDER.strip().lower()
     redis_ok = limiter.ping_redis()
 
-    service_status = "degraded" if provider.provider_name == "gemini" and not redis_ok else "healthy"
+    ready = provider == "mock" or (settings.is_gemini_active and redis_ok)
 
     return HealthResponse(
-        status=service_status,
+        status="healthy" if ready else "degraded",
         service=settings.AI_SERVICE_NAME,
-        provider=provider.provider_name,
-        model=provider.model_name,
+        provider=provider,
+        model="sandesh-mock-engine-v1" if provider == "mock" else settings.GEMINI_MODEL,
         redis="connected" if redis_ok else "disconnected",
         version="1.0.0",
     )

@@ -145,7 +145,7 @@ def enforce_gemini_rate_limit(limiter: RateLimiter = None) -> None:
         logger.warning("Gemini rate limiter unavailable (%s)", type(exc).__name__)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Gemini rate limiting is temporarily unavailable.",
+            detail={"code": "gemini_limiter_unavailable"},
         ) from exc
     if not allowed:
         logger.warning("Gemini API rate limit exceeded. Retry after %d seconds.", retry_after)

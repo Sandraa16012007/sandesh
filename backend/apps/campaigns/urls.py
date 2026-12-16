@@ -4,6 +4,7 @@ URL configuration for the campaigns module.
 Mounted at `api/v1/campaigns` without a trailing slash (PRD Section 10.1).
 """
 from django.urls import path
+from .analytics_api import CampaignAnalyticsView
 
 from .distribution_api import DistributionViewSet
 from .views import CampaignViewSet
@@ -65,6 +66,10 @@ campaign_templates_detail = CampaignViewSet.as_view(
 )
 
 urlpatterns = [
+    path("/<int:pk>/copy", CampaignViewSet.as_view({"patch": "edit_campaign_copy"}), name="campaign-copy"),
+    path("/<int:pk>/analytics", CampaignAnalyticsView.as_view(), name="campaign-analytics"),
+    path("/<int:pk>/runs/<int:run_id>/analytics", CampaignAnalyticsView.as_view(), name="campaign-run-analytics"),
+    path("/<int:pk>/generated-content/<int:content_id>/template", campaign_review_template, name="campaign-copy-template"),
     path("/<int:pk>/engagement", DistributionViewSet.as_view({"get": "engagement"}), name="campaign-engagement"),
     path("/<int:pk>/runs/<int:run_id>/engagement", DistributionViewSet.as_view({"get": "engagement"}), name="campaign-run-engagement"),
     path("/<int:pk>/runs/<int:run_id>/deliveries/<int:message_id>/mock-engagement-link", DistributionViewSet.as_view({"get": "mock_engagement_link"}), name="campaign-mock-engagement-link"),

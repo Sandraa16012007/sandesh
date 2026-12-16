@@ -20,7 +20,7 @@ import { useAppSelector } from "@/lib/store";
 import type { ContentReview, ContentReviewEvent, QualitySeverity, ReviewCandidate, StudioPage } from "@/types/ai-studio";
 import type { Campaign } from "@/types/campaigns";
 import type { ChannelHint } from "@/types/templates";
-import { selectStudioCopy, studioHref } from "./location";
+import { selectStudioCopy } from "./location";
 import { fieldClass, panelClass } from "./styles";
 
 const muted = "text-sm text-[#5B607A]";
@@ -66,7 +66,7 @@ export function QualityWorkspace({ campaign, copyId }: { campaign: Campaign; cop
     <div className="space-y-4">
       <section className={panelClass}>
         <h2 className="font-semibold">Quality &amp; Review</h2>
-        <p className={`${muted} mt-1`}>Screen and review the exact version before using it in a campaign template.</p>
+        <p className={`${muted} mt-1`}>Screen and review the exact version to share feedback on the copy.</p>
         {(options.length > 0 || pin.isError) && <label className={`${label} mt-4 max-w-2xl`}>
           Saved copy
           <select className={fieldClass} value={selected?.id ?? ""} onChange={(event) => selectStudioCopy({ copy: Number(event.target.value) })}>
@@ -96,7 +96,7 @@ export function QualityWorkspace({ campaign, copyId }: { campaign: Campaign; cop
 
 function ReviewVersion({ campaign, copy }: { campaign: Campaign; copy: ReviewCandidate }) {
   const user = useAppSelector((state) => state.auth.user);
-  const { canEdit } = getCampaignActions(campaign, user);
+  const { canEditCopy: canEdit } = getCampaignActions(campaign, user);
   const canManage = canEdit && hasPermission(user, "campaigns.manage");
   const canCreate = hasPermission(user, "templates.write");
   const ref = { campaignId: campaign.id, draftId: copy.id };
@@ -108,9 +108,7 @@ function ReviewVersion({ campaign, copy }: { campaign: Campaign; copy: ReviewCan
   const [feedback, setFeedback] = useState<{ error: boolean; text: string }>();
   const busy = checking.isLoading || deciding.isLoading || reviews.isFetching;
   const usable = canEdit && !copy.stale && !reviews.isError;
-  const needsTranslation = copy.translation_review_status !== null && copy.translation_review_status !== "approved";
   const rejected = history.some(({ status }) => status === "CHANGES_REQUESTED");
-  const linked = campaign.linked_templates?.find(({ language }) => language === copy.language);
 
   async function runCheck() {
     setFeedback(undefined);
@@ -190,21 +188,13 @@ function ReviewVersion({ campaign, copy }: { campaign: Campaign; copy: ReviewCan
           {reviews.hasNextPage && <More loading={reviews.isFetching} load={() => void reviews.fetchNextPage()} />}
         </section>
       </div>
-      {current?.status === "APPROVED" && !current.stale && !copy.stale && (
+      {canManage && !copy.stale && (
         <section className={`${panelClass} space-y-3`}>
-          <h3 className="font-semibold">Publish to campaign templates</h3>
-          {linked ? <p className={muted}>
-            {linked.content_review_id === current.id ? `${linked.template_name} is linked to this campaign.`
-              : `This campaign already has a ${linked.language_name} template. Unlink it on the campaign before using a different review.`}{" "}
-            <Link className={linkClass} href={`/campaigns/${campaign.id}?tab=templates`}>Open campaign templates</Link>
-          </p> : needsTranslation ? <p className={muted}>
-            Accept this version in the Translations tab before publishing.{" "}
-            <Link className={linkClass} href={studioHref(campaign.id, "translations", {
-              source: copy.translation_source_id, translation: copy.translation_id, copy: copy.id,
-            })}>Open Translations</Link>
-          </p> : canManage && usable ? (
-            <PublishForm key={current.id} campaignId={campaign.id} copy={copy} reviewId={current.id} canCreate={canCreate} />
-          ) : <p className={muted}>{campaign.status === "DRAFT" ? "A campaign manager can link this copy." : "Templates can be linked on draft campaigns."}</p>}
+          <h3 className="font-semibold">Include in campaign</h3>
+          {campaign.linked_templates?.filter(item => item.language === copy.language).map(item =>
+            <p key={item.template_id} className={muted}>{item.template_name} is linked to this campaign · {item.channel_hint}</p>)}
+          <PublishForm campaignId={campaign.id} copy={copy} canCreate={canCreate} />
+          <Link className={linkClass} href={`/campaigns/${campaign.id}?tab=templates`}>Open campaign templates</Link>
         </section>
       )}
       <AuditHistory campaignId={campaign.id} copyId={copy.id} />
@@ -270,8 +260,8 @@ function Decision({ mode, busy, save }: {
   </div>;
 }
 
-function PublishForm({ campaignId, copy, reviewId, canCreate }: {
-  campaignId: number; copy: ReviewCandidate; reviewId: number; canCreate: boolean;
+function PublishForm({ campaignId, copy, canCreate }: {
+  campaignId: number; copy: ReviewCandidate; canCreate: boolean;
 }) {
   const [mode, setMode] = useState<"create" | "existing">(canCreate ? "create" : "existing");
   const [channel, setChannel] = useState<ChannelHint>("ANY");
@@ -279,7 +269,7 @@ function PublishForm({ campaignId, copy, reviewId, canCreate }: {
   const [templateId, setTemplateId] = useState("");
   const [makeDefault, setMakeDefault] = useState(false);
   const [failure, setFailure] = useState("");
-  const ref = { campaignId, draftId: copy.id, reviewId };
+  const ref = { campaignId, draftId: copy.id };
   const [publish, publishing] = usePublishReviewedTemplateMutation();
   const templates = useMatchingReviewedTemplatesInfiniteQuery(mode === "existing" ? { ...ref, channel } : skipToken,
     { refetchOnMountOrArgChange: true });
@@ -301,7 +291,7 @@ function PublishForm({ campaignId, copy, reviewId, canCreate }: {
   }
 
   return <form onSubmit={submit} className="space-y-3">
-    <p className={muted}>Link this approved copy. Submit and approve the campaign separately from its campaign page.</p>
+    <p className={muted}>Link this version so the campaign approver can review and freeze it.</p>
     <div className="grid gap-3 sm:grid-cols-2">
       {canCreate && <label className={label}>Template action
         <select className={fieldClass} value={mode} onChange={(event) => setMode(event.target.value === "create" ? "create" : "existing")}>

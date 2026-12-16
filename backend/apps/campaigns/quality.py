@@ -16,7 +16,7 @@ from apps.templates.models import ChannelHint, MessageTemplate
 from apps.templates.serializers import MessageTemplateWriteSerializer
 from apps.templates.services import VALID_PLACEHOLDERS
 
-from .models import Campaign, CampaignStatus, ContentReview
+from .models import COPY_EDITABLE_STATUSES, Campaign, ContentReview
 from .quality_serializers import QualityReportSerializer
 from .services import AIServiceBadGateway, Conflict, link_template
 from .tone import get_review_content, request_copy_service
@@ -84,15 +84,9 @@ def review_candidate(content, campaign, policy):
     }
 
 
-def require_accepted_translation(content):
-    translation = translation_for_review(content)
-    if translation and translation.review_status != translation.ReviewStatus.APPROVED:
-        raise Conflict("Accept the translation before using it in a campaign template.", code="translation_review_required")
-
-
 def require_draft(campaign):
-    if campaign.status != CampaignStatus.DRAFT:
-        raise Conflict("Content review changes are only allowed on draft campaigns.")
+    if campaign.status not in COPY_EDITABLE_STATUSES:
+        raise Conflict("Content review changes are only allowed before campaign approval.")
 
 
 def require_current_content(content, campaign, policy):
@@ -215,29 +209,33 @@ def check_template_match(template, campaign, content, channel):
                        code="reviewed_template_mismatch")
 
 
-def matching_reviewed_templates(campaign, content, review_id, channel):
-    require_draft(campaign)
+def selection_review(campaign, content, review_id):
+    require_current_content(content, campaign, current_policy())
     reviews, fingerprint, latest_id = read_reviews(campaign, content)
+    if review_id is None:
+        review = reviews.first()
+        return review if review and review_is_current(review, fingerprint, latest_id) else None
     review = get_object_or_404(reviews, pk=review_id)
     if not review_is_current(review, fingerprint, latest_id):
         raise Conflict("Run quality screening for the current copy and policy.", code="stale_quality_report")
-    require_publishable_review(content, review)
+    return review
+
+
+def matching_reviewed_templates(campaign, content, review_id, channel):
+    require_draft(campaign)
+    selection_review(campaign, content, review_id)
     return MessageTemplate.objects.filter(
         channel_hint=channel, language__code=content.language or "en", category=campaign.category, is_active=True,
         **reviewed_template_copy(content, channel),
     ).order_by("name", "pk")
 
 
-def require_publishable_review(content, review):
-    if review.status != ContentReview.Status.APPROVED or review.report["status"] == "BLOCKED":
-        raise Conflict("Approve this content before linking it as a template.", code="content_review_required")
-    require_accepted_translation(content)
-
-
 @transaction.atomic
 def link_reviewed_template(campaign, content_id, review_id, options, request):
-    campaign, content, review = lock_review(campaign, content_id, review_id)
-    require_publishable_review(content, review)
+    campaign = get_object_or_404(Campaign.objects.select_for_update(), pk=campaign.pk)
+    require_draft(campaign)
+    content = get_review_content(campaign, content_id)
+    review = selection_review(campaign, content, review_id)
 
     if template_id := options.get("template_id"):
         template = get_object_or_404(MessageTemplate.objects.select_for_update(of=("self",)).select_related("language"),
@@ -267,27 +265,13 @@ def link_reviewed_template(campaign, content_id, review_id, options, request):
             raise
         record_audit_event(
             action=AuditAction.TEMPLATE_CREATE, actor=request.user, entity_type="template", entity_id=str(template.pk),
-            request=request, changes={"language": language.code, "category": template.category, "content_review_id": review.pk},
+            request=request, changes={"language": language.code, "category": template.category, "content_id": content.pk},
         )
     link = link_template(campaign, template.pk, is_default=options["is_default"], content_review=review,
                          actor=request.user, request=request)
-    audit_review(AuditAction.CONTENT_REVIEW_TEMPLATE_LINK, review, request, template_id=template.pk)
+    if not content.translation_source_id:
+        link.studio_source = content
+        link.save(update_fields=["studio_source"])
+    if review:
+        audit_review(AuditAction.CONTENT_REVIEW_TEMPLATE_LINK, review, request, template_id=template.pk)
     return link
-
-
-def validate_reviewed_links(campaign, links):
-    """Check the provenance of AI-derived links before campaign transitions."""
-    policy = current_policy()
-    for link in links:
-        if not link.content_review_id:
-            continue
-        review = link.content_review
-        content = review.content
-        fingerprint = review_fingerprint(content, campaign, policy)
-        latest_id = content.quality_reviews.values_list("pk", flat=True).first()
-        if not review_is_current(review, fingerprint, latest_id):
-            raise Conflict("A linked AI template needs a current quality review.", code="stale_quality_report")
-        if review.status != ContentReview.Status.APPROVED or review.report["status"] == "BLOCKED":
-            raise Conflict("A linked AI template needs an approved content review.", code="content_review_required")
-        require_accepted_translation(content)
-        check_template_match(link.template, campaign, content, link.channel_hint_snapshot)

@@ -10,6 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import {
   linkCampaignTemplateApi,
+  saveCampaignCopyApi,
   setDefaultCampaignTemplateApi,
   unlinkCampaignTemplateApi,
 } from "@/api/campaigns";
@@ -18,21 +19,25 @@ import { parseApiError } from "@/lib/api-error";
 import { ConfirmActionDialog } from "@/features/users/components/confirm-action-dialog";
 import { InlineAlert } from "@/features/users/components/inline-alert";
 import { formatDateTime } from "@/features/users/utils";
+import { languageName } from "./distribution-display";
+import { ApprovalCopy } from "./approval-copy";
 import type { Campaign, CampaignLinkedTemplate } from "@/types/campaigns";
 import type { MessageTemplate, TemplatePreviewResponse } from "@/types/templates";
 
 interface CampaignTemplatesTabProps {
   campaign: Campaign;
   canManage: boolean;
+  canEditCopy: boolean;
   onRefresh: () => void;
 }
 
 export function CampaignTemplatesTab({
   campaign,
   canManage,
+  canEditCopy,
   onRefresh,
 }: CampaignTemplatesTabProps) {
-  const isDraft = campaign.status === "DRAFT";
+  const isDraft = campaign.status === "DRAFT" || campaign.status === "PENDING_APPROVAL";
 
   // Modal for linking template
   const [showAddModal, setShowAddModal] = useState(false);
@@ -46,6 +51,8 @@ export function CampaignTemplatesTab({
 
   // Preview state
   const [userSelectedTemplateId, setUserSelectedTemplateId] = useState<number | null>(null);
+  const [selectedLanguage, setSelectedLanguage] = useState("");
+  const [previewRevision, setPreviewRevision] = useState(0);
   const [previewData, setPreviewData] = useState<TemplatePreviewResponse | null>(null);
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -56,6 +63,11 @@ export function CampaignTemplatesTab({
     userSelectedTemplateId && campaign.linked_templates.some((t) => t.template_id === userSelectedTemplateId)
       ? userSelectedTemplateId
       : fallbackId;
+  const currentTemplate = campaign.linked_templates.find(t => t.template_id === effectiveTemplateId);
+  const variants = campaign.approval_summary?.copies.filter(copy => copy.template_id === effectiveTemplateId) ?? [];
+  const language = variants.some(copy => copy.language === selectedLanguage)
+    ? selectedLanguage : currentTemplate?.language;
+  const selectedCopy = variants.find(copy => copy.language === language);
 
   const openAddModal = () => {
     setShowAddModal(true);
@@ -96,12 +108,12 @@ export function CampaignTemplatesTab({
       });
   };
 
-  // Filter out templates that are already linked or whose language is already linked
+  // Keep one selection per channel and language.
   const filteredAvailable = useMemo(() => {
     const linkedIds = new Set(campaign.linked_templates.map((t) => t.template_id));
-    const linkedLanguages = new Set(campaign.linked_templates.map((t) => t.language));
+    const linkedChannels = new Set(campaign.linked_templates.map((t) => `${t.language}:${t.channel_hint_snapshot || t.channel_hint}`));
     return availableTemplates.filter(
-      (t) => !t.requires_content_review && !linkedIds.has(t.id) && !linkedLanguages.has(t.language)
+      (t) => !linkedIds.has(t.id) && !linkedChannels.has(`${t.language}:${t.channel_hint}`)
     );
   }, [availableTemplates, campaign.linked_templates]);
 
@@ -144,6 +156,7 @@ export function CampaignTemplatesTab({
     let isActive = true;
     previewCampaignTemplateApi(campaign.id, {
       template_id: effectiveTemplateId,
+      language,
     })
       .then((data) => {
         if (!isActive) return;
@@ -160,10 +173,25 @@ export function CampaignTemplatesTab({
     return () => {
       isActive = false;
     };
-  }, [campaign.id, effectiveTemplateId]);
+  }, [campaign.id, effectiveTemplateId, language, previewRevision, campaign.approval_summary?.copy_revision]);
+
+  const refreshCopy = () => {
+    setPreviewRevision(value => value + 1);
+    onRefresh();
+  };
 
   return (
     <div className="space-y-6">
+      {canEditCopy && <CopyForm title="Campaign placeholder values" fields={{
+        "Organization name": campaign.render_values?.organization_name ?? "",
+        "Contact information": campaign.render_values?.contact_info ?? "",
+      }} onSave={async values => {
+        await saveCampaignCopyApi(campaign.id, {
+          organization_name: values["Organization name"], contact_info: values["Contact information"],
+        });
+        refreshCopy();
+      }} />}
+      <ApprovalCopy campaign={campaign} showCopy={false} />
       {/* Linked Templates Card */}
       <div className="rounded-lg border border-[#E3E1F1] bg-white shadow-xs">
         <div className="flex flex-col gap-2 border-b border-[#E3E1F1]/70 p-5 sm:flex-row sm:items-center sm:justify-between">
@@ -172,7 +200,7 @@ export function CampaignTemplatesTab({
               Linked Templates
             </h2>
             <p className="mt-1 text-xs text-[#5B607A]">
-              Connect multilingual templates to this campaign. Exactly one template per language, with one default language.
+              Included templates contain their original and saved language variants. Campaign approval freezes the selected copy.
             </p>
           </div>
 
@@ -295,18 +323,36 @@ export function CampaignTemplatesTab({
                 <select
                   id="preview-tmpl"
                   value={effectiveTemplateId ?? ""}
-                  onChange={(e) => setUserSelectedTemplateId(Number(e.target.value))}
+                  onChange={(e) => {
+                    setUserSelectedTemplateId(Number(e.target.value));
+                    setSelectedLanguage("");
+                  }}
                   className="rounded-md border border-[#E3E1F1] bg-white px-2.5 py-1.5 text-xs text-[#0F1222] focus:border-[#6D4FD3] focus:outline-hidden"
                 >
                   {campaign.linked_templates.map((t) => (
                     <option key={t.template_id} value={t.template_id}>
-                      {t.language_name} ({t.language}) {t.is_default ? "— Default" : ""}
+                      {t.template_name} ({t.channel_hint})
                     </option>
                   ))}
                 </select>
+                {variants.length > 0 && <label className="text-xs font-medium text-[#5B607A]">
+                  Language
+                  <select aria-label="Template language" value={language} onChange={e => setSelectedLanguage(e.target.value)}
+                    className="ml-2 rounded-md border border-[#E3E1F1] bg-white px-2.5 py-1.5 text-xs text-[#0F1222]">
+                    {variants.map(copy => <option key={copy.language} value={copy.language}>{languageName(copy.language)}</option>)}
+                  </select>
+                </label>}
               </div>
             </div>
           </div>
+          {canEditCopy && selectedCopy && <CopyForm key={`${effectiveTemplateId}:${language}:${previewRevision}`}
+            title={`Edit ${languageName(selectedCopy.language)} copy`}
+            fields={{ Subject: selectedCopy.subject, Body: selectedCopy.body }}
+            onSave={async values => {
+              await saveCampaignCopyApi(campaign.id, { template_id: selectedCopy.template_id, language: selectedCopy.language,
+                subject: values.Subject, body: values.Body });
+              refreshCopy();
+            }} />}
 
           {/* Preview Content */}
           <div className="mt-4">
@@ -485,4 +531,42 @@ export function CampaignTemplatesTab({
       )}
     </div>
   );
+}
+
+function CopyForm({ title, fields, onSave }: {
+  title: string;
+  fields: Record<string, string>;
+  onSave: (values: Record<string, string>) => Promise<void>;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
+  return <form className="space-y-3 rounded-lg border border-[#E3E1F1] bg-white p-4" onChange={() => setSaved(false)}
+    onSubmit={async event => {
+      event.preventDefault();
+      const data = new FormData(event.currentTarget);
+      setSaving(true);
+      setError("");
+      try {
+        await onSave(Object.fromEntries(Object.keys(fields).map(name => [name, String(data.get(name) ?? "")])));
+        setSaved(true);
+      } catch (err) {
+        setError(parseApiError(err).message);
+      } finally {
+        setSaving(false);
+      }
+    }}>
+    <h3 className="font-semibold">{title}</h3>
+    {Object.entries(fields).map(([name, value]) => <label key={name} className="block text-sm font-medium">
+      {name}
+      {name === "Body"
+        ? <textarea name={name} defaultValue={value} maxLength={10000} rows={5} required
+            className="mt-1 block w-full rounded-md border border-[#E3E1F1] p-2" />
+        : <input name={name} defaultValue={value} maxLength={name === "Subject" ? 200 : 250}
+            className="mt-1 block w-full rounded-md border border-[#E3E1F1] p-2" />}
+    </label>)}
+    {error && <InlineAlert tone="error" title="Could not save">{error}</InlineAlert>}
+    {saved && <p role="status" className="text-sm">Saved</p>}
+    <Button type="submit" disabled={saving} size="sm">{saving ? "Saving…" : "Save"}</Button>
+  </form>;
 }
