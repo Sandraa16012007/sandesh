@@ -415,6 +415,48 @@ def verify_engagement(manager, campaign_path, mailpit_url, api_url, webhook_secr
     print("PASS engagement: local email and SMS links, deduplicated actions, local sentiment, revocation, authenticated callback replay", flush=True)
 
 
+def verify_phase_4(manager, campaign_path, mailpit_url, api_url):
+    detail = manager("GET", campaign_path)
+    approved = manager("POST", campaign_path + "/approve", {"copy_revision": detail["approval_summary"]["copy_revision"]})
+    expect(approved["status"] == "APPROVED", "single campaign approval failed")
+    run_path, _, emails = verify_delivery_fix(manager, campaign_path, mailpit_url)
+    public = Api(api_url)
+    token = next(iter(emails.values())).splitlines()[-1].rsplit("/engage#", 1)[-1]
+    for recorded in (True, False):
+        visit = public("POST", "/public/engagement/visit", {"token": token})
+        expect(visit["recorded"] is recorded, "email link visit was not deduplicated")
+    feedback = public("POST", "/public/engagement/feedback", {"token": token, "rating": 5, "comment": "Helpful notice."})
+    expect(feedback["recorded"], "feedback from the Mailpit email was not recorded")
+
+    totals = manager("GET", run_path + "/analytics")["totals"]
+    expect(totals["messages"] == 12 and totals["confirmed_reach"] == 2, "unexpected run analytics totals")
+    for rate in ("ctr", "response_rate"):
+        expect(totals["rates"][rate]["numerator"] == 1 and totals["rates"][rate]["denominator"] == 2,
+               f"unexpected {rate} for tracked email")
+    expect(totals["rates"]["open_rate"]["state"] == "unavailable", "Mailpit should not report opens")
+    dashboard = manager("GET", "/dashboard/summary/")
+    expect(dashboard["audience"]["eligible"] == 3 and dashboard["campaigns"]["by_status"]["APPROVED"] == 1
+           and dashboard["audience_growth"][-1]["count"] == dashboard["audience"]["total"], "dashboard totals mismatch")
+    print("PASS Phase 4: Mailpit link feedback, 1/2 visit and response rates, live dashboard summary", flush=True)
+
+    mailpit = Api(mailpit_url)
+    inbox = mailpit("GET", "/api/v1/messages")["messages"]
+    expect(all(row["From"]["Address"] == "campaigns@sandesh.com" for row in inbox), "unexpected Mailpit sender")
+    fallback_payload = {"channels": ["EMAIL"], "fallback_to_english": True}
+    estimate = manager("POST", campaign_path + "/reach-estimate", fallback_payload)
+    expect(estimate["missing_languages"] == {"ta": 1} and estimate["unique_reachable_count"] == 3
+           and estimate["channels"]["EMAIL"]["fallback_count"] == 1, "incorrect English fallback estimate")
+    schedule = manager("POST", campaign_path + "/schedule", fallback_payload, key="phase4-english-fallback", status=201)
+    fallback_run = campaign_path + f"/runs/{schedule['occurrences'][0]['id']}"
+    deliveries = wait_for(lambda: manager("GET", fallback_run + "/deliveries")["results"],
+                          lambda rows: len(rows) == 3 and all(row["status"] == "DELIVERED" for row in rows),
+                          "three Mailpit receipts with English fallback")
+    tamil = next(row for row in deliveries if row["preferred_language"] == "ta")
+    expect(tamil["selected_language"] == "en" and tamil["selection"] == "DEFAULT", "approved English fallback missing")
+    expect(any(row["selected_language"] == "hi" for row in deliveries), "compatible Hindi copy should still be used")
+    print("PASS English fallback: Mailpit delivered to all three recipients from campaigns@sandesh.com", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--api-port", type=int, default=18000)
@@ -428,6 +470,7 @@ def main():
     parser.add_argument("--phase-3a", action="store_true", help="Enable and exercise local engagement using the delivery fixture")
     parser.add_argument("--phase-3b", action="store_true", help="Keep the engagement browser fixture open with an offline Brevo attempt")
     parser.add_argument("--phase-4a", action="store_true", help="Keep a campaign awaiting its single approval open for the browser")
+    parser.add_argument("--phase-4-check", action="store_true", help="Verify single approval, delivery, email feedback, and dashboard data over HTTP")
     parser.add_argument("--multilingual-scheduled", action="store_true", help="Keep saved English and Hindi drafts for browser approval and scheduling")
     parser.add_argument("--public-base-url", default="http://localhost:3101", help="Frontend origin for fixture engagement links")
     parser.add_argument("--mailpit-port", type=int, help="Optional loopback port for isolated Mailpit")
@@ -447,7 +490,7 @@ def main():
     webhook_secret = secrets.token_urlsafe(32)
     if args.phase_3b or args.phase_4a:
         args.phase_2b = True
-    if args.phase_3a or args.phase_3b or args.phase_4a:
+    if args.phase_3a or args.phase_3b or args.phase_4a or args.phase_4_check:
         args.delivery_fix = True
         env.update(M3_ENGAGEMENT_ENABLED="true", M3_PUBLIC_BASE_URL=args.public_base_url, M3_WEBHOOK_SECRET=webhook_secret)
     else:
@@ -475,11 +518,14 @@ def main():
         api_url = f"http://127.0.0.1:{args.api_port}/api/v1"
         if args.milestone_3 or args.phase_2a or args.phase_2b or args.delivery_fix:
             manager, campaign_path, member_ids = verify_milestone_3(
-                api_url, password, args.delivery_fix, args.phase_4a, args.multilingual_scheduled,
+                api_url, password, args.delivery_fix, args.phase_4a or args.phase_4_check, args.multilingual_scheduled,
             )
             if args.phase_3b:
                 compose("exec", "-T", "backend", "python", "manage.py", "replay_engagement_fixture", "seed", campaign_path.split("/")[-1])
-            if args.delivery_fix and not args.phase_2b:
+            if args.phase_4_check:
+                mailpit = compose("port", "mailpit", "8025", capture_output=True, text=True).stdout.strip()
+                verify_phase_4(manager, campaign_path, f"http://{mailpit}", api_url)
+            elif args.delivery_fix and not args.phase_2b:
                 mailpit = compose("port", "mailpit", "8025", capture_output=True, text=True).stdout.strip()
                 if args.phase_3a:
                     verify_engagement(manager, campaign_path, f"http://{mailpit}", api_url, webhook_secret)

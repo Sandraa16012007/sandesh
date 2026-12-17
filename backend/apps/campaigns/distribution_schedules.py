@@ -15,7 +15,7 @@ from apps.audit_logs.services import record_audit_event
 from apps.templates.services import extract_placeholders
 
 from .approval import missing_campaign_values
-from .distribution_copy import approval_copy
+from .distribution_copy import approval_copy, missing_english_channels
 from .distribution_models import CampaignMessage, CampaignOccurrence, CampaignSchedule, DeliveryStatus, OccurrenceStatus
 from .models import Campaign
 from .rendering import organization_render_values
@@ -47,13 +47,16 @@ def schedule_times(start, cadence, count, now):
 
 
 @transaction.atomic
-def create_schedule(campaign_id, *, key, channels, scheduled_at, cadence, occurrence_count, request):
+def create_schedule(campaign_id, *, key, channels, scheduled_at, cadence, occurrence_count, request, fallback_to_english=False):
     if not re.fullmatch(r"[!-~]{1,128}", key or ""):
         raise ValidationError({"idempotency_key": "Supply a 1–128 character Idempotency-Key header without spaces."})
     campaign = get_object_or_404(Campaign.objects.select_for_update(), pk=campaign_id)
     channels = sorted(channels)
     start = scheduled_at.astimezone(utc.utc).isoformat() if scheduled_at else None
-    payload = json.dumps([channels, start, cadence, occurrence_count], separators=(",", ":"))
+    options = [channels, start, cadence, occurrence_count]
+    if fallback_to_english:
+        options.append(True)
+    payload = json.dumps(options, separators=(",", ":"))
     fingerprint = hashlib.sha256(payload.encode()).hexdigest()
     existing = campaign.schedules.filter(idempotency_key=key).first()
     if existing:
@@ -65,6 +68,8 @@ def create_schedule(campaign_id, *, key, channels, scheduled_at, cadence, occurr
     if (cadence == "ONCE" and occurrence_count != 1) or (cadence != "ONCE" and not 2 <= occurrence_count <= MAX_OCCURRENCES):
         raise ValidationError({"occurrence_count": "Use 1 for ONCE or 2–12 for DAILY and WEEKLY."})
     variants = approval_copy(campaign)
+    if fallback_to_english and (missing := missing_english_channels(variants, channels)):
+        raise ValidationError({"fallback_to_english": f"Approve compatible English copy for {', '.join(missing)} first."})
     values = campaign.render_values_snapshot
     if values is None:
         values = organization_render_values(campaign.render_values)
@@ -83,14 +88,15 @@ def create_schedule(campaign_id, *, key, channels, scheduled_at, cadence, occurr
         campaign=campaign, idempotency_key=key, request_hash=fingerprint, channels=channels,
         cadence=cadence, approval_revision=campaign.approved_at, campaign_title=campaign.title,
         approved_copy=variants, created_by=request.user,
-        render_values=values,
+        render_values=values, fallback_to_english=fallback_to_english,
     )
     CampaignOccurrence.objects.bulk_create([
         CampaignOccurrence(schedule=schedule, ordinal=index, scheduled_at=start_time)
         for index, start_time in enumerate(times, 1)
     ])
     distribution_audit(AuditAction.CAMPAIGN_DISTRIBUTION_CREATE, campaign_id, request,
-                       schedule_id=schedule.pk, channels=channels, occurrence_count=len(times))
+                       schedule_id=schedule.pk, channels=channels, occurrence_count=len(times),
+                       fallback_to_english=fallback_to_english)
     return schedule, True
 
 

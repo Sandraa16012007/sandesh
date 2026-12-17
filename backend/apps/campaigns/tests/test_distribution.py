@@ -97,7 +97,8 @@ def test_permissions_probe_audit_and_scoped_reads(delivery_campaign, actors, set
     readiness = author.get(f.path + "/provider-readiness")
     assert readiness.status_code == 200
     assert readiness.data["EMAIL"] == {"provider": "mailpit", "ready": True, "reason_code": "", "mode": "local",
-                                       "live_daily_cap": settings.CAMPAIGN_EMAIL_LIVE_DAILY_CAP, "allowlist_configured": None}
+                                       "live_daily_cap": settings.CAMPAIGN_EMAIL_LIVE_DAILY_CAP, "allowlist_configured": None,
+                                       "engagement_link_enabled": False}
     assert author.post(f.path + "/schedule", {"channels": ["EMAIL"]}, format="json").status_code == 403
     assert f.manager.post(f.path + "/provider-test-send", {}).status_code == 403
     assert admin.post(f.path + "/provider-test-send", {"channel": "SMS", "destination": "+12025550101"},
@@ -157,6 +158,34 @@ def test_reach_duplicate_submission_and_ticks_frozen_fallback(delivery_campaign)
     assert all(call.args[1].body != "Changed" for call in f.send.call_args_list)
     assert f.send.call_count == 4
     assert AuditLog.objects.filter(action="campaign.run.start").count() == 1
+
+
+def test_opt_in_uses_frozen_english_copy_only_for_language_gaps(delivery_campaign):
+    f = delivery_campaign
+    hindi = f.member("hi", "0101")
+    tamil = f.member("ta", "0102", consent_sms=False)
+    payload = {"channels": ["EMAIL", "SMS"], "fallback_to_english": True}
+    estimate = f.manager.post(f.path + "/reach-estimate", payload, format="json").data
+    assert estimate["missing_languages"] == {"hi": 1, "ta": 1}
+    assert estimate["channels"]["EMAIL"]["fallback_count"] == 2
+    assert estimate["channels"]["SMS"]["fallback_count"] == 0
+    assert estimate["channels"]["SMS"]["excluded_by_reason"] == {"CHANNEL_CONSENT_MISSING": 1}
+
+    created = schedule(f, fallback_to_english=True)
+    assert created.status_code == 201 and created.data["fallback_to_english"] is True
+    assert schedule(f, fallback_to_english=True).status_code == 200
+    assert schedule(f).status_code == 409
+    distribution_worker.dispatch_due()
+    run = CampaignOccurrence.objects.get()
+    assert run.messages.filter(channel="EMAIL", selection="DEFAULT", selected_language="en", status="ACCEPTED").count() == 2
+    assert run.messages.filter(recipient_id=hindi.pk, channel="SMS", selection="PREFERRED", selected_language="hi").exists()
+    assert run.messages.get(recipient_id=tamil.pk, channel="SMS").reason_code == "CHANNEL_CONSENT_MISSING"
+    assert all(call.args[1].body.startswith("Hello Member") for call in f.send.call_args_list if call.args[0] == "mailpit")
+
+    f.campaign.linked_templates.filter(language_id="en").update(snapshot_at=None)
+    estimate = f.manager.post(f.path + "/reach-estimate", payload, format="json").data
+    assert estimate["missing_english_channels"] == ["EMAIL", "SMS"]
+    assert schedule(f, key="missing-english", fallback_to_english=True).status_code == 400
 
 
 @pytest.mark.parametrize("cadence,interval", [("DAILY", 1), ("WEEKLY", 7)])

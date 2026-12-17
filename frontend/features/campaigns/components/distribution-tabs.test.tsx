@@ -103,7 +103,7 @@ describe("Campaign distribution screens", () => {
     expect(screen.getByText("Missing channel contact")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Review send now" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: "Email" }));
-    await waitFor(() => expect(mockApi.estimateReach).toHaveBeenLastCalledWith(7, ["SMS"], expect.any(AbortSignal)));
+    await waitFor(() => expect(mockApi.estimateReach).toHaveBeenLastCalledWith(7, ["SMS"], expect.any(AbortSignal), false));
   });
 
   it("confirms a future recurring schedule with UTC data and reuses the key after a failed submission", async () => {
@@ -112,6 +112,7 @@ describe("Campaign distribution screens", () => {
       .mockResolvedValueOnce({ id: 16, cadence: "WEEKLY", occurrences: [run] });
     mount(<CampaignDistributionTab campaign={campaign} onScheduled={onScheduled} />);
     await screen.findByText("Mailpit · local");
+    await screen.findByText("Distinct recipients");
     fireEvent.click(screen.getByRole("radio", { name: "Schedule for later" }));
     const local = new Date(Date.now() + 3_600_000).toISOString().slice(0, 16);
     fireEvent.change(screen.getByLabelText("Scheduled date and time"), { target: { value: local } });
@@ -133,11 +134,33 @@ describe("Campaign distribution screens", () => {
     expect(mockApi.submitSchedule.mock.calls).toEqual([[7, payload, key], [7, payload, key]]);
   });
 
+  it("lists incompatible audience languages and submits the opt-in English policy", async () => {
+    const baseline = mockApi.estimateReach.getMockImplementation()!;
+    mockApi.estimateReach.mockImplementation(async (...args) => ({
+      ...await baseline(...args), missing_languages: { ta: 1 }, missing_english_channels: [],
+    }));
+    mockApi.submitSchedule.mockResolvedValue({ id: 16, cadence: "ONCE", occurrences: [run] });
+    mount(<CampaignDistributionTab campaign={campaign} onScheduled={vi.fn()} />);
+    expect(await screen.findByText("Tamil · 1 recipient")).toBeInTheDocument();
+    const option = screen.getByRole("checkbox", { name: "Send in English anyway" });
+    expect(option).not.toBeChecked();
+    fireEvent.click(option);
+    await waitFor(() => expect(mockApi.estimateReach).toHaveBeenLastCalledWith(7, ["EMAIL", "SMS"], expect.any(AbortSignal), true));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Review send now" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Review send now" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(/will receive the approved English version/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Queue delivery" }));
+    await waitFor(() => expect(mockApi.submitSchedule).toHaveBeenCalledWith(7, {
+      channels: ["EMAIL", "SMS"], fallback_to_english: true,
+    }, expect.any(String)));
+  });
+
   it("shows run-wide totals, masked rows, language fallback and server-gated retry", async () => {
     mockApi.retryDelivery.mockResolvedValue({ ...baseRow, id: 73, status: "RETRYING" });
     mount(<CampaignDeliveryTab campaignId={7} selectedRun={31} onSelectRun={vi.fn()} languages={["en", "hi"]} />);
     const table = await screen.findByRole("table", { name: "Campaign deliveries" });
-    expect(within(table).getAllByText("Default for Tamil")).toHaveLength(3);
+    expect(within(table).getAllByText("English fallback for Tamil")).toHaveLength(3);
     expect(within(table).getAllByText("Contact hidden")).toHaveLength(3);
     const totals = screen.getByLabelText("Delivery totals");
     expect(within(totals).getByText("8")).toBeInTheDocument();

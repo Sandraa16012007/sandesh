@@ -590,7 +590,8 @@ Every authenticated user may also view and edit their **own profile** and change
 | Settings (organization, departments) | `/settings` | ✔ | | |
 | Audit Log | `/audit-logs` | ✔ | | |
 | Profile (user menu) | `/profile` | ✔ | ✔ | ✔ |
-| Analytics, Integrations | — | Shown disabled with a "Coming soon" label (Milestones 2–3) | same | same |
+| Integrations | `/integrations` | ✔ | ✔ | ✔ |
+| Analytics | Dashboard and campaign Engagement tab | ✔ | ✔ | ✔ |
 
 A menu item is hidden when the user lacks its permission. Typing a forbidden URL shows the `/403` page. The backend independently rejects the underlying API calls with 403.
 
@@ -828,14 +829,12 @@ Syntax: `{{placeholder_name}}`, optional inner spaces allowed (`{{ city }}`). No
 
 **Sample data** for previews with no member selected: name "Asha Verma", email "asha@example.org", city "Pune", district "Pune", state "Maharashtra", language "मराठी", department "Public Health", campaign title "Sample Campaign".
 
-### 8.7 Dashboard (Milestone 1 content)
+### 8.7 Dashboard
 
-Role-agnostic summary using real data:
-
-- KPI cards: **Total audience**, **Active & consented audience**, **Campaigns** (total, with draft/pending/approved counts), **Templates**, **Languages covered**, and **Engagement rate** shown as "—" with a "Available after campaigns run" hint.
-- Charts (Recharts): audience by language (donut), audience by state (top 6 bar), campaigns by status (bar), audience growth over the last 6 months (line, by `created_at`).
-- Lists: recent campaigns (last 5), campaigns awaiting approval (visible to `campaigns.manage` holders).
-- API status indicator (from Day 1) lives in the footer/status area.
+- `/dashboard/summary/` supplies audience, approved campaign and template KPIs. The charts show preferred language, the five largest states, campaign counts by status, and six cumulative months of currently stored audience records by creation date in the configured time zone.
+- The dashboard lists the five most recently updated campaigns. Users with `users.manage` see the full pending registration count and the five latest requests.
+- Users with `campaigns.view` see confirmed recipients, tracked visits, feedback responses and confirmed participation from `/analytics` for runs scheduled in the last 30 UTC calendar days. Campaign and run analytics retain delivery and engagement breakdowns.
+- The sidebar shows service health.
 
 ---
 
@@ -1244,23 +1243,25 @@ Login response example:
 
 | Method | Path | Permission | Description |
 |---|---|---|---|
-| GET | `/dashboard/summary` | `dashboard.view` | Payload below |
+| GET | `/dashboard/summary/` | `dashboard.view` | Database summary and charts |
+| GET | `/analytics` | `campaigns.view` | Delivery and engagement totals by scheduled run cohort |
 
 ```json
 {
-  "audience": { "total": 0, "active": 0, "eligible": 0 },
+  "audience": { "total": 1, "active": 1, "eligible": 1 },
   "campaigns": { "total": 0, "by_status": { "DRAFT": 0, "PENDING_APPROVAL": 0, "APPROVED": 0, "CANCELLED": 0 } },
   "templates": { "total": 0, "active": 0 },
-  "languages_covered": 0,
-  "audience_by_language": [ { "code": "hi", "name": "Hindi", "count": 0 } ],
-  "audience_by_state": [ { "id": 1, "name": "Maharashtra", "count": 0 } ],
-  "audience_growth": [ { "month": "2026-06", "count": 0 } ],
+  "languages_covered": 1,
+  "audience_by_language": [ { "language": "Hindi", "nativeName": "हिन्दी", "count": 1, "percentage": 100 } ],
+  "audience_by_state": [ { "state": "Maharashtra", "count": 1, "displayCount": "1", "percentage": 100 } ],
+  "audience_growth": [ { "month": "2026-06", "count": 1, "displayValue": "1" } ],
   "recent_campaigns": [],
-  "awaiting_approval": []
+  "awaiting_approval": [],
+  "pending_user_approval_count": 0
 }
 ```
 
-`eligible` = active, consented, not opted-out.
+Eligible recipients are active, have given general consent, and have not unsubscribed. The growth series contains six buckets and the example shows one. Both pending registration fields require `users.manage`.
 
 ### 10.7 Audience
 
@@ -1620,7 +1621,7 @@ sandesh/
 │   ├── development-setup.md
 │   ├── architecture.md
 │   ├── api/                 # exported OpenAPI + Postman collection
-│   └── demo-script.md
+│   └── milestone-3-phase-1a.md
 ├── docker-compose.yml
 ├── .env.example             # root: compose variables
 ├── .gitignore
@@ -1680,7 +1681,6 @@ frontend/
 │   ├── locales/en/
 │   ├── styles/                # globals.css: Tailwind layers and design tokens
 │   ├── types/
-│   └── assets/                # logo, icons
 ├── next.config.ts             # rewrites (/api/v1/* → backend), security headers
 ├── tsconfig.json, postcss.config.mjs, eslint.config.mjs
 ├── .env.example
@@ -1851,7 +1851,7 @@ On push/PR: backend (Ruff, pytest with a Postgres service container), frontend (
 | `docs/development-setup.md` | Workflow, branching, running tests and linters, mock mode, adding migrations, debugging in containers |
 | `docs/architecture.md` | Diagrams (Section 4), auth flow, import flow, status machine |
 | `docs/api/` | OpenAPI export and Postman collection |
-| `docs/demo-script.md` | Step-by-step Milestone 1 demonstration with sample CSV and sample users |
+| `docs/milestone-3-phase-1a.md` | Isolated audience and approval demo, dispatch, feedback, and analytics verification |
 | `docs/known-limitations.md` | Includes the zero-cost limitations (Section 3) |
 
 ---
@@ -1875,11 +1875,10 @@ On push/PR: backend (Ruff, pytest with a Postgres service container), frontend (
 
 ### 17.2 Milestone 3 — Distribution and analytics
 
-- Channel adapters (Email, SMS, WhatsApp, FCM push, web broadcast) with mock and free-tier implementations; per-channel configuration; consent enforcement using the `consent_*` flags.
-- Campaign scheduling (Celery beat), batch sending, `Message`/`DeliveryLog` records, status tracking, retry with backoff.
-- Engagement events (open, click, response), feedback capture, sentiment processing, population of `engagement_score` and `last_engaged_at`, public unsubscribe flow.
-- Dashboards in the Next.js app: reach, engagement trends, language-wise analytics, campaign performance.
-- Activates the reserved campaign statuses `SCHEDULED`, `ACTIVE`, `COMPLETED` and the "Analytics" and "Integrations" nav items.
+- Dispatch supports Mailpit Email, allowlisted Brevo Email, and mock SMS, WhatsApp and Push. Gmail and TextBee are command-line smoke providers. Web broadcast remains a planned delivery channel. Consent and approved preferred-language copy are checked per recipient and channel. Managers can opt into using approved English copy for eligible recipients who lack compatible copy. The run uses the policy saved on its schedule.
+- A single campaign approval freezes copy for distribution. The approval dialog shows delivery warnings and campaign rendering omits `{{department}}`. Run occurrences have their own scheduled, active and completed states. The campaign stays `APPROVED` while runs execute.
+- Email and SMS can carry a seven-day response link when engagement is enabled and a public frontend URL is configured. The public response page records visits, feedback, confirmed participation and confirmed unsubscribe. Provider evidence can supply Brevo open metrics. Feedback sentiment and recipient scores derive from stored events. Mailpit uses `campaigns@sandesh.com` by default. Brevo uses its configured, verified sender.
+- Campaign and run analytics distinguish confirmed receipt, provider acceptance, simulations and measured engagement. The dashboard uses persisted API metrics. The isolated demo verifies Mailpit and simulated channels. The 1,000-recipient live delivery target remains separate milestone work. [Milestone 3 guide](milestone-3-phase-1a.md)
 
 ### 17.3 Milestone 4 — Integration, testing, finalization
 

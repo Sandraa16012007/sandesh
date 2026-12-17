@@ -132,7 +132,7 @@ function RunDelivery({ campaignId, runId, languages, refreshRuns }: {
             <td className="px-3 py-3">{CHANNEL_LABEL[row.channel]}{SIMULATION_LABEL[row.channel] && <p className="text-xs text-[#5B607A]">{SIMULATION_LABEL[row.channel]}</p>}{row.sms_segments !== null && <p className="text-xs text-[#5B607A]">{row.sms_segments} {row.sms_segments === 1 ? "segment" : "segments"} · {row.sms_encoding}</p>}</td>
             <td className="px-3 py-3"><StatusBadge status={row.status} /><p className="mt-1 text-xs text-[#5B607A]">{row.attempt_count} {row.attempt_count === 1 ? "attempt" : "attempts"}</p></td>
             <td className="px-3 py-3">{row.selected_language ? languageName(row.selected_language) : "—"}
-              {row.selection === "DEFAULT" && <p className="text-xs text-[#5B607A]">Default for {languageName(row.preferred_language)}</p>}</td>
+              {row.selection === "DEFAULT" && <p className="text-xs text-[#5B607A]">{row.selected_language === "en" ? "English fallback" : "Default"} for {languageName(row.preferred_language)}</p>}</td>
             <td className="px-3 py-3 text-xs text-[#5B607A]">
               {row.accepted_at && <p>Accepted {formatInstant(row.accepted_at)}</p>}
               {row.delivered_at && <p>Delivered {formatInstant(row.delivered_at)}</p>}

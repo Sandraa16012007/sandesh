@@ -2,15 +2,23 @@
 Core views including health check endpoint.
 """
 import logging
+from datetime import timedelta
 from typing import Any, Dict
 from django.conf import settings
 from django.db import connection
 from django.db.models import Count
+from django.db.models.functions import TruncMonth
+from django.utils import timezone
 from drf_spectacular.utils import OpenApiResponse, extend_schema, inline_serializer
 import redis
 from rest_framework import permissions, serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+from apps.accounts.models import User, UserStatus
+from apps.audience.models import AudienceMember
+from apps.campaigns.models import Campaign, CampaignStatus
+from apps.templates.models import MessageTemplate
 
 from apps.accounts.permissions import HasDashboardView, PermissionCode, user_has_permission
 
@@ -124,150 +132,110 @@ class DashboardSummaryView(APIView):
         },
     )
     def get(self, request, *args, **kwargs) -> Response:
-        # Pending approvals are administrator-only information (PRD §6.4/6.5).
-        can_manage_users = user_has_permission(request.user, PermissionCode.USERS_MANAGE)
+        audience = AudienceMember.objects.all()
+        audience_total = audience.count()
+        by_language = audience.order_by().values(
+            "preferred_language__name", "preferred_language__native_name",
+        ).annotate(count=Count("pk")).order_by("-count", "preferred_language__name")
+        by_state = audience.order_by().values("state__name").annotate(
+            count=Count("pk"),
+        ).order_by("-count", "state__name")[:5]
 
-        # 1. Audience Metrics
-        aud_total = 0
-        aud_active = 0
-        aud_eligible = 0
-        languages_covered = 0
-        audience_by_language = []
-        audience_by_state = []
-        try:
-            from apps.audience.models import AudienceMember
-
-            aud_total = AudienceMember.objects.count()
-            aud_active = AudienceMember.objects.filter(is_active=True).count()
-            aud_eligible = AudienceMember.objects.filter(is_active=True, opt_out=False).count()
-            languages_covered = (
-                AudienceMember.objects.filter(is_active=True, preferred_language__isnull=False)
-                .values("preferred_language")
-                .distinct()
-                .count()
-            )
-
-            if aud_total > 0:
-                lang_qs = (
-                    AudienceMember.objects.filter(preferred_language__isnull=False)
-                    .values("preferred_language__name", "preferred_language__native_name")
-                    .annotate(count=Count("id"))
-                    .order_by("-count")[:5]
-                )
-                audience_by_language = [
-                    {
-                        "language": item["preferred_language__name"],
-                        "nativeName": item["preferred_language__native_name"],
-                        "percentage": round((item["count"] / aud_total) * 100, 1),
-                    }
-                    for item in lang_qs
-                ]
-
-                state_qs = (
-                    AudienceMember.objects.filter(state__isnull=False)
-                    .values("state__name")
-                    .annotate(count=Count("id"))
-                    .order_by("-count")[:5]
-                )
-                audience_by_state = [
-                    {
-                        "state": item["state__name"],
-                        "count": item["count"],
-                        "displayCount": str(item["count"]),
-                        "percentage": round((item["count"] / aud_total) * 100, 1),
-                    }
-                    for item in state_qs
-                ]
-        except Exception:
-            pass
-
-        # 2. Campaign Metrics
-        camp_total = 0
-        camp_by_status = {
-            "DRAFT": 0,
-            "PENDING_APPROVAL": 0,
-            "APPROVED": 0,
-            "CANCELLED": 0,
+        campaign_counts = dict(Campaign.objects.order_by().values_list("status").annotate(count=Count("pk")))
+        status_labels = {
+            CampaignStatus.APPROVED: "Approved",
+            CampaignStatus.PENDING_APPROVAL: "In Review",
+            CampaignStatus.DRAFT: "Draft",
+            CampaignStatus.CANCELLED: "Cancelled",
+            CampaignStatus.SCHEDULED: "Scheduled",
+            CampaignStatus.ACTIVE: "Active",
+            CampaignStatus.COMPLETED: "Completed",
         }
-        recent_campaigns = []
-        try:
-            from apps.campaigns.models import Campaign
-
-            camp_total = Campaign.objects.count()
-            counts = dict(Campaign.objects.values_list("status").annotate(c=Count("id")))
-            for k in camp_by_status:
-                camp_by_status[k] = counts.get(k, 0)
-
-            status_map = {
-                "APPROVED": "Approved",
-                "PENDING_APPROVAL": "In Review",
-                "DRAFT": "Draft",
-                "CANCELLED": "Pending",
+        recent_campaigns = [
+            {
+                "id": str(campaign.pk),
+                "name": campaign.title,
+                "department": campaign.get_category_display(),
+                "targetAudience": campaign.segment.name if campaign.segment else "No segment",
+                "status": status_labels[campaign.status],
+                "updatedAt": timezone.localtime(campaign.updated_at).strftime("%b %d, %Y"),
             }
-            for c in Campaign.objects.select_related("segment").order_by("-updated_at")[:5]:
-                recent_campaigns.append({
-                    "id": str(c.id),
-                    "name": c.title,
-                    "department": c.category or "General",
-                    "targetAudience": c.segment.name if c.segment else "All Audience",
-                    "status": status_map.get(c.status, "Draft"),
-                    "updatedAt": c.updated_at.strftime("%b %d, %Y") if c.updated_at else "",
-                })
-        except Exception:
-            pass
-
-        # 3. Template Metrics
-        tmpl_total = 0
-        tmpl_active = 0
-        try:
-            from apps.templates.models import MessageTemplate
-
-            tmpl_total = MessageTemplate.objects.count()
-            tmpl_active = MessageTemplate.objects.filter(is_active=True).count()
-        except Exception:
-            pass
-
+            for campaign in Campaign.objects.select_related("segment").order_by("-updated_at", "-pk")[:5]
+        ]
         payload = {
             "audience": {
-                "total": aud_total,
-                "active": aud_active,
-                "eligible": aud_eligible,
+                "total": audience_total,
+                "active": audience.filter(is_active=True).count(),
+                "eligible": audience.eligible().count(),
             },
             "campaigns": {
-                "total": camp_total,
-                "by_status": camp_by_status,
+                "total": sum(campaign_counts.values()),
+                "by_status": {status: campaign_counts.get(status, 0) for status in CampaignStatus.values},
             },
             "templates": {
-                "total": tmpl_total,
-                "active": tmpl_active,
+                "total": MessageTemplate.objects.count(),
+                "active": MessageTemplate.objects.filter(is_active=True).count(),
             },
-            "languages_covered": languages_covered,
-            "audience_by_language": audience_by_language,
-            "audience_by_state": audience_by_state,
-            "audience_growth": [],
+            "languages_covered": audience.filter(is_active=True).values("preferred_language_id").distinct().count(),
+            "audience_by_language": [
+                {
+                    "language": row["preferred_language__name"],
+                    "nativeName": row["preferred_language__native_name"],
+                    "count": row["count"],
+                    "percentage": audience_percentage(row["count"], audience_total),
+                }
+                for row in by_language
+            ],
+            "audience_by_state": [
+                {
+                    "state": row["state__name"],
+                    "count": row["count"],
+                    "displayCount": str(row["count"]),
+                    "percentage": audience_percentage(row["count"], audience_total),
+                }
+                for row in by_state
+            ],
+            "audience_growth": audience_growth(audience),
             "recent_campaigns": recent_campaigns,
         }
 
-        # 4. User Approvals (admin-only)
-        if can_manage_users:
-            awaiting_approval = []
-            try:
-                from apps.accounts.models import User
-
-                for u in User.objects.filter(status="PENDING_APPROVAL").order_by("-created_at")[:5]:
-                    name = u.full_name or u.email
-                    initials = "".join([part[0].upper() for part in name.split()[:2]]) or "U"
-                    awaiting_approval.append({
-                        "id": str(u.id),
-                        "name": name,
-                        "department": u.role,
-                        "appliedTime": u.created_at.strftime("%b %d, %Y") if u.created_at else "",
-                        "initials": initials,
-                    })
-            except Exception:
-                pass
-            payload["awaiting_approval"] = awaiting_approval
+        if user_has_permission(request.user, PermissionCode.USERS_MANAGE):
+            pending = User.objects.filter(status=UserStatus.PENDING).order_by("-created_at", "-pk")
+            payload["pending_user_approval_count"] = pending.count()
+            payload["awaiting_approval"] = [
+                {
+                    "id": str(user.pk),
+                    "name": user.full_name or user.email,
+                    "department": user.get_role_display(),
+                    "appliedTime": timezone.localtime(user.created_at).strftime("%b %d, %Y"),
+                    "initials": "".join(part[0].upper() for part in (user.full_name or user.email).split()[:2]),
+                }
+                for user in pending[:5]
+            ]
 
         return Response(payload, status=status.HTTP_200_OK)
 
 
+def audience_percentage(count, total):
+    return round(count * 100 / total, 1) if total else 0
+
+
+def audience_growth(audience):
+    month = timezone.localdate().replace(day=1)
+    months = [month]
+    for _ in range(5):
+        month = (month - timedelta(days=1)).replace(day=1)
+        months.append(month)
+
+    counts = {
+        row["month"].date(): row["count"]
+        for row in audience.filter(created_at__date__gte=months[-1]).order_by().annotate(
+            month=TruncMonth("created_at"),
+        ).values("month").annotate(count=Count("pk"))
+    }
+    cumulative = audience.filter(created_at__date__lt=months[-1]).count()
+    growth = []
+    for month in reversed(months):
+        cumulative += counts.get(month, 0)
+        growth.append({"month": month.strftime("%Y-%m"), "count": cumulative, "displayValue": str(cumulative)})
+    return growth

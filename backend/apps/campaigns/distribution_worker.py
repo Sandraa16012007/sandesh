@@ -193,7 +193,8 @@ def perform_attempt(attempt_id):
     member = AudienceMember.objects.select_for_update(of=("self",)).with_related().filter(pk=message.recipient_id).first()
     provider = provider_readiness(message.channel)
     choice = choose_delivery(member, message.channel, run.schedule.approved_copy, run.schedule.campaign_title,
-                             schedule_render_values(run.schedule), provider, link_url="")
+                             schedule_render_values(run.schedule), provider, link_url="",
+                             fallback_to_english=run.schedule.fallback_to_english)
     save_choice(message, choice)
     reason = choice.reason or ("PROVIDER_CHANGED" if attempt.provider != provider["provider"] else "")
     if reason:
@@ -279,7 +280,8 @@ def retry_message(campaign_id, run_id, message_id, request):
         raise Conflict("Only confirmed transient failures in a valid run can be retried.", code="retry_ineligible")
     member = AudienceMember.objects.with_related().filter(pk=message.recipient_id).first()
     choice = choose_delivery(member, message.channel, run.schedule.approved_copy, run.schedule.campaign_title,
-                             schedule_render_values(run.schedule), provider_readiness(message.channel))
+                             schedule_render_values(run.schedule), provider_readiness(message.channel),
+                             fallback_to_english=run.schedule.fallback_to_english)
     if choice.reason:
         raise Conflict("Delivery is no longer eligible.", code=choice.reason)
     message.status = DeliveryStatus.RETRYING

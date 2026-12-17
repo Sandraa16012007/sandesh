@@ -8,20 +8,18 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from apps.campaigns.models import Campaign, CampaignCategory, CampaignStatus, CampaignTemplate
+from apps.campaigns.approval import approval_summary
+from apps.campaigns.models import CampaignCategory, CampaignStatus
 from apps.campaigns.services import (
     approve_campaign,
     create_campaign,
     link_template,
     revert_campaign,
-    set_default_template,
     submit_for_approval,
-    unlink_template,
 )
 from apps.segments.models import Segment
 from apps.templates.models import ChannelHint, MessageTemplate, TemplateCategory
 from apps.templates.services import (
-    VALID_PLACEHOLDERS,
     build_preview_values,
     extract_placeholders,
     render_template,
@@ -269,13 +267,18 @@ class TestCampaignTemplateIntegration:
     def test_approval_creates_immutable_snapshot_and_revert_clears(self, campaign, sample_template, admin_user):
         link_template(campaign, template_id=sample_template.pk, actor=admin_user)
         campaign = submit_for_approval(campaign, actor=admin_user)
+        original = sample_template.content
+        reviewed = approval_summary(campaign)["copies"][0]["body"]
         campaign = approve_campaign(campaign, actor=admin_user)
 
         assert campaign.status == CampaignStatus.APPROVED
         ct = campaign.linked_templates.get(template_id=sample_template.pk)
         assert ct.snapshot_at is not None
         assert ct.subject_snapshot == sample_template.subject
-        assert ct.content_snapshot == sample_template.content
+        assert ct.content_snapshot == reviewed
+        assert "{{department}}" not in ct.content_snapshot
+        sample_template.refresh_from_db()
+        assert sample_template.content == original
 
         # Modifying original template does not alter approved snapshot
         sample_template.content = "Changed content that should not leak to approved campaign."

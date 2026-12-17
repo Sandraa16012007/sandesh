@@ -11,15 +11,17 @@ This document outlines intentional architectural boundaries, environment constra
 - **Publishing**: Reviewed copies become draft campaign templates. Email, SMS and WhatsApp variants can be used as templates alongside primary copy. Campaign approval freezes its snapshots. External delivery and provider webhooks are Milestone 3 work.
 - **Verification**: The demonstration uses disposable fixtures and mock generation and translation. Live Gemini credentials and production delivery are outside the automated run. See the [Milestone 2 test report](ai-studio.md#verification-report).
 
-### Engagement Scoring & Analytics (Milestone 3)
-- Real-time click-tracking, message open telemetry, and calculated recipient engagement scores (0–100) are reserved for Milestone 3. In Milestone 1, engagement filters in the segment builder are displayed in an inactive/illustrative state with explicit notices.
+### Delivery and engagement
+
+- Mailpit provides local email receipt evidence. Brevo supports allowlisted live email with a shared daily cap. Scheduled SMS, WhatsApp and Push use mock providers. Gmail and TextBee are available through the smoke command.
+- Tracked engagement uses expiring links and stored recipient responses. Mailpit and simulators do not report email opens. Brevo open and proxy-open counts depend on available provider evidence. See the [Milestone 3 guide](milestone-3-phase-1a.md).
 
 ---
 
 ## 2. Master Data Completeness
 
 - **Languages**: The 13 Indian official languages (`hi`, `en`, `bn`, `te`, `mr`, `ta`, `gu`, `ur`, `kn`, `or`, `ml`, `pa`, `as`) are fully seeded.
-- **States & Districts**: The top 5 states (Maharashtra, Karnataka, Uttar Pradesh, Tamil Nadu, Gujarat) and their prominent districts are seeded in Milestone 1. Remaining districts can be populated via the `populate_masters` management command.
+- **States and districts**: Run `python manage.py seed_masters` for the bundled master data and `python manage.py seed_districts --file <csv>` to import a district CSV with `state_code,name,lgd_code` columns.
 
 ---
 

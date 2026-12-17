@@ -1,9 +1,10 @@
 "use client";
 
 import React from "react";
-import { mockAudienceStates } from "@/lib/mock-data";
+import type { AudienceStateData } from "@/types/dashboard";
 
 export interface AudienceStateChartProps {
+  states: AudienceStateData[];
   className?: string;
 }
 
@@ -16,6 +17,7 @@ const stateBarColors = [
 ];
 
 export const AudienceStateChart: React.FC<AudienceStateChartProps> = ({
+  states,
   className = "",
 }) => {
   return (
@@ -28,18 +30,16 @@ export const AudienceStateChart: React.FC<AudienceStateChartProps> = ({
           <h3 className="text-base font-semibold text-[#0F1222] tracking-tight">
             Audience Distribution by State
           </h3>
-          <span className="inline-flex items-center font-medium text-teal-700 bg-teal-50 border border-teal-200/80 px-2.5 py-0.5 rounded-full text-xs">
-            Top 5 Regions
-          </span>
         </div>
         <p className="text-xs text-[#5B607A] mt-1">
-          Regional demographic volume across active mission states
+          Up to five states with the most audience records
         </p>
       </div>
 
       {/* Progress Bars List */}
       <div className="space-y-4 my-auto pt-2">
-        {mockAudienceStates.map((item, idx) => {
+        {!states.length && <p className="text-sm text-[#5B607A]">No audience records yet.</p>}
+        {states.map((item, idx) => {
           const color = stateBarColors[idx % stateBarColors.length];
           return (
             <div key={item.state} className="group">
@@ -49,7 +49,7 @@ export const AudienceStateChart: React.FC<AudienceStateChartProps> = ({
                 </span>
                 <div className="flex items-center gap-1.5">
                   <span className="font-semibold text-[#0F1222]">
-                    {item.displayCount}
+                    {item.count.toLocaleString()}
                   </span>
                   <span className="text-[#5B607A] text-[11px]">
                     ({item.percentage}%)

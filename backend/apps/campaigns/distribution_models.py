@@ -44,6 +44,7 @@ class CampaignSchedule(models.Model):
     approved_copy = models.JSONField()
     render_values = models.JSONField(null=True, blank=True)
     channels = models.JSONField()
+    fallback_to_english = models.BooleanField(default=False)
     cadence = models.CharField(max_length=8)
 
     class Meta:

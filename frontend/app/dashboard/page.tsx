@@ -5,7 +5,6 @@ import Link from "next/link";
 import { AppShell } from "@/components/layout/app-shell";
 import { AuthGate } from "@/components/auth/AuthGate";
 import { Can } from "@/components/auth";
-import { InfoIcon } from "@/components/icons";
 import { UsersIcon, PlusIcon } from "@/components/icons";
 import { useAppSelector } from "@/lib/store";
 import { usePermission } from "@/hooks/usePermission";
@@ -19,10 +18,11 @@ import {
   PendingApprovalsCard,
 } from "@/features/dashboard/components";
 import { useDashboardSummary } from "@/features/dashboard/hooks/useDashboardSummary";
+import { EngagementOverviewCard } from "@/features/dashboard/components/engagement-overview-card";
 
 export default function DashboardPage() {
   return (
-    <AuthGate>
+    <AuthGate permission="dashboard.view">
       <DashboardContent />
     </AuthGate>
   );
@@ -37,8 +37,7 @@ function DashboardContent() {
   const user = useAppSelector((state) => state.auth.user);
   const canManageUsers = usePermission("users.manage");
   const firstName = user?.full_name?.split(" ")[0] || "there";
-  const { data: summary, error, isLoading, refetch } =
-    useDashboardSummary();
+  const { data: summary, error, isLoading } = useDashboardSummary();
 
   return (
     <AppShell title="Dashboard" breadcrumb="Overview">
@@ -69,7 +68,7 @@ function DashboardContent() {
               {/* + Create Campaign Button — requires campaigns.create */}
               <Can permission="campaigns.create">
                 <Link
-                  href="/campaigns/create"
+                  href="/campaigns/new"
                   className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#6D4FD3] hover:bg-[#5B3FBD] text-white text-sm font-semibold transition-all duration-150 shadow-2xs active:scale-95"
                 >
                   <PlusIcon size={18} strokeWidth={2.5} />
@@ -80,9 +79,10 @@ function DashboardContent() {
           </div>
 
           {/* 1. KPI Cards Row — live API metrics */}
-          {!isLoading && !error ? (
+          {summary && !error && (
             <KPICards summary={summary} />
-          ) : (
+          )}
+          {isLoading && (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {[1, 2, 3, 4].map((i) => (
                 <div
@@ -99,46 +99,35 @@ function DashboardContent() {
             </div>
           )}
 
-          {/* 2. 2x2 Visual Cards Grid (illustrative placeholders) */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Row 1 */}
-            <AudienceGrowthChart />
-            <AudienceLanguageChart />
-
-            {/* Row 2 */}
-            <AudienceStateChart />
-            <CampaignOverviewChart />
-          </div>
+          {summary && !error && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <AudienceGrowthChart growth={summary.audience_growth} />
+              <AudienceLanguageChart languages={summary.audience_by_language} />
+              <AudienceStateChart states={summary.audience_by_state} />
+              <CampaignOverviewChart campaigns={summary.campaigns} />
+            </div>
+          )}
+          <Can permission="campaigns.view"><EngagementOverviewCard /></Can>
 
           {/* 3. Bottom Section: Recent Campaigns (live) + Pending Approvals (admin only) */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {summary && !error && <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div
               className={`${
                 canManageUsers ? "lg:col-span-8" : "lg:col-span-12"
               } flex flex-col`}
             >
-              {!isLoading && !error ? (
-                <RecentCampaignsTable
-                  className="h-full"
-                  campaigns={summary?.recent_campaigns ?? []}
-                />
-              ) : (
-                <div className="h-full rounded-2xl border border-[#E3E1F1] bg-white animate-pulse" />
-              )}
+              <RecentCampaignsTable className="h-full" campaigns={summary.recent_campaigns} />
             </div>
             {canManageUsers && (
               <div className="lg:col-span-4 flex flex-col">
-                {!isLoading && !error ? (
-                  <PendingApprovalsCard
-                    className="h-full"
-                    approvals={summary?.awaiting_approval ?? []}
-                  />
-                ) : (
-                  <div className="h-full rounded-2xl border border-[#E3E1F1] bg-white animate-pulse" />
-                )}
+                <PendingApprovalsCard
+                  className="h-full"
+                  approvals={summary.awaiting_approval}
+                  total={summary.pending_user_approval_count}
+                />
               </div>
             )}
-          </div>
+          </div>}
 
         </div>
     </AppShell>

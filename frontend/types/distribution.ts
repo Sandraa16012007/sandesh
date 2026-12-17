@@ -15,6 +15,7 @@ export interface ProviderReadiness {
   reason_code: string;
   live_daily_cap: number | null;
   allowlist_configured: boolean | null;
+  engagement_link_enabled?: boolean;
 }
 
 export type Readiness = Record<DistributionChannel, ProviderReadiness>;
@@ -36,6 +37,7 @@ export interface ReachEstimate {
   estimated_at: string;
   channels: Partial<Record<DistributionChannel, ChannelReach>>;
   missing_languages?: Record<string, number>;
+  missing_english_channels?: DistributionChannel[];
 }
 
 export interface SchedulePayload {
@@ -43,6 +45,7 @@ export interface SchedulePayload {
   scheduled_at?: string;
   cadence?: Cadence;
   occurrence_count?: number;
+  fallback_to_english?: boolean;
 }
 
 export interface DistributionRun {

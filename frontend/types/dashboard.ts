@@ -1,14 +1,3 @@
-export interface KPICardData {
-  id: string;
-  title: string;
-  value: string;
-  subtext: string;
-  change?: string;
-  changeType?: "positive" | "negative" | "neutral";
-  badgeText?: string;
-  iconName?: string;
-}
-
 export interface AudienceGrowthData {
   month: string;
   count: number;
@@ -19,7 +8,7 @@ export interface AudienceLanguageData {
   language: string;
   nativeName: string;
   percentage: number;
-  color?: string;
+  count: number;
 }
 
 export interface AudienceStateData {
@@ -29,16 +18,7 @@ export interface AudienceStateData {
   percentage: number;
 }
 
-export interface CampaignOverviewData {
-  approved: number;
-  inReview: number;
-  draft: number;
-  totalPlanned: number;
-  activeChannels: string[];
-  deliveryTarget: number;
-}
-
-export type CampaignStatus = "Approved" | "Pending" | "In Review" | "Draft";
+export type CampaignStatus = "Approved" | "Cancelled" | "In Review" | "Draft" | "Scheduled" | "Active" | "Completed";
 
 export interface RecentCampaign {
   id: string;
@@ -57,8 +37,6 @@ export interface PendingApproval {
   initials: string;
 }
 
-export type SystemStatusType = "Online" | "Connected" | "Healthy" | "Degraded" | "Offline";
-
 /**
  * Shape of GET /api/v1/dashboard/summary (backend contract, snake_case).
  * Values are real counts from the API — zero/empty in Milestone 1 until
@@ -69,6 +47,9 @@ export interface DashboardSummaryByStatus {
   PENDING_APPROVAL: number;
   APPROVED: number;
   CANCELLED: number;
+  SCHEDULED?: number;
+  ACTIVE?: number;
+  COMPLETED?: number;
 }
 
 export interface DashboardSummaryResponse {
@@ -95,34 +76,10 @@ export interface DashboardSummaryResponse {
    * to users without the users.manage permission.
    */
   awaiting_approval?: PendingApproval[];
+  pending_user_approval_count?: number;
 }
 
-export interface SystemStatus {
-  service: string;
-  status: SystemStatusType;
-  variant: "success" | "warning" | "error" | "teal";
-}
-
-export interface CurrentUser {
-  name: string;
-  initials: string;
-  role: string;
-  department?: string;
-  avatarUrl?: string;
-}
-
-export interface DashboardSummary {
-  currentUser: CurrentUser;
-  kpis: KPICardData[];
-  growth: AudienceGrowthData[];
-  languages: AudienceLanguageData[];
-  states: AudienceStateData[];
-  campaignOverview: CampaignOverviewData;
-  recentCampaigns: RecentCampaign[];
-  /**
-   * Pending approvals (administrator-only). Only present in API responses for
-   * users with the users.manage permission; absent for other roles.
-   */
-  pendingApprovals?: PendingApproval[];
-  systemStatuses: SystemStatus[];
+export interface DashboardEngagementTotals {
+  confirmed_reach: number;
+  engagement: { visit: number; feedback: number; participate: number };
 }

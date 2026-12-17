@@ -8,7 +8,7 @@ from django.utils import timezone
 
 from apps.segments.services import segment_members_queryset
 
-from .approval import field_problems, usable_frozen_links
+from .approval import field_problems, supports_channel, usable_frozen_links
 
 from .engagement_links import TOKEN_LENGTH, tracking_url
 from .models import CampaignStatus
@@ -18,6 +18,7 @@ from .smoke_delivery import SmokeError, configured_provider, destination_for, li
 from .template_variants import frozen_copies
 
 CHANNELS = {"EMAIL": {"mailpit", "brevo"}, "SMS": {"mock"}, "WHATSAPP": {"mock"}, "PUSH": {"mock"}}
+LANGUAGE_GAPS = {"MISSING_APPROVED_TRANSLATION", "NO_COMPATIBLE_APPROVED_COPY"}
 GSM_BASIC = frozenset(
     "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?"
     "¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà"
@@ -133,14 +134,26 @@ def delivery_destination(member, channel, provider):
     return DeliveryChoice(preferred=preferred, destination=destination)
 
 
-def delivery_content(member, channel, variants, title, organization):
+def compatible_copy(variants, channel, language):
+    return next((copy for hint in (channel, "ANY") for copy in variants
+                 if copy["language"] == language and copy["channel"] == hint
+                 and supports_channel(hint, copy["subject"], channel)), None)
+
+
+def missing_english_channels(variants, channels):
+    return [channel for channel in channels if compatible_copy(variants, channel, "en") is None]
+
+
+def delivery_content(member, channel, variants, title, organization, *, fallback_to_english=False):
     preferred = member.preferred_language_id
-    language_copy = [item for item in variants if item["language"] == preferred]
-    if not language_copy:
-        return DeliveryChoice(reason="MISSING_APPROVED_TRANSLATION", preferred=preferred)
-    copy = next((item for hint in (channel, "ANY") for item in language_copy if item["channel"] == hint), None)
+    copy = compatible_copy(variants, channel, preferred)
+    selection = "PREFERRED"
+    if copy is None and fallback_to_english and preferred != "en":
+        copy = compatible_copy(variants, channel, "en")
+        selection = "DEFAULT"
     if not copy:
-        return DeliveryChoice(reason="NO_COMPATIBLE_APPROVED_COPY", preferred=preferred)
+        reason = "NO_COMPATIBLE_APPROVED_COPY" if any(item["language"] == preferred for item in variants) else "MISSING_APPROVED_TRANSLATION"
+        return DeliveryChoice(reason=reason, preferred=preferred)
     subject, body, placeholders = render_copy(
         copy["subject"] if channel in {"EMAIL", "PUSH"} else "", copy["body"], title, organization, member,
     )
@@ -152,14 +165,14 @@ def delivery_content(member, channel, variants, title, organization):
         return DeliveryChoice(reason="INVALID_EMAIL_SUBJECT", preferred=preferred)
     if not body.strip():
         return DeliveryChoice(reason="BLANK_MESSAGE_BODY", preferred=preferred)
-    return DeliveryChoice(preferred=preferred, variant=copy, subject=subject, body=body, selection="PREFERRED")
+    return DeliveryChoice(preferred=preferred, variant=copy, subject=subject, body=body, selection=selection)
 
 
-def choose_delivery(member, channel, variants, title, organization, provider, *, link_url=None):
+def choose_delivery(member, channel, variants, title, organization, provider, *, link_url=None, fallback_to_english=False):
     eligibility = delivery_destination(member, channel, provider)
     if eligibility.reason:
         return eligibility
-    content = delivery_content(member, channel, variants, title, organization)
+    content = delivery_content(member, channel, variants, title, organization, fallback_to_english=fallback_to_english)
     if content.reason:
         return content
     if link_url is None:
@@ -167,7 +180,7 @@ def choose_delivery(member, channel, variants, title, organization, provider, *,
     return replace(content, destination=eligibility.destination).with_tracking(channel, link_url)
 
 
-def reach_estimate(campaign, channels):
+def reach_estimate(campaign, channels, fallback_to_english=False):
     variants = approval_copy(campaign)
     organization = campaign.render_values_snapshot
     if organization is None:
@@ -185,12 +198,15 @@ def reach_estimate(campaign, channels):
         missing_language = False
         for channel, counts in per_channel.items():
             choice = choose_delivery(member, channel, variants, campaign.title, organization, providers[channel])
+            if choice.reason in LANGUAGE_GAPS:
+                counts["missing_languages"][choice.preferred] += 1
+                missing_language = True
+                if fallback_to_english:
+                    choice = choose_delivery(member, channel, variants, campaign.title, organization, providers[channel],
+                                             fallback_to_english=True)
             if choice.reason:
                 counts["excluded_by_reason"][choice.reason] += 1
                 counts["missing_placeholders"].update(choice.missing_placeholders)
-                if choice.reason in {"MISSING_APPROVED_TRANSLATION", "NO_COMPATIBLE_APPROVED_COPY"}:
-                    counts["missing_languages"][choice.preferred] += 1
-                    missing_language = True
                 continue
             reachable = True
             counts["reachable_count"] += 1
@@ -202,4 +218,5 @@ def reach_estimate(campaign, channels):
             missing_languages[member.preferred_language_id] += 1
     return {"campaign_id": campaign.pk, "segment_id": campaign.segment_id, "approval_revision": campaign.approved_at,
             "estimated_at": timezone.now(), "eligible_segment_count": eligible_count,
-            "unique_reachable_count": unique_reachable, "channels": per_channel, "missing_languages": missing_languages}
+            "unique_reachable_count": unique_reachable, "channels": per_channel, "missing_languages": missing_languages,
+            "missing_english_channels": missing_english_channels(variants, channels)}

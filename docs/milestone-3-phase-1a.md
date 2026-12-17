@@ -2,6 +2,43 @@
 
 Phase 1A verifies campaign approval. Phase 1B adds the protected provider smoke command. Phases 2A–2B add distribution, scheduling, delivery, and integration controls. Phases 3A–3B add delivery evidence, tracked links, public response pages, and campaign engagement reporting. Phase 4A makes campaign approval the send authorization and adds analytics endpoints. The isolated demo uses Mailpit and mock SMS, WhatsApp, and Push.
 
+## Repeatable Phase 4 verification
+
+Run these from the repository root. The runner starts a disposable Compose project with synthetic recipients and uses loopback ports. Omit `--reuse-images` to build the images first.
+
+```powershell
+python scripts/studio_demo.py --milestone-3 --reuse-images
+python scripts/studio_demo.py --phase-4-check --reuse-images
+```
+
+The first command exercises audience selection, approval permissions, and English and Hindi snapshots. The second verifies single approval, Mailpit receipt bodies, six simulated sends, four skips for missing Tamil copy, email link visit deduplication, recipient feedback, and database-backed dashboard totals. Its tracked visit rate and response rate are both one of two eligible delivered messages. The `--phase-4a` command remains available for the interactive walkthrough.
+
+To test the response page from the regular local stack, start the frontend on port 3000 and set `CAMPAIGN_ENGAGEMENT_ENABLED=true` and `CAMPAIGN_PUBLIC_BASE_URL=http://localhost:3000` in `.env`. Recreate the `backend`, `worker` and `translation-worker` services with `docker compose up -d --force-recreate backend worker translation-worker`. Open a new campaign message in Mailpit and follow its response link. The link expires after seven days. Use the deployed frontend HTTPS origin for recipients outside the local machine. A configured `CAMPAIGN_ENGAGEMENT_DESTINATION` adds an optional onward link from the response page.
+
+The dashboard shows confirmed recipients, tracked visits, feedback responses and confirmed participation for runs scheduled over the last 30 UTC calendar days. Campaign detail provides scoped engagement and feedback results. Mailpit verifies local delivery and responses. Brevo delivery and provider opens depend on the live configuration and provider evidence.
+
+### Test tracking and English fallback in Mailpit
+
+1. In `.env`, use `CAMPAIGN_EMAIL_PROVIDER=mailpit`, `CAMPAIGN_ENGAGEMENT_ENABLED=true` and `CAMPAIGN_PUBLIC_BASE_URL=http://localhost:3000`. The local default sender is `campaigns@sandesh.com`, configurable through `CAMPAIGN_MAILPIT_SENDER_EMAIL`. For live Brevo, configure a verified `CAMPAIGN_BREVO_SENDER_EMAIL` and a reachable HTTPS frontend URL.
+2. Run `docker compose up -d --force-recreate backend worker translation-worker` from the repository root. This reloads settings and applies the schedule migration. In `frontend`, run `npm run dev -- --port 3000` so Mailpit links can open the frontend.
+3. Approve a campaign with English email copy and a target segment that includes a consenting recipient whose preferred language has no approved email copy. Open **Distribution**, select Email, and check the language counts under **Recipients without compatible approved copy**.
+4. Send once with **Send in English anyway** off and check the skipped row in **Delivery**. Send again with it on. Check the recipient’s row for **English fallback** and the other rows for their approved preferred languages. English copy must be approved for each selected channel before the option can be used.
+5. In Mailpit at `http://localhost:8025`, open a newly delivered campaign email from `campaigns@sandesh.com`. Follow its response link, submit a rating or comment, then open the campaign’s **Engagement** tab and refresh the selected run. The visit and feedback response appear there. Provider test sends use fixed diagnostic copy. Use a new campaign run to test tracking.
+
+Run `python scripts/studio_demo.py --phase-4-check --reuse-images` to verify the same behaviour with synthetic recipients in an isolated Mailpit inbox.
+
+### Cleanup branch verification
+
+| Suite | Before | After |
+| --- | --- | --- |
+| Django with Mailpit smoke enabled | 514 passed, 1 failed | 515 passed |
+| FastAPI with CI mock providers and `AI_SENTIMENT_USE_MODEL=false` | 93 passed, 5 failed | 98 passed |
+| Vitest | 113 passed in 21 files | 113 passed in 20 files |
+
+The baseline Django failure expected `{{department}}` in the approved snapshot. The updated assertion checks the reviewed copy and still checks snapshot immutability and revert. The five FastAPI cases now select their mocked sentiment model explicitly. The Django analytics cases moved into the engagement suite and the frontend session helper cases moved into the AuthBootstrap suite. Shared setup was consolidated and all test cases were retained.
+
+Both isolated demos passed. The Phase 4 run produced two Mailpit receipts, six simulated sends and four missing-language skips. The Mailpit response link recorded one unique visit and one feedback response across two eligible messages. The migration check found no changes. The Next.js production build and TypeScript checks passed. Frontend lint reported 21 existing warnings and zero errors. A dashboard test timed out while Vitest and the build ran together. The complete rerun passed with `npm test -- --maxWorkers=2` from `frontend`.
+
 ## Local setup and regression commands
 
 From a clean checkout, use PowerShell at the repository root, Docker Desktop with Linux containers, Docker Compose with `run --env-from-file` support, Node.js (the verification used Node 26), and Python 3 for the isolated demo runner. Start Docker Desktop before running the commands. Keep existing `.env` files and volumes if reusing a workspace. The backend entrypoint runs migrations at startup.
@@ -52,7 +89,7 @@ docker compose exec -T -e RUN_MAILPIT_SMOKE_TEST=1 backend python -m pytest -p n
 
 Expect `result=dry_run`, `result=accepted` and `result=simulated`, respectively. In the Mailpit inbox at `http://localhost:8025`, open **SANDESH campaign delivery smoke test**. The opt-in Mailpit test sends to a unique synthetic address and reads the received subject and body through Mailpit. The live-provider tests stub outbound requests and cap storage. With `RUN_MAILPIT_SMOKE_TEST` unset, the Mailpit receipt test is skipped.
 
-Use exact comma-separated destinations you control in the live allowlists. Enter SMS numbers in E.164 form. The command rejects multiple recipients and the Phase 1A fixture destinations even if they appear in a live allowlist. `CAMPAIGN_EMAIL_LIVE_DAILY_CAP` and `CAMPAIGN_SMS_LIVE_DAILY_CAP` each accept `0` (disabled) or `1` (one provider attempt per UTC day in this Redis instance). Email shares its cap across the smoke command, administrator probe, and dispatch. Provider errors and timeouts consume the reserved attempt. Check the provider dashboard for an uncertain result before trying another day. Keep `EMAIL_*` and `DEFAULT_FROM_EMAIL` for account mail. `CAMPAIGN_PUBLIC_BASE_URL` remains reserved for a later phase.
+Use exact comma-separated destinations you control in the live allowlists. Enter SMS numbers in E.164 form. The command rejects multiple recipients and the Phase 1A fixture destinations even if they appear in a live allowlist. `CAMPAIGN_EMAIL_LIVE_DAILY_CAP` and `CAMPAIGN_SMS_LIVE_DAILY_CAP` each accept `0` (disabled) or `1` (one provider attempt per UTC day in this Redis instance). Email shares its cap across the smoke command, administrator probe, and dispatch. Provider errors and timeouts consume the reserved attempt. Check the provider dashboard for an uncertain result before trying another day. Keep `EMAIL_*` and `DEFAULT_FROM_EMAIL` for account mail.
 
 ### Brevo HTTPS to your own inbox
 
@@ -179,14 +216,14 @@ All routes are relative to `/api/v1/campaigns/{id}` and use bearer authenticatio
 
 | Method and path | Request and response |
 | --- | --- |
-| `POST /reach-estimate` | `channels`. Returns eligible and unique reachable counts and per-channel reach, exclusions, fallback, selected languages, and SMS segments. Provider readiness and allowlists affect this estimate. The daily remaining cap and provider availability can change before dispatch. |
-| `POST /schedule` | `Idempotency-Key` plus `channels`, optional `scheduled_at`, `cadence`, and `occurrence_count`. Omit `scheduled_at` for Send now with `ONCE`. `DAILY` and `WEEKLY` require a future start and 2–12 occurrences. Returns `201` with the schedule and runs, `200` for a replay, or `409` when a key is reused with a different request or the campaign already has open work. |
+| `POST /reach-estimate` | `channels` and optional `fallback_to_english` (default `false`). Returns reach, language gaps, channels lacking approved English copy, exclusions, and fallback counts. Provider availability and daily caps can change before dispatch. |
+| `POST /schedule` | `Idempotency-Key` plus `channels`, optional `scheduled_at`, `cadence`, `occurrence_count`, and `fallback_to_english`. Omit `scheduled_at` for Send now with `ONCE`. `DAILY` and `WEEKLY` require a future start and 2–12 occurrences. Returns `201` with the schedule and runs, `200` for a replay, or `409` when a key is reused with a different request or the campaign already has open work. |
 | `GET /schedules`, `GET /runs`, `GET /runs/{run_id}` | Schedule and occurrence state. Lists are paginated. Run detail includes scheduled time, resolved membership count, totals for the entire run, and whether the schedule has work that can still be cancelled. |
 | `POST /schedules/{schedule_id}/reschedule` | `scheduled_at` for the first remaining pending occurrence. Remaining recurrence slots retain their cadence. Started, completed, and missed occurrences stay historical. |
 | `POST /schedules/{schedule_id}/cancel` | Cancels active/pending occurrences and their unsent rows. In-flight evidence and already submitted messages are retained. Campaign-level cancellation applies the same rule to outstanding distribution. |
 | `GET /runs/{run_id}/deliveries` | Paginated messages with attempt history and `retry_available`. A retry still checks current eligibility on the server. Optional filters are `channel`, `status`, `reason_code`, and `selected_language`. |
 | `POST /runs/{run_id}/deliveries/{message_id}/retry` | Queues one extra attempt after confirmed transient failures exhaust automatic retries, while approval and eligibility still hold. Returns `202` or `409`. |
-| `GET /provider-readiness` | Reports configured modes, readiness, configured live daily caps, and whether a live allowlist is configured. It omits allowlist entries and credentials and makes no provider request. |
+| `GET /provider-readiness` | Reports configured modes, readiness, live daily caps, and availability of engagement links. It omits allowlist entries and credentials and makes no provider request. |
 | `POST /provider-test-send` | Administrator only. `channel`, one `destination`, optional `send` (defaults to false). Uses fixed Phase 1B copy and its allowlist and caps. SMS uses mock. |
 
 Example PowerShell requests against an existing approved campaign. Set `$campaignId` to its ID and `$accessToken` to the `access` value returned by `POST /api/v1/auth/login`. This sample submits one local Send now run. Keep the regular stack on `CAMPAIGN_EMAIL_PROVIDER=mailpit` and `CAMPAIGN_SMS_PROVIDER=mock` when using the synthetic demo contacts.
@@ -221,7 +258,7 @@ For a future weekly series send the following JSON to `/schedule` with a fresh i
 
 ### Phase 2B browser walkthrough
 
-Current runs use strict language selection. The Phase 2B verification log below records the earlier fallback behavior.
+Preferred-language delivery is the default. **Send in English anyway** opts a schedule into approved English fallback for eligible recipients without compatible copy.
 
 From a clean checkout with Docker Desktop running, open a PowerShell window at the repository root. This command seeds the approved synthetic campaign in a fresh Compose project and keeps the project running until you press Enter. The terminal prints the campaign path, temporary credentials for each role, project name, and the loopback Mailpit URL. Keep this window open during the walkthrough.
 
@@ -503,7 +540,7 @@ Studio previously required both content approval and translation acceptance befo
 python scripts/studio_demo.py --phase-4a
 ```
 
-Add `--reuse-images` when the regular Compose images are available. In a second terminal at the repository root, run the frontend workflow from Phase 3B above, with `BACKEND_INTERNAL_URL=http://127.0.0.1:18000` and port `3101`. A running Next.js instance in the same checkout holds the dev lock. The normal stack needs migration `0013_campaign_copy_per_channel`.
+Add `--reuse-images` when the regular Compose images are available. In a second terminal at the repository root, run the frontend workflow from Phase 3B above, with `BACKEND_INTERNAL_URL=http://127.0.0.1:18000` and port `3101`. A running Next.js instance in the same checkout holds the dev lock. Apply all campaign migrations, including `0014_multilingual_campaign_delivery`, before using the regular development stack.
 
 ```powershell
 docker compose exec -T backend python manage.py migrate
@@ -563,7 +600,7 @@ All three GET routes require `campaigns.view`, the same permission as the Campai
 
 Each route accepts `start_date`, `end_date`, `channel`, `sent_language`, and `provider_mode`. Date bounds use **UTC days of occurrence scheduled time**. The start is inclusive and end is exclusive. Omitted bounds are open. Engagement for included messages is current as of the report, so a late receipt or action can change an earlier cohort. Provider modes are `mailpit`, `live`, `simulated`, `fixture`, and `unavailable`.
 
-The envelope contains `as_of`, `timezone`, `date_basis`, `filters`, `totals`, and `by_channel`, `by_sent_language`, `by_provider_mode`, `by_campaign`, and `by_run` arrays. Each breakdown row includes its grouping key and the same metrics as `totals`. Sent language uses the saved attempt copy, with the recorded selected language for older attempts. A null language indicates no recorded sent language. Historical fallback is reported separately as `fallback_messages`.
+The envelope contains `as_of`, `timezone`, `date_basis`, `filters`, `totals`, and `by_channel`, `by_sent_language`, `by_provider_mode`, `by_campaign`, and `by_run` arrays. Each breakdown row includes its grouping key and the same metrics as `totals`. Sent language uses the saved attempt copy, with the recorded selected language for older attempts. A null language indicates no recorded sent language. English fallback and earlier default-language sends are counted in `fallback_messages`.
 
 | Metric | Definition |
 | --- | --- |

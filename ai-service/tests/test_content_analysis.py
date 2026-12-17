@@ -22,7 +22,9 @@ def request_copy(language="en", category="HEALTH_AWARENESS", content=None):
 
 
 @pytest.mark.parametrize("language", SAMPLES)
-def test_model_and_independent_tone_in_each_language(client, auth_headers, monkeypatch, language, test_limiter):
+def test_model_and_independent_tone_in_each_language(client, auth_headers, monkeypatch, language, test_limiter,
+                                                   override_settings):
+    override_settings.AI_SENTIMENT_USE_MODEL = True
     model = Mock()
     model.classify.return_value = ("neutral", 0.58, True)
     monkeypatch.setattr("app.sentiment.get_model", lambda: model)
@@ -46,6 +48,7 @@ def test_model_and_independent_tone_in_each_language(client, auth_headers, monke
 
 @pytest.mark.parametrize("language", SAMPLES)
 def test_model_unavailable_uses_deterministic_fallback(client, auth_headers, monkeypatch, override_settings, language):
+    override_settings.AI_SENTIMENT_USE_MODEL = True
     override_settings.AI_TRANSLATION_PROVIDER = "indictrans2"
     monkeypatch.setattr("app.sentiment.get_model", Mock(side_effect=OSError("No cached model")))
     translator = Mock()

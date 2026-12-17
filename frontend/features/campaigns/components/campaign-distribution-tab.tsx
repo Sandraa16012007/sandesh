@@ -34,6 +34,7 @@ function requestIdentity(storageKey: string, payload: SchedulePayload, previous:
 
 export function CampaignDistributionTab({ campaign, onScheduled }: { campaign: Campaign; onScheduled: (runId: number) => void }) {
   const [selected, setSelected] = useState<DistributionChannel[]>(["EMAIL", "SMS"]);
+  const [fallbackToEnglish, setFallbackToEnglish] = useState(false);
   const [timing, setTiming] = useState<"now" | "later">("now");
   const [startsAt, setStartsAt] = useState("");
   const [zone, setZone] = useState<ScheduleZone>("Asia/Kolkata");
@@ -46,15 +47,20 @@ export function CampaignDistributionTab({ campaign, onScheduled }: { campaign: C
   const approved = campaign.approval_summary?.ready ?? (campaign.status === "APPROVED" && campaign.template_snapshot_status === "captured");
   const channels = useMemo(() => DISTRIBUTION_CHANNELS.filter(channel => selected.includes(channel)), [selected]);
   const loadReadiness = useCallback((signal: AbortSignal) => getReadiness(campaign.id, signal), [campaign.id]);
-  const loadEstimate = useCallback((signal: AbortSignal) => estimateReach(campaign.id, channels, signal), [campaign.id, channels]);
+  const loadEstimate = useCallback(
+    (signal: AbortSignal) => estimateReach(campaign.id, channels, signal, fallbackToEnglish),
+    [campaign.id, channels, fallbackToEnglish],
+  );
   const readiness = useDistributionResource(`readiness:${campaign.id}`, loadReadiness);
-  const estimate = useDistributionResource(approved && channels.length ? `${campaign.id}:${channels.join()}` : null, loadEstimate);
+  const estimate = useDistributionResource(approved && channels.length ? `${campaign.id}:${channels.join()}:${fallbackToEnglish}` : null, loadEstimate);
+  const missingLanguages = Object.entries(estimate.data?.missing_languages ?? {});
+  const missingEnglish = estimate.data?.missing_english_channels ?? [];
   const providersReady = channels.every(channel => readiness.data?.[channel]?.ready) && !readiness.error;
   const storageKey = `sandesh-distribution:${campaign.id}:${campaign.approved_at}`;
 
   function reviewSchedule() {
     setScheduleError("");
-    const payload: SchedulePayload = { channels };
+    const payload: SchedulePayload = fallbackToEnglish ? { channels, fallback_to_english: true } : { channels };
     if (timing === "now") {
       setSubmission({ payload, description: `Queue ${channels.map(channel => CHANNEL_LABEL[channel]).join(" and ")} for the next worker tick.` });
       return;
@@ -90,6 +96,7 @@ export function CampaignDistributionTab({ campaign, onScheduled }: { campaign: C
             <label className="inline-flex items-center gap-2 text-sm font-semibold">
               <input type="checkbox" checked={selected.includes(channel)} onChange={event => {
                 const checked = event.target.checked;
+                setFallbackToEnglish(false);
                 setSelected(current => checked ? [...current, channel] : current.filter(item => item !== channel));
               }} className="size-4 accent-[#6D4FD3]" />
               {CHANNEL_LABEL[channel]}
@@ -100,6 +107,10 @@ export function CampaignDistributionTab({ campaign, onScheduled }: { campaign: C
           </div>;
         })}
       </div>
+      {channels.includes("EMAIL") && readiness.data?.EMAIL.engagement_link_enabled === false &&
+        <InlineAlert title="Email engagement links are off">
+          Enable campaign engagement and configure the public frontend URL before sending to collect visits and feedback.
+        </InlineAlert>}
     </DistributionPanel>
 
     <DistributionPanel title="Reach estimate" action={<Button type="button" size="sm" variant="outline"
@@ -109,10 +120,10 @@ export function CampaignDistributionTab({ campaign, onScheduled }: { campaign: C
         : estimate.loading ? <p role="status" className="text-sm text-[#5B607A]">Estimating reach…</p> : null}
       {estimate.error && <InlineAlert tone="error" title="Could not estimate reach">{estimate.error.message}</InlineAlert>}
       {estimate.data && <>
-        {!!Object.keys(estimate.data.missing_languages ?? {}).length && <InlineAlert title="Approved translations needed">
-          <ul>{Object.entries(estimate.data.missing_languages ?? {}).map(([language, count]) =>
+        {!!missingLanguages.length && <InlineAlert title="Recipients without compatible approved copy">
+          <ul>{missingLanguages.map(([language, count]) =>
             <li key={language}>{languageName(language)} · {count} {count === 1 ? "recipient" : "recipients"}</li>)}</ul>
-          <p>Return the campaign to draft. Prepare supported languages in <Link className="underline" href={`/ai-studio?campaign=${campaign.id}&tab=translations`}>AI Studio translations</Link> or <Link className="underline" href="/templates/new">create a translated template manually</Link>. Link the copy in <Link className="underline" href={`/campaigns/${campaign.id}?tab=templates`}>Campaign Templates</Link> and submit for approval again.</p>
+          <p>Choose English fallback under Send or schedule to reach these recipients, or add and approve compatible copy in <Link className="underline" href={`/campaigns/${campaign.id}?tab=templates`}>Campaign Templates</Link>.</p>
         </InlineAlert>}
         <dl className="grid gap-3 sm:grid-cols-3" aria-label="Estimated reach">
           <div className="rounded-lg bg-[#F4F3FB] p-3.5">
@@ -132,6 +143,7 @@ export function CampaignDistributionTab({ campaign, onScheduled }: { campaign: C
             return <div key={channel} className="space-y-2 rounded-lg border border-[#E3E1F1] p-3.5 text-sm">
               <h3 className="font-semibold">{CHANNEL_LABEL[channel]} breakdown</h3>
               <p className="text-[#5B607A]">{counts.preferred_count} preferred language</p>
+              {counts.fallback_count > 0 && <p className="text-[#5B607A]">{counts.fallback_count} English fallback</p>}
               {Object.entries(counts.by_selected_language).map(([code, count]) => <Badge key={code} className="mr-1" size="sm" showDot={false}>{languageName(code)} {count}</Badge>)}
               {channel === "SMS" && <p className="font-medium">{counts.sms_segments} estimated rendered SMS segments</p>}
               <p className="text-xs font-semibold text-[#5B607A]">Exclusions</p>
@@ -175,7 +187,16 @@ export function CampaignDistributionTab({ campaign, onScheduled }: { campaign: C
             {cadence !== "ONCE" && <label className={labelClass}><span>Occurrences (2–12)</span><input type="number" step={1} min={2} max={12} className={controlClass} value={occurrences} onChange={event => setOccurrences(event.target.value)} /></label>}
           </div>}
           {scheduleError && <InlineAlert tone="error">{scheduleError}</InlineAlert>}
-          <Button type="button" onClick={reviewSchedule} disabled={!approved || channels.length === 0 || !providersReady}>
+          {(missingLanguages.length > 0 || fallbackToEnglish) && <div className="space-y-1 rounded-lg border border-[#E3E1F1] p-3">
+            <label className="flex items-center gap-2 text-sm font-semibold">
+              <input type="checkbox" className="size-4 accent-[#6D4FD3]" checked={fallbackToEnglish}
+                onChange={event => setFallbackToEnglish(event.target.checked)} disabled={missingEnglish.length > 0} />
+              Send in English anyway
+            </label>
+            <p className="text-xs text-[#5B607A]">Use approved English copy for eligible recipients without compatible copy. Their deliveries are skipped if this is off.</p>
+            {missingEnglish.length > 0 && <p className="text-xs text-[#5B607A]">Approve English copy for {missingEnglish.map(channel => CHANNEL_LABEL[channel]).join(", ")} to enable this option.</p>}
+          </div>}
+          <Button type="button" onClick={reviewSchedule} disabled={!approved || channels.length === 0 || !providersReady || !estimate.data || !!estimate.error || (fallbackToEnglish && missingEnglish.length > 0)}>
             {timing === "now" ? "Review send now" : "Review schedule"}
           </Button>
         </fieldset>
@@ -197,6 +218,7 @@ export function CampaignDistributionTab({ campaign, onScheduled }: { campaign: C
         if (startedRun.current !== null) onScheduled(startedRun.current);
       }}>
       <p className="text-sm text-[#5B607A]">The worker resolves membership when the run starts and checks consent again before each attempt.</p>
+      {submission.payload.fallback_to_english && <p className="text-sm text-[#5B607A]">Eligible recipients without compatible copy will receive the approved English version.</p>}
     </ConfirmActionDialog>}
   </div>;
 }

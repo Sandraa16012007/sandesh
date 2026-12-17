@@ -190,6 +190,7 @@ DEFAULT_FROM_EMAIL = config(
 
 # Campaign provider smoke tests. Account mail keeps its own settings above.
 CAMPAIGN_EMAIL_PROVIDER = config("CAMPAIGN_EMAIL_PROVIDER", default="mailpit")
+CAMPAIGN_MAILPIT_SENDER_EMAIL = config("CAMPAIGN_MAILPIT_SENDER_EMAIL", default="campaigns@sandesh.com")
 CAMPAIGN_SMS_PROVIDER = config("CAMPAIGN_SMS_PROVIDER", default="mock")
 CAMPAIGN_BREVO_API_KEY = config("CAMPAIGN_BREVO_API_KEY", default="")
 CAMPAIGN_BREVO_SENDER_EMAIL = config("CAMPAIGN_BREVO_SENDER_EMAIL", default="")

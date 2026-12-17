@@ -229,3 +229,4 @@ def test_mailpit_receives_fixed_copy(settings):
         message = json.load(reply)
     assert message["Subject"] == smoke_delivery.SUBJECT
     assert message["Text"].strip() == smoke_delivery.BODY
+    assert message["From"]["Address"] == settings.CAMPAIGN_MAILPIT_SENDER_EMAIL

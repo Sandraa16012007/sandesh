@@ -16,15 +16,15 @@ export interface PendingApprovalsCardProps {
   /** Administrator-only: registrations awaiting approval. Empty in Milestone 1
     until the first pending registration exists. */
   approvals?: PendingApproval[];
+  total?: number;
 }
 
 export const PendingApprovalsCard: React.FC<PendingApprovalsCardProps> = ({
   className = "",
   approvals = [],
+  total = approvals.length,
 }) => {
-  const pendingCount = approvals.length;
-
-  if (pendingCount === 0) {
+  if (total === 0) {
     return (
       <div
         className={`bg-white border border-[#E3E1F1] rounded-2xl shadow-xs overflow-hidden flex flex-col justify-between ${className}`}
@@ -71,7 +71,7 @@ export const PendingApprovalsCard: React.FC<PendingApprovalsCardProps> = ({
               Pending Approvals
             </h3>
             <span className="inline-flex items-center justify-center h-5 px-1.5 min-w-[20px] rounded-full bg-rose-100 text-rose-700 text-xs font-bold">
-              {pendingCount}
+              {total.toLocaleString()}
             </span>
           </div>
           <Link

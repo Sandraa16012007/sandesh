@@ -158,8 +158,18 @@ lifecycle, payloads, filters, and error codes.*
 | `GET` / `POST` | `/api/v1/campaigns/{id}/templates` | List or link a message template (Day 5 integration point) |
 | `PATCH` / `DELETE` | `/api/v1/campaigns/{id}/templates/{template_id}` | Set default or unlink (draft only) |
 
-Invalid transitions return **409 `invalid_transition`**. Template snapshots are
-explicitly deferred to Day 5 and reported via `template_snapshot_status`.
+Invalid transitions return **409 `invalid_transition`**. Approval freezes the selected channel and language copy. The approval summary exposes copy issues, language gaps, and warnings about recipients whose messages could be skipped.
+
+### 4.6 Dashboard and analytics
+
+| Method | Endpoint | Permission | Data |
+|---|---|---|---|
+| `GET` | `/api/v1/dashboard/summary/` | `dashboard.view` | Database counts, audience chart data, six cumulative months, and recent campaigns |
+| `GET` | `/api/v1/analytics` | `campaigns.view` | Delivery and engagement by UTC scheduled run cohort |
+| `GET` | `/api/v1/campaigns/{id}/analytics` | `campaigns.view` | Campaign cohort with the same filters |
+| `GET` | `/api/v1/campaigns/{id}/runs/{run_id}/analytics` | `campaigns.view` | Single run cohort |
+
+The dashboard summary includes `pending_user_approval_count` and `awaiting_approval` only for users with `users.manage`. The count covers all pending registrations and the list contains up to five. See the [analytics handoff](../milestone-3-phase-1a.md#phase-4b-analytics-handoff) for filters and rate denominators.
 
 ---
 

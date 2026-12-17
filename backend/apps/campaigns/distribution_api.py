@@ -18,6 +18,7 @@ from .distribution_models import CampaignDeliveryAttempt, CampaignMessage, Campa
 from .distribution_schedules import CADENCES, MAX_OCCURRENCES, OPEN_RUNS, cancel_schedule, create_schedule, distribution_audit, reschedule
 from .distribution_worker import MAX_ATTEMPTS, retry_message, same_approval
 from .engagement_api import engagement_summary, fixture_link, has_fixture_link, private_response
+from .engagement_links import TOKEN_LENGTH, tracking_url
 from .engagement_models import EngagementLink
 from .models import Campaign
 from .smoke_delivery import SMOKE_PROVIDERS, SmokeError, configured_provider, run_probe
@@ -35,6 +36,7 @@ class DistributionSerializer(serializers.ModelSerializer):
 
 class ChannelInput(serializers.Serializer):
     channels = serializers.ListField(child=serializers.ChoiceField(choices=tuple(CHANNELS)), min_length=1, max_length=len(CHANNELS))
+    fallback_to_english = serializers.BooleanField(default=False)
 
     def validate_channels(self, value):
         if len(value) != len(set(value)):
@@ -75,7 +77,7 @@ class ScheduleSerializer(DistributionSerializer):
     class Meta:
         model = CampaignSchedule
         fields = ["id", "campaign_id", "channels", "cadence", "approval_revision", "created_at", "created_by",
-                  "cancelled_at", "occurrences"]
+                  "cancelled_at", "fallback_to_english", "occurrences"]
 
 
 class RunDetailSerializer(RunSerializer):
@@ -191,7 +193,7 @@ class DistributionViewSet(viewsets.GenericViewSet):
         serializer = ChannelInput(data=request.data)
         serializer.is_valid(raise_exception=True)
         campaign = self.get_object()
-        return Response(reach_estimate(campaign, serializer.validated_data["channels"]))
+        return Response(reach_estimate(campaign, **serializer.validated_data))
 
     @extend_schema(
         request=ScheduleInput, responses={201: ScheduleSerializer, 200: ScheduleSerializer},
@@ -269,7 +271,10 @@ class DistributionViewSet(viewsets.GenericViewSet):
     @extend_schema(responses={200: dict})
     def readiness(self, request, pk=None):
         self.get_object()
-        return Response({channel: provider_readiness(channel) for channel in CHANNELS})
+        return Response({
+            channel: {**provider_readiness(channel), "engagement_link_enabled": bool(tracking_url(channel, "x" * TOKEN_LENGTH))}
+            for channel in CHANNELS
+        })
 
     @extend_schema(request=ProbeInput, responses={200: dict})
     def test_send(self, request, pk=None):

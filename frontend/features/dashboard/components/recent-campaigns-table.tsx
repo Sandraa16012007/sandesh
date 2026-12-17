@@ -15,8 +15,13 @@ const getBadgeVariant = (status: RecentCampaign["status"]) => {
   switch (status) {
     case "Approved":
       return "approved";
-    case "Pending":
+    case "Scheduled":
       return "pending";
+    case "Active":
+    case "Completed":
+      return "teal";
+    case "Cancelled":
+      return "neutral";
     case "In Review":
       return "purple";
     case "Draft":
@@ -55,7 +60,7 @@ export const RecentCampaignsTable: React.FC<RecentCampaignsTableProps> = ({
             Recent Campaigns
           </h3>
           <p className="text-xs text-[#5B607A] mt-1">
-            Campaigns created in this workspace.
+            Recently updated campaigns in this workspace.
           </p>
         </div>
         <Link

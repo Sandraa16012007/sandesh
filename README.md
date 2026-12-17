@@ -81,7 +81,7 @@ http://localhost:3000/dashboard
 | **View backend logs** | `docker compose logs backend -f` |
 | **View worker logs** | `docker compose logs worker -f` |
 | **View AI service logs** | `docker compose logs ai-service -f` |
-| **Run AI service tests** | `docker compose exec ai-service pytest -v` |
+| **Run AI service tests** | `docker compose exec -T -e AI_PROVIDER=mock -e AI_TRANSLATION_PROVIDER=mock -e AI_SENTIMENT_USE_MODEL=false ai-service python -m pytest -q` |
 | **Apply DB migrations** | `docker compose exec backend python manage.py migrate` |
 | **Django management shell** | `docker compose exec backend python manage.py shell` |
 | **Frontend dev server** | `cd frontend && npm run dev` |
@@ -99,10 +99,15 @@ For comprehensive guides, refer to the `docs/` directory:
 - [Development Setup & Operations](docs/development-setup.md) — Workflows, real vs mock API modes, Celery, and troubleshooting.
 - [System Architecture](docs/architecture.md) — Architecture diagrams, authentication lifecycle, CSV import, and campaign approval flows.
 - [Project Structure](docs/project-structure.md) — Annotated directory tree of the frontend and backend applications.
-- [Milestone 1 Demo Script](docs/demo-script.md) — Reproducible end-to-end demonstration script with synthetic data.
-- [Milestone 3 Guide](docs/milestone-3-phase-1a.md) — Local setup, multilingual templates, single campaign approval, scheduled Mailpit and simulator delivery, permanent campaign deletion, engagement, and analytics.
+- [Milestone 3 Guide](docs/milestone-3-phase-1a.md) — Local setup, multilingual templates, single approval, delivery, feedback links, and dashboard analytics.
 - [Known Limitations](docs/known-limitations.md) — Incomplete master data, host OS considerations, and features reserved for later milestones.
 - [Product Requirements Document](docs/PRD.md) — Full product specification and architecture.
+
+## Delivery and engagement
+
+Email dispatch supports local Mailpit and allowlisted Brevo. SMS, WhatsApp and Push use simulators. The dashboard reads persisted audience, campaign and template records, and shows recent delivery and engagement metrics from the analytics API. Administrators see the full pending registration count.
+
+Local Mailpit campaign email uses `campaigns@sandesh.com` and includes a seven-day response link when engagement is enabled. The local environment example points links at the frontend on port 3000. In Distribution, **Send in English anyway** uses approved English copy for eligible recipients who lack compatible copy in their preferred language. [Configuration and test steps](docs/milestone-3-phase-1a.md#test-tracking-and-english-fallback-in-mailpit)
 
 ---
 
@@ -284,7 +289,7 @@ Open **AI Content Studio → Quality & Review** to screen a saved version, submi
     - **All roles**: Dashboard, Audience, Segments, Campaigns, Templates, Profile.
     - **ADMIN only**: Users, Settings, Audit Log (grouped under an "Administration" header).
     - **COMMUNICATION_TEAM**: Displays a "Read-only" badge for Audience and Segments navigation items.
-    - **Disabled items**: "Analytics" and "Integrations" are always rendered as disabled items with a "Soon" badge across all roles.
+    - **Engagement and integrations**: The dashboard shows aggregate engagement. Campaign detail includes the Engagement tab. Campaign viewers can inspect provider readiness in Integrations, and administrators can run provider test sends.
   - Profile link always accessible from the sidebar bottom section.
   - User details & role badge dynamically populated from the active Redux profile.
 - **Direct Route Protection & Unauthorized Page (`/403`)**:
@@ -620,7 +625,7 @@ The Communication Templates module enables creating, localizing, and managing re
 
 - **Interactive Swagger UI**: [http://localhost:8000/api/docs/](http://localhost:8000/api/docs/)
 - **ReDoc Interactive Reference**: [http://localhost:8000/api/redoc/](http://localhost:8000/api/redoc/)
-- **OpenAPI 3.0 Specification**: Generated dynamically via `drf-spectacular` and exported statically to [`docs/api/openapi.yaml`](docs/api/openapi.yaml).
+- **OpenAPI 3.0 Specification**: Generated dynamically via `drf-spectacular`. The static export in [`docs/api/openapi.yaml`](docs/api/openapi.yaml) is a historical snapshot. See the [API guides](docs/api/README.md) for dashboard and analytics endpoints.
 - **Postman Collection & Environment**:
   - Collection: [`docs/api/sandesh-postman-collection.json`](docs/api/sandesh-postman-collection.json) (Auth, Users, Audit Logs, Health)
   - Environment: [`docs/api/sandesh-local.postman_environment.json`](docs/api/sandesh-local.postman_environment.json)
@@ -635,7 +640,8 @@ Comprehensive automated testing covering PRD Day 1 and Day 2 specifications:
 docker compose exec backend pytest -v
 ```
 
-- **Total Backend Tests**: **390 tests**
+- The cleanup verification passed 515 Django tests, 98 FastAPI tests, and 113 frontend tests. [Verification and baseline comparison](docs/milestone-3-phase-1a.md#cleanup-branch-verification)
+- Earlier milestone coverage inventory
   - `apps/accounts/tests/test_auth.py`: 17 tests (registration, login, refresh, logout, token cookies)
   - `apps/accounts/tests/test_models.py`: 9 tests (user model, constraints, role statuses)
   - `apps/accounts/tests/test_permissions.py`: 96 tests (permission codes × roles × anonymous, masking, dynamic role changes)

@@ -1,34 +1,34 @@
 "use client";
 
 import React, { useState } from "react";
-import { mockAudienceLanguages } from "@/lib/mock-data";
-import { MoreVerticalIcon } from "@/components/icons";
+import type { AudienceLanguageData } from "@/types/dashboard";
 
 export interface AudienceLanguageChartProps {
+  languages: AudienceLanguageData[];
   className?: string;
 }
 
+const colors = ["#6D4FD3", "#70D8FB", "#A78BFA", "#2DD4BF", "#F59E0B", "#EC4899", "#4F46E5"];
+
 export const AudienceLanguageChart: React.FC<AudienceLanguageChartProps> = ({
+  languages,
   className = "",
 }) => {
   const [hoveredLang, setHoveredLang] = useState<string | null>(null);
 
   const radius = 60;
-  const circumference = 2 * Math.PI * radius; // ~376.99
-
-  const slices = mockAudienceLanguages.reduce<
-    Array<
-      (typeof mockAudienceLanguages)[0] & {
-        strokeDasharray: string;
-        strokeDashoffset: number;
-      }
-    >
-  >((acc, item) => {
-    const accumulated = acc.reduce((sum, s) => sum + s.percentage, 0);
-    const strokeDasharray = `${(item.percentage / 100) * circumference} ${circumference}`;
-    const strokeDashoffset = -((accumulated / 100) * circumference);
-    return [...acc, { ...item, strokeDasharray, strokeDashoffset }];
-  }, []);
+  const circumference = 2 * Math.PI * radius;
+  const total = languages.reduce((sum, item) => sum + item.count, 0);
+  const slices = languages.map((item, index) => {
+    const unit = circumference / (total || 1);
+    const preceding = languages.slice(0, index).reduce((sum, language) => sum + language.count, 0);
+    return {
+      ...item,
+      color: colors[index % colors.length],
+      strokeDasharray: `${item.count * unit} ${circumference}`,
+      strokeDashoffset: -preceding * unit,
+    };
+  });
 
   return (
     <div
@@ -40,17 +40,8 @@ export const AudienceLanguageChart: React.FC<AudienceLanguageChartProps> = ({
           <h3 className="text-base font-semibold text-[#0F1222] tracking-tight">
             Audience by Language
           </h3>
-          <p className="text-xs text-[#5B607A] mt-1">
-            Linguistic segmentation for pan-India localized delivery
-          </p>
+          <p className="text-xs text-[#5B607A] mt-1">Preferred language across audience records</p>
         </div>
-        <button
-          type="button"
-          aria-label="Options"
-          className="text-[#5B607A] hover:text-[#0F1222] p-1.5 rounded-lg hover:bg-[#F4F3FB] transition-colors"
-        >
-          <MoreVerticalIcon size={18} />
-        </button>
       </div>
 
       {/* Main Content: Donut + Legend */}
@@ -58,6 +49,7 @@ export const AudienceLanguageChart: React.FC<AudienceLanguageChartProps> = ({
         {/* SVG Donut */}
         <div className="relative flex items-center justify-center shrink-0">
           <svg
+            aria-hidden="true"
             width="170"
             height="170"
             viewBox="0 0 160 160"
@@ -98,7 +90,7 @@ export const AudienceLanguageChart: React.FC<AudienceLanguageChartProps> = ({
           {/* Center text in donut */}
           <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none text-center">
             <span className="text-3xl font-extrabold tracking-tight text-[#0F1222]">
-              {mockAudienceLanguages.length}
+              {languages.length}
             </span>
             <span className="text-[10px] font-bold tracking-widest text-[#5B607A] uppercase mt-0.5">
               Languages
@@ -108,7 +100,8 @@ export const AudienceLanguageChart: React.FC<AudienceLanguageChartProps> = ({
 
         {/* Legend */}
         <div className="w-full sm:w-auto flex-1 max-w-xs space-y-2.5">
-          {mockAudienceLanguages.map((lang) => {
+          {!languages.length && <p className="text-sm text-[#5B607A]">No audience records yet.</p>}
+          {slices.map((lang) => {
             const isHovered = hoveredLang === lang.language;
             return (
               <div

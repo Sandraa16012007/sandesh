@@ -12,11 +12,10 @@ import DashboardPage from "./page";
 
 vi.mock("@/api/dashboard", () => ({
   fetchDashboardSummaryApi: vi.fn(),
+  fetchDashboardEngagementApi: vi.fn(),
 }));
 
-const { fetchDashboardSummaryApi } = (await import("@/api/dashboard")) as {
-  fetchDashboardSummaryApi: ReturnType<typeof vi.fn>;
-};
+const { fetchDashboardSummaryApi, fetchDashboardEngagementApi } = await import("@/api/dashboard");
 
 const baseUser = {
   id: 1,
@@ -26,7 +25,7 @@ const baseUser = {
   status: "ACTIVE",
 } as const;
 
-const baseSummary = {
+const baseSummary: DashboardSummaryResponse = {
   audience: { total: 1245, active: 1200, eligible: 900 },
   campaigns: {
     total: 10,
@@ -34,10 +33,11 @@ const baseSummary = {
   },
   templates: { total: 7, active: 5 },
   languages_covered: 4,
-  audience_by_language: [],
-  audience_by_state: [],
-  audience_growth: [],
+  audience_by_language: [{ language: "Tamil", nativeName: "தமிழ்", count: 1245, percentage: 100 }],
+  audience_by_state: [{ state: "Tamil Nadu", count: 1245, displayCount: "1245", percentage: 100 }],
+  audience_growth: [{ month: "2026-01", count: 112, displayValue: "112" }],
   recent_campaigns: [],
+  pending_user_approval_count: 8,
   awaiting_approval: [
     { id: "appr-1", name: "Sunita Deshmukh", department: "Public Health", appliedTime: "Today, 09:35 AM", initials: "SD" },
   ],
@@ -45,7 +45,7 @@ const baseSummary = {
 
 function renderDashboard(
   rolePermissions: string[],
-  summary: DashboardSummaryResponse = baseSummary as unknown as DashboardSummaryResponse
+  summary: DashboardSummaryResponse = baseSummary
 ) {
   const store = configureStore({
     reducer: { auth: authReducer, health: healthReducer, ui: uiReducer },
@@ -56,9 +56,11 @@ function renderDashboard(
       user: { ...baseUser, permissions: rolePermissions },
     })
   );
-  (fetchDashboardSummaryApi as ReturnType<typeof vi.fn>).mockResolvedValue(
-    summary
-  );
+  vi.mocked(fetchDashboardSummaryApi).mockResolvedValue(summary);
+  vi.mocked(fetchDashboardEngagementApi).mockResolvedValue({
+    confirmed_reach: 46,
+    engagement: { visit: 23, feedback: 17, participate: 11 },
+  });
   render(
     <Provider store={store}>
       <DashboardPage />
@@ -85,18 +87,26 @@ afterEach(() => {
 });
 
 describe("DashboardPage role-based visibility", () => {
-  it("shows live KPI metrics to every role", async () => {
-    renderDashboard(["dashboard.view", "audience.view"]);
-    await screen.findByText("1,245");
-    expect(screen.getByText("5")).toBeInTheDocument(); // approved campaigns
-    expect(screen.getByText("7")).toBeInTheDocument(); // templates
+  it("shows API values for KPIs, charts, and campaign engagement", async () => {
+    renderDashboard(["dashboard.view", "audience.view", "campaigns.view"]);
+    const kpis = within(await screen.findByRole("region", { name: "Dashboard KPIs" }));
+    expect(kpis.getByText("1,245")).toBeInTheDocument();
+    expect(kpis.getByText("5")).toBeInTheDocument();
+    expect(kpis.getByText("7")).toBeInTheDocument();
+    expect(screen.getByText("Tamil")).toBeInTheDocument();
+    expect(screen.getByText("Tamil Nadu")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Audience Growth" })).getByText("112")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Campaign Overview" })).getByText("10 total campaigns")).toBeInTheDocument();
+    const engagement = within(screen.getByRole("region", { name: "Campaign Engagement" }));
+    expect(await engagement.findByText("46")).toBeInTheDocument();
+    expect(engagement.getByText("17")).toBeInTheDocument();
   });
 
   it("administrators see Pending Approvals with the live count", async () => {
     renderDashboard(["users.manage", "dashboard.view"]);
     await screen.findAllByText("Pending Approvals");
     const card = getPendingApprovalsCard();
-    expect(within(card).getByText("1")).toBeInTheDocument();
+    expect(within(card).getByText("8")).toBeInTheDocument();
     expect(screen.getByText("Sunita Deshmukh")).toBeInTheDocument();
   });
 
@@ -113,6 +123,7 @@ describe("DashboardPage role-based visibility", () => {
     renderDashboard(["users.manage", "dashboard.view"], {
       ...baseSummary,
       awaiting_approval: [],
+      pending_user_approval_count: 0,
     });
     await screen.findAllByText("Pending Approvals");
     const card = getPendingApprovalsCard();

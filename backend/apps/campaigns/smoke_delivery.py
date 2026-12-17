@@ -127,7 +127,7 @@ def send_smtp(destination, *, gmail_address="", gmail_password="", subject=SUBJE
     if gmail_address:
         host, port, sender = "smtp.gmail.com", 587, gmail_address
     else:
-        host, port, sender = "mailpit", 1025, "campaign-smoke@sandesh.test"
+        host, port, sender = "mailpit", 1025, destination_for("email", settings.CAMPAIGN_MAILPIT_SENDER_EMAIL)
     connection = EmailBackend(host=host, port=port, username=gmail_address, password=gmail_password,
                               use_tls=bool(gmail_address), use_ssl=False, timeout=TIMEOUT)
     try:

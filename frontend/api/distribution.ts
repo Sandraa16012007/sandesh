@@ -9,8 +9,10 @@ export async function getReadiness(id: number, signal?: AbortSignal) {
   return (await apiClient.get<Readiness>(`/campaigns/${id}/provider-readiness`, { signal })).data;
 }
 
-export async function estimateReach(id: number, channels: DistributionChannel[], signal?: AbortSignal) {
-  return (await apiClient.post<ReachEstimate>(`/campaigns/${id}/reach-estimate`, { channels }, { signal })).data;
+export async function estimateReach(id: number, channels: DistributionChannel[], signal?: AbortSignal, fallbackToEnglish = false) {
+  return (await apiClient.post<ReachEstimate>(`/campaigns/${id}/reach-estimate`, {
+    channels, fallback_to_english: fallbackToEnglish,
+  }, { signal })).data;
 }
 
 export async function submitSchedule(id: number, payload: SchedulePayload, key: string) {
