@@ -2,14 +2,15 @@
 
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { estimateReach, getReadiness, submitSchedule } from "@/api/distribution";
-import { Can } from "@/components/auth";
+import { estimateReach, getReadiness, submitSchedule, updateApprovedCopy } from "@/api/distribution";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmActionDialog } from "@/features/users/components/confirm-action-dialog";
 import { InlineAlert } from "@/features/users/components/inline-alert";
 import type { Campaign } from "@/types/campaigns";
 import { DISTRIBUTION_CHANNELS, type Cadence, type DistributionChannel, type SchedulePayload } from "@/types/distribution";
+import { usePermission } from "@/hooks";
+import { useAppSelector } from "@/lib/store";
 import { useDistributionResource } from "../hooks/useDistributionResource";
 import { ApprovalCopy } from "./approval-copy";
 import {
@@ -32,7 +33,10 @@ function requestIdentity(storageKey: string, payload: SchedulePayload, previous:
   return identity;
 }
 
-export function CampaignDistributionTab({ campaign, onScheduled }: { campaign: Campaign; onScheduled: (runId: number) => void }) {
+export function CampaignDistributionTab({ campaign, onScheduled, onRefresh }: { campaign: Campaign; onScheduled: (runId: number) => void; onRefresh?: () => void }) {
+  const canManageAll = usePermission("campaigns.manage");
+  const userRole = useAppSelector((state) => state.auth.user?.role);
+  const canDispatch = canManageAll || userRole === "COMMUNICATION_TEAM";
   const [selected, setSelected] = useState<DistributionChannel[]>(["EMAIL", "SMS"]);
   const [fallbackToEnglish, setFallbackToEnglish] = useState(false);
   const [timing, setTiming] = useState<"now" | "later">("now");
@@ -42,6 +46,13 @@ export function CampaignDistributionTab({ campaign, onScheduled }: { campaign: C
   const [occurrences, setOccurrences] = useState("2");
   const [submission, setSubmission] = useState<Submission | null>(null);
   const [scheduleError, setScheduleError] = useState("");
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  const [editSubject, setEditSubject] = useState("");
+  const [editBody, setEditBody] = useState("");
+  const [savingCopy, setSavingCopy] = useState(false);
+  const [copyError, setCopyError] = useState("");
+  const [copyNotice, setCopyNotice] = useState("");
+  const [copyOverrides, setCopyOverrides] = useState<Record<string, { subject: string; body: string }>>({});
   const pendingKey = useRef<RequestIdentity | null>(null);
   const startedRun = useRef<number | null>(null);
   const approved = campaign.approval_summary?.ready ?? (campaign.status === "APPROVED" && campaign.template_snapshot_status === "captured");
@@ -92,9 +103,10 @@ export function CampaignDistributionTab({ campaign, onScheduled }: { campaign: C
       <div className="grid gap-3 sm:grid-cols-2">
         {DISTRIBUTION_CHANNELS.map(channel => {
           const provider = readiness.data?.[channel];
+          const channelRestricted = !canManageAll && channel !== "EMAIL" && channel !== "SMS";
           return <div key={channel} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E3E1F1] bg-[#F9F8FD] p-3">
-            <label className="inline-flex items-center gap-2 text-sm font-semibold">
-              <input type="checkbox" checked={selected.includes(channel)} onChange={event => {
+            <label className={`inline-flex items-center gap-2 text-sm font-semibold ${channelRestricted ? "opacity-50 cursor-not-allowed" : ""}`}>
+              <input type="checkbox" disabled={channelRestricted} checked={selected.includes(channel)} onChange={event => {
                 const checked = event.target.checked;
                 setFallbackToEnglish(false);
                 setSelected(current => checked ? [...current, channel] : current.filter(item => item !== channel));
@@ -102,7 +114,7 @@ export function CampaignDistributionTab({ campaign, onScheduled }: { campaign: C
               {CHANNEL_LABEL[channel]}
             </label>
             <ProviderBadge readiness={provider} channel={channel} />
-            {channel !== "EMAIL" && <p className="w-full text-xs text-[#5B607A]">Simulation only</p>}
+            {channelRestricted && <p className="w-full text-xs text-[#5B607A]">Manager or Admin only</p>}
             {provider?.reason_code && <p className="w-full text-xs text-[#5B607A]">{reasonName(provider.reason_code)}</p>}
           </div>;
         })}
@@ -158,17 +170,98 @@ export function CampaignDistributionTab({ campaign, onScheduled }: { campaign: C
     </DistributionPanel>
 
     <DistributionPanel title="Approved language previews">
+      {copyNotice && <InlineAlert tone="success" onDismiss={() => setCopyNotice("")}>{copyNotice}</InlineAlert>}
+      {copyError && <InlineAlert tone="error" onDismiss={() => setCopyError("")}>{copyError}</InlineAlert>}
       {campaign.status !== "APPROVED" && <p className="text-sm text-[#5B607A]">Approved copy will appear here.</p>}
-      {campaign.status === "APPROVED" && campaign.approval_summary?.copies.filter(copy => copy.usable).map(copy => <details key={`${copy.template_id}:${copy.language}`} className="rounded-lg border border-[#E3E1F1] px-4 py-3">
-        <summary className="cursor-pointer text-sm font-semibold">
-          {languageName(copy.language)} <Badge size="sm" showDot={false}>{copy.channel}</Badge>
-        </summary>
-        {copy.subject && <p className="mt-3 text-sm font-medium">{copy.subject}</p>}
-        <p className="mt-2 whitespace-pre-wrap break-words text-sm text-[#5B607A]">{copy.body}</p>
-      </details>)}
+      {campaign.status === "APPROVED" && campaign.approval_summary?.copies.filter(copy => copy.usable).map(copy => {
+        const key = `${copy.template_id}:${copy.language}`;
+        const currentSubject = copyOverrides[key]?.subject ?? copy.subject;
+        const currentBody = copyOverrides[key]?.body ?? copy.body;
+        const canEditThisCopy = canDispatch && (canManageAll || copy.channel === "EMAIL" || copy.channel === "SMS" || copy.channel === "ANY");
+        const isEditing = editingKey === key;
+        return <details key={key} open={isEditing || undefined} className="rounded-lg border border-[#E3E1F1] px-4 py-3">
+          <summary className="cursor-pointer text-sm font-semibold">
+            {languageName(copy.language)} <Badge size="sm" showDot={false}>{copy.channel}</Badge>
+          </summary>
+          {isEditing ? (
+            <form
+              className="mt-3 space-y-3"
+              onSubmit={async event => {
+                event.preventDefault();
+                setCopyError("");
+                setCopyNotice("");
+                setSavingCopy(true);
+                try {
+                  await updateApprovedCopy(campaign.id, {
+                    template_id: copy.template_id,
+                    language: copy.language,
+                    subject: editSubject,
+                    body: editBody,
+                  });
+                  setCopyOverrides(prev => ({ ...prev, [key]: { subject: editSubject, body: editBody } }));
+                  setEditingKey(null);
+                  setCopyNotice("Final preview updated and synced with the saved template.");
+                  onRefresh?.();
+                } catch (error) {
+                  setCopyError(error instanceof Error ? error.message : "Could not save the updated copy.");
+                } finally {
+                  setSavingCopy(false);
+                }
+              }}
+            >
+              <label className={labelClass}>
+                <span>Subject</span>
+                <input
+                  type="text"
+                  className={controlClass}
+                  value={editSubject}
+                  maxLength={200}
+                  disabled={savingCopy}
+                  onChange={event => setEditSubject(event.target.value)}
+                />
+              </label>
+              <label className={labelClass}>
+                <span>Body</span>
+                <textarea
+                  className={`${controlClass} min-h-32 resize-y`}
+                  value={editBody}
+                  maxLength={10000}
+                  disabled={savingCopy}
+                  onChange={event => setEditBody(event.target.value)}
+                />
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <Button type="submit" size="sm" isLoading={savingCopy} disabled={!editBody.trim()}>Save changes</Button>
+                <Button type="button" size="sm" variant="outline" disabled={savingCopy} onClick={() => { setEditingKey(null); setCopyError(""); }}>Cancel</Button>
+              </div>
+            </form>
+          ) : (
+            <div className="mt-3 space-y-2">
+              {currentSubject && <p className="text-sm font-medium">{currentSubject}</p>}
+              <p className="whitespace-pre-wrap break-words text-sm text-[#5B607A]">{currentBody}</p>
+              {canEditThisCopy && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setCopyError("");
+                    setCopyNotice("");
+                    setEditSubject(currentSubject);
+                    setEditBody(currentBody);
+                    setEditingKey(key);
+                  }}
+                >
+                  Edit copy
+                </Button>
+              )}
+            </div>
+          )}
+        </details>;
+      })}
     </DistributionPanel>
 
-    <Can permission="campaigns.manage">
+    {canDispatch && (
       <DistributionPanel title="Send or schedule">
         <fieldset disabled={!approved} className="space-y-4">
           <legend className="sr-only">Delivery timing</legend>
@@ -201,7 +294,7 @@ export function CampaignDistributionTab({ campaign, onScheduled }: { campaign: C
           </Button>
         </fieldset>
       </DistributionPanel>
-    </Can>
+    )}
 
     {submission && <ConfirmActionDialog title={submission.payload.scheduled_at ? "Confirm schedule" : "Confirm send now"}
       description={submission.description} confirmLabel={submission.payload.scheduled_at ? "Schedule delivery" : "Queue delivery"}

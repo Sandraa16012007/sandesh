@@ -157,7 +157,7 @@ function AudienceCopies({ source, canEdit, canChooseSegments, analysisId, optimi
             {translated.length > 0 && <optgroup label="Saved translations">
               {translated.map((draft) => (
                 <option key={draft.id} value={draft.id}>
-                  {languageNames[draft.language]} · v{draft.version}{draft.provider === "mock" ? " · Mock" : ""}
+                  {languageNames[draft.language]} · v{draft.version}
                 </option>
               ))}
             </optgroup>}

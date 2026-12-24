@@ -40,14 +40,13 @@ import { CampaignTemplatesTab } from "@/features/campaigns/components/campaign-t
 import { CampaignAiPanel } from "@/features/campaigns/components/campaign-ai-panel";
 import { CampaignDistributionTab } from "@/features/campaigns/components/campaign-distribution-tab";
 import { CampaignDeliveryTab } from "@/features/campaigns/components/campaign-delivery-tab";
-import { CampaignIntegrationsTab } from "@/features/campaigns/components/campaign-integrations-tab";
 import { CampaignEngagementTab } from "@/features/campaigns/components/campaign-engagement-tab";
 import { ApprovalCopy } from "@/features/campaigns/components/approval-copy";
 import { studioText } from "@/il8n/en/ai-studio";
 
 const CAMPAIGN_TABS = [
   ["overview", "Overview"], ["templates", "Templates"], ["ai", "Generate with AI"],
-  ["distribution", "Distribution"], ["delivery", "Delivery"], ["engagement", "Engagement"], ["integrations", "Integrations"],
+  ["distribution", "Distribution"], ["delivery", "Delivery"], ["engagement", "Engagement"],
 ] as const;
 type CampaignTab = (typeof CAMPAIGN_TABS)[number][0];
 
@@ -459,22 +458,20 @@ function CampaignDetailContent() {
                 <CampaignTemplatesTab
                   campaign={campaign}
                   canEditCopy={permissions.canEditCopy}
-                  canManage={Boolean(user && hasPermission(user, "campaigns.manage"))}
+                  canManage={Boolean(user && (hasPermission(user, "campaigns.manage") || hasPermission(user, "campaigns.create")))}
                   onRefresh={() => {
                     refresh();
                     refreshHistory();
                   }}
                 />
               ) : activeTab === "distribution" ? (
-                <CampaignDistributionTab key={campaign.id} campaign={campaign} onScheduled={runId => setActiveTab("delivery", runId)} />
+                <CampaignDistributionTab key={campaign.id} campaign={campaign} onScheduled={runId => setActiveTab("delivery", runId)} onRefresh={refresh} />
               ) : activeTab === "delivery" ? (
                 <CampaignDeliveryTab key={campaign.id} campaignId={campaign.id} selectedRun={selectedRun}
                   onSelectRun={runId => setActiveTab("delivery", runId)} languages={campaign.linked_templates.map(copy => copy.language)} />
               ) : activeTab === "engagement" ? (
                 <CampaignEngagementTab key={campaign.id} campaignId={campaign.id} runId={selectedRun}
                   onSelectRun={runId => setActiveTab("engagement", runId)} />
-              ) : activeTab === "integrations" ? (
-                <CampaignIntegrationsTab key={campaign.id} campaignId={campaign.id} />
               ) : (
                 <CampaignAiPanel
                   campaign={campaign}

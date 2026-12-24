@@ -159,7 +159,7 @@ These were not explicitly answered. They are specified as written below; overrid
 | A1 | Campaign "type" and "category" are the **same field** (the five categories) | Day 4 lists both words but only one set of values |
 | A2 | Occupation is a **seeded master list** (Appendix A) with an "Other" value, extensible by Django Admin | Free text would make occupation filtering unreliable |
 | A3 | Approved campaigns store a **snapshot** of each linked template's subject and content | Editing a template later must not silently change an approved campaign |
-| A4 | Campaign managers and administrators may approve their own campaigns | Avoids blocking single-manager setups; every approval is audit-logged |
+| A4 | Administrators (`ADMIN`) are the sole approvers for campaigns | Separates campaign authoring/management from final approval, rejection, revert, and cancellation; every decision is audit-logged |
 | A5 | Communication Team sees **masked** email and phone in audience lists and detail | Least privilege for a read-only role; one config flag disables it |
 | A6 | Import form requires a **consent confirmation** and consent source | Otherwise imported members would have no consent and would be excluded from every segment |
 | A7 | Backend runs in a **Python 3.13 Docker image**, not on your local 3.14 | Avoids wheel/compatibility problems with Celery, psycopg and others on a very new Python; you never need local Python for the backend |
@@ -515,7 +515,7 @@ The FastAPI AI service, channel adapters and Nginx are **not** built in Mileston
 | Role | Code | Purpose |
 |---|---|---|
 | Administrator | `ADMIN` | Owns the system: users, organization settings, audience data, everything |
-| Campaign Manager | `CAMPAIGN_MANAGER` | Plans and approves campaigns; manages audience records, segments, templates |
+| Campaign Manager | `CAMPAIGN_MANAGER` | Plans campaigns; manages audience records, segments, templates, and all-channel distribution |
 | Communication Team | `COMMUNICATION_TEAM` | Prepares content: drafts campaigns and templates; read-only on audience and segments |
 
 A user has exactly one role. A user with no role cannot be `ACTIVE`.
@@ -822,7 +822,7 @@ Syntax: `{{placeholder_name}}`, optional inner spaces allowed (`{{ city }}`). No
 | `{{district}}` | Member district name |
 | `{{state}}` | Member state name |
 | `{{preferred_language}}` | Member language native name |
-| `{{department}}` | Member department name |
+| `{{department}}` | *(Unsupported / omitted from AI generation and campaign rendering)* |
 | `{{organization_name}}` | Organization settings `name` |
 | `{{campaign_title}}` | Campaign title (in a campaign preview); sample text in the standalone editor |
 | `{{contact_info}}` | Organization `contact_info` (falls back to contact email/phone) |
@@ -1621,7 +1621,7 @@ sandesh/
 │   ├── development-setup.md
 │   ├── architecture.md
 │   ├── api/                 # exported OpenAPI + Postman collection
-│   └── milestone-3-phase-1a.md
+│   └── distribution-delivery.md
 ├── docker-compose.yml
 ├── .env.example             # root: compose variables
 ├── .gitignore
@@ -1851,7 +1851,7 @@ On push/PR: backend (Ruff, pytest with a Postgres service container), frontend (
 | `docs/development-setup.md` | Workflow, branching, running tests and linters, mock mode, adding migrations, debugging in containers |
 | `docs/architecture.md` | Diagrams (Section 4), auth flow, import flow, status machine |
 | `docs/api/` | OpenAPI export and Postman collection |
-| `docs/milestone-3-phase-1a.md` | Isolated audience and approval demo, dispatch, feedback, and analytics verification |
+| `docs/distribution-delivery.md` | Isolated audience and approval demo, dispatch, feedback, and analytics verification |
 | `docs/known-limitations.md` | Includes the zero-cost limitations (Section 3) |
 
 ---
@@ -1878,7 +1878,7 @@ On push/PR: backend (Ruff, pytest with a Postgres service container), frontend (
 - Dispatch supports Mailpit Email, allowlisted Brevo Email, and mock SMS, WhatsApp and Push. Gmail and TextBee are command-line smoke providers. Web broadcast remains a planned delivery channel. Consent and approved preferred-language copy are checked per recipient and channel. Managers can opt into using approved English copy for eligible recipients who lack compatible copy. The run uses the policy saved on its schedule.
 - A single campaign approval freezes copy for distribution. The approval dialog shows delivery warnings and campaign rendering omits `{{department}}`. Run occurrences have their own scheduled, active and completed states. The campaign stays `APPROVED` while runs execute.
 - Email and SMS can carry a seven-day response link when engagement is enabled and a public frontend URL is configured. The public response page records visits, feedback, confirmed participation and confirmed unsubscribe. Provider evidence can supply Brevo open metrics. Feedback sentiment and recipient scores derive from stored events. Mailpit uses `campaigns@sandesh.com` by default. Brevo uses its configured, verified sender.
-- Campaign and run analytics distinguish confirmed receipt, provider acceptance, simulations and measured engagement. The dashboard uses persisted API metrics. The isolated demo verifies Mailpit and simulated channels. The 1,000-recipient live delivery target remains separate milestone work. [Milestone 3 guide](milestone-3-phase-1a.md)
+- Campaign and run analytics distinguish confirmed receipt, provider acceptance, simulations and measured engagement. The dashboard uses persisted API metrics. The isolated demo verifies Mailpit and simulated channels. The 1,000-recipient live delivery target remains separate milestone work. [Milestone 3 guide](distribution-delivery.md)
 
 ### 17.3 Milestone 4 — Integration, testing, finalization
 

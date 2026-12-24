@@ -21,6 +21,8 @@ from .models import (
     GeneratedContent,
     GenerationRequest,
 )
+from apps.templates.services import VALID_PLACEHOLDERS, extract_placeholders
+
 from .personalization import PLACEHOLDER
 from .smoke_delivery import NoRedirect
 from .serializers import CampaignGenerateResponseSerializer
@@ -125,12 +127,17 @@ def verify_copy_changes(original, revised, method):
     for name, text in revised.items():
         original_text = original[name]
         limit = 200 if name == "subject" else 10000
-        if len(text) > max(limit, len(original_text)) or Counter(PLACEHOLDER.findall(text)) != Counter(
-            PLACEHOLDER.findall(original_text)
-        ):
+        if len(text) > max(limit, len(original_text)):
             if method != "manual":
                 raise AIServiceBadGateway()
-            raise ValidationError({name: "Keep the original placeholders and stay within the copy length limit."})
+            raise ValidationError({name: "Stay within the copy length limit."})
+        if method != "manual":
+            if Counter(PLACEHOLDER.findall(text)) != Counter(PLACEHOLDER.findall(original_text)):
+                raise AIServiceBadGateway()
+        else:
+            unknown = sorted(set(extract_placeholders(text)) - VALID_PLACEHOLDERS)
+            if unknown:
+                raise ValidationError({name: f"Replace unsupported placeholders {', '.join(unknown)}."})
     return [name for name in original if original[name] != revised[name]]
 
 

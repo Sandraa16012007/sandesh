@@ -237,8 +237,8 @@ def test_edit_channel_translation_validates_scope_and_placeholders(draft, client
     first = completed_results(client, url, ["ml"])[0]["translation"]
     endpoint = f"{url}/{first['id']}/revisions"
     assert APIClient().post(endpoint, {"subject": "സമയം"}, format="json").status_code == 401
-    assert client.post(endpoint, {"content": "Missing placeholder"}, format="json").status_code == 400
-    assert client.post(endpoint, {"channel": "EMAIL", "content": "Channel missing"}, format="json").status_code == 400
+    assert client.post(endpoint, {"content": "Unsupported {{unknown_field}}"}, format="json").status_code == 400
+    assert client.post(endpoint, {"channel": "EMAIL", "content": "Channel {{unknown_field}}"}, format="json").status_code == 400
     assert client.post(endpoint, {"channel": "SMS", "subject": "Message without subject"}, format="json").status_code == 400
     assert client.post(endpoint, {"subject": "  "}, format="json").status_code == 400
 

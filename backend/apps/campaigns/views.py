@@ -25,6 +25,7 @@ from apps.accounts.permissions import (
     HasCampaignsManage,
     HasCampaignsView,
     HasSegmentsView,
+    IsAdminRole,
 )
 from apps.audit_logs.constants import AuditAction
 from apps.audit_logs.models import AuditLog
@@ -127,16 +128,22 @@ class CampaignViewSet(viewsets.GenericViewSet):
             "reject",
             "revert_to_draft",
             "cancel",
-            "link_template",
-            "set_default_template",
-            "unlink_template",
+        }:
+            return [IsAdminRole()]
+        if self.action in {
             "review_draft_translation",
             "approve_content_review",
             "reject_content_review",
+        }:
+            return [HasCampaignsManage(), CanApproveCampaign()]
+        if self.action in {
+            "link_template",
+            "set_default_template",
+            "unlink_template",
             "link_content_review_template",
             "list_matching_reviewed_templates",
         }:
-            return [HasCampaignsManage(), CanApproveCampaign()]
+            return [CanManageCampaign()]
         if self.action in {"create"}:
             return [HasCampaignsCreate()]
         if self.action == "personalize_generated_content":

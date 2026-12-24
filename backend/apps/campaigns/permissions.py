@@ -45,7 +45,7 @@ class CanManageCampaign(BasePermission):
             return True
         if (
             user_has_permission(user, PermissionCode.CAMPAIGNS_CREATE)
-            and getattr(obj, "created_by_id", None) == user.pk
+            and getattr(obj, "status", None) in {CampaignStatus.DRAFT, CampaignStatus.PENDING_APPROVAL}
         ):
             return True
         return False
@@ -80,7 +80,9 @@ class CanSubmitCampaign(BasePermission):
 class CanDeleteCampaign(CanManageCampaign):
     def has_object_permission(self, request, view, obj):
         return user_has_permission(request.user, PermissionCode.CAMPAIGNS_MANAGE) or (
-            obj.status == CampaignStatus.DRAFT and super().has_object_permission(request, view, obj)
+            obj.status == CampaignStatus.DRAFT
+            and getattr(obj, "created_by_id", None) == request.user.pk
+            and user_has_permission(request.user, PermissionCode.CAMPAIGNS_CREATE)
         )
 
 

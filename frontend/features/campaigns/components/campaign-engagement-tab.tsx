@@ -65,7 +65,7 @@ export function CampaignEngagementTab({ campaignId, runId, onSelectRun }: {
             </dd>
           </div>)}
         </dl>
-        <p className="text-xs text-[#5B607A]">Clicks are unique tracked link visits. Mailpit and simulated channels do not report opens.</p>
+        <p className="text-xs text-[#5B607A]">Clicks are unique tracked link visits. Local and sandbox channels do not report opens.</p>
         <p className="text-xs text-[#5B607A]">Updated {formatInstant(summary.as_of)} IST</p>
       </>}
     </DistributionPanel>
@@ -106,7 +106,7 @@ function Breakdown({ summary }: { summary: EngagementSummary }) {
               <h3 className="text-sm font-semibold">{CHANNEL_LABEL[group.channel]} · {group.language ? languageName(group.language) : "No sent language"}</h3>
               {group.providers.map(provider => <Badge key={provider} size="sm" showDot={false}
                 variant={provider === "brevo" ? "warning" : provider === "mailpit" ? "teal" : "purple"}>
-                {provider === "mock" ? `${SIMULATION_LABEL[group.channel]} · simulated` : provider === "mailpit" ? "Mailpit · local"
+                {provider === "mock" ? `${SIMULATION_LABEL[group.channel]} · sandbox` : provider === "mailpit" ? "Mailpit · local"
                   : provider === "brevo_fixture" ? "Brevo · fixture" : provider === "brevo" ? "Brevo · live" : provider}
               </Badge>)}
             </div>

@@ -5,7 +5,7 @@ import type { DeliveryStatus, DistributionChannel, ProviderReadiness, RunStatus 
 export const controlClass = "w-full rounded-lg border border-[#E3E1F1] bg-white px-3 py-2 text-sm text-[#0F1222] focus-visible:outline-2 focus-visible:outline-[#6D4FD3] disabled:opacity-50";
 export const labelClass = "block space-y-1.5 text-xs font-semibold text-[#5B607A]";
 export const CHANNEL_LABEL: Record<DistributionChannel, string> = { EMAIL: "Email", SMS: "SMS", WHATSAPP: "WhatsApp", PUSH: "Push" };
-export const SIMULATION_LABEL: Partial<Record<DistributionChannel, string>> = { SMS: "Mock SMS", WHATSAPP: "Mock WhatsApp", PUSH: "Mock Push" };
+export const SIMULATION_LABEL: Partial<Record<DistributionChannel, string>> = { SMS: "SMS", WHATSAPP: "WhatsApp", PUSH: "Push" };
 export const ZONES = { "Asia/Kolkata": "India (IST, UTC+05:30)", UTC: "UTC" } as const;
 export type ScheduleZone = keyof typeof ZONES;
 
@@ -31,7 +31,7 @@ const languages = new Intl.DisplayNames(["en"], { type: "language" });
 export const languageName = (code: string) => /^[a-z]{2,3}$/i.test(code) ? languages.of(code) ?? code : code;
 export const stateName = (value: DeliveryStatus | RunStatus) => states[value][0];
 export const reasonName = (code: string) => reasons[code] ?? code.toLowerCase().replaceAll("_", " ").replace(/^./, letter => letter.toUpperCase());
-const providerLabels: Record<string, string> = { mailpit: "Mailpit", mock: "Mock SMS", brevo: "Brevo", disabled: "Disabled" };
+const providerLabels: Record<string, string> = { mailpit: "Mailpit", mock: "SMS", brevo: "Brevo", disabled: "Disabled" };
 export const providerName = (provider: string) => providerLabels[provider] ?? provider;
 export const formatInstant = (value: string, zone: ScheduleZone = "Asia/Kolkata") => new Intl.DateTimeFormat("en-IN", {
   dateStyle: "medium", timeStyle: "medium", timeZone: zone,

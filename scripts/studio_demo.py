@@ -201,10 +201,11 @@ def verify_workflow(api_url, ai_url, service_token, password):
 
     ready = manager("GET", campaign_path)
     expect(ready["status"] == "DRAFT" and len(ready["linked_templates"]) == 5, "content approval changed campaign status")
-    manager("POST", campaign_path + "/approve", {}, status=409)
+    admin("POST", campaign_path + "/approve", {}, status=409)
     author("POST", campaign_path + "/submit", {})
     author("POST", campaign_path + "/approve", {}, status=403)
-    approved = manager("POST", campaign_path + "/approve", {})
+    manager("POST", campaign_path + "/approve", {}, status=403)
+    approved = admin("POST", campaign_path + "/approve", {})
     expect(approved["status"] == "APPROVED" and approved["template_snapshot_status"] == "captured", "approval snapshots missing")
     frozen = next(item for item in approved["linked_templates"] if item["template_id"] == english["template_id"])
     manager("PATCH", f"/templates/{english['template_id']}", {"content": "Edited after approval."})
@@ -214,9 +215,10 @@ def verify_workflow(api_url, ai_url, service_token, password):
 
 
 def verify_milestone_3(api_url, password, delivery_fix=False, single_approval=False, multilingual=False):
-    author, manager = Api(api_url), Api(api_url)
+    author, manager, admin = Api(api_url), Api(api_url), Api(api_url)
     author.login(AUTHOR, password)
     manager.login(MANAGER, password)
+    admin.login(ADMIN, password)
     states = manager("GET", "/meta/states")
     delhi = next(state["id"] for state in states if state["code"] == "DL")
     recipients = (
@@ -303,10 +305,11 @@ def verify_milestone_3(api_url, password, delivery_fix=False, single_approval=Fa
                "unexpected linked template language or default")
     expect(author("POST", campaign_path + "/submit", {})["status"] == "PENDING_APPROVAL", "submission failed")
     author("POST", campaign_path + "/approve", {}, status=403)
+    manager("POST", campaign_path + "/approve", {}, status=403)
     if single_approval:
         print("PASS campaign pending with both child content reviews and the Hindi translation still pending", flush=True)
         return manager, campaign_path, member_ids
-    approved = manager("POST", campaign_path + "/approve", {})
+    approved = admin("POST", campaign_path + "/approve", {})
     expect(approved["status"] == "APPROVED" and approved["audience_count_snapshot"] == expected_members
            and approved["template_snapshot_status"] == "captured", "campaign approval snapshots are missing")
     expect({row["language"] for row in approved["linked_templates"]} == {"en", "hi"},
@@ -415,9 +418,9 @@ def verify_engagement(manager, campaign_path, mailpit_url, api_url, webhook_secr
     print("PASS engagement: local email and SMS links, deduplicated actions, local sentiment, revocation, authenticated callback replay", flush=True)
 
 
-def verify_phase_4(manager, campaign_path, mailpit_url, api_url):
-    detail = manager("GET", campaign_path)
-    approved = manager("POST", campaign_path + "/approve", {"copy_revision": detail["approval_summary"]["copy_revision"]})
+def verify_phase_4(manager, campaign_path, mailpit_url, api_url, admin):
+    detail = admin("GET", campaign_path)
+    approved = admin("POST", campaign_path + "/approve", {"copy_revision": detail["approval_summary"]["copy_revision"]})
     expect(approved["status"] == "APPROVED", "single campaign approval failed")
     run_path, _, emails = verify_delivery_fix(manager, campaign_path, mailpit_url)
     public = Api(api_url)
@@ -523,8 +526,10 @@ def main():
             if args.phase_3b:
                 compose("exec", "-T", "backend", "python", "manage.py", "replay_engagement_fixture", "seed", campaign_path.split("/")[-1])
             if args.phase_4_check:
+                admin_client = Api(api_url)
+                admin_client.login(ADMIN, password)
                 mailpit = compose("port", "mailpit", "8025", capture_output=True, text=True).stdout.strip()
-                verify_phase_4(manager, campaign_path, f"http://{mailpit}", api_url)
+                verify_phase_4(manager, campaign_path, f"http://{mailpit}", api_url, admin_client)
             elif args.delivery_fix and not args.phase_2b:
                 mailpit = compose("port", "mailpit", "8025", capture_output=True, text=True).stdout.strip()
                 if args.phase_3a:

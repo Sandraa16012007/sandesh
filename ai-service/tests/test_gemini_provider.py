@@ -6,6 +6,7 @@ WITHOUT consuming any real Gemini quota.
 from unittest.mock import patch
 import pytest
 
+from app.prompts.campaign import SANDESH_SUPPORTED_PLACEHOLDERS, SYSTEM_CAMPAIGN_PROMPT
 from app.providers.gemini_provider import GeminiProvider
 from app.schemas.generation import (
     CampaignCategoryEnum,
@@ -23,12 +24,12 @@ MOCK_GEMINI_JSON_RESPONSE = """{
     {
       "channel": "SMS",
       "subject": null,
-      "content": "Polio Drops Camp this Sun in {{district}}. Protect your child! -{{department}}"
+      "content": "Polio Drops Camp this Sun in {{district}}. Protect your child! -{{organization_name}}"
     },
     {
       "channel": "EMAIL",
       "subject": "National Immunization Day Announcement",
-      "content": "Dear {{recipient_name}}, The {{department}} reminds you of Polio Camp this Sunday."
+      "content": "Dear {{recipient_name}}, {{organization_name}} reminds you of Polio Camp this Sunday."
     }
   ]
 }"""
@@ -58,7 +59,9 @@ async def test_gemini_provider_mocked_success():
         # Check placeholders extracted
         assert "recipient_name" in response.placeholders
         assert "district" in response.placeholders
-        assert "department" in response.placeholders
+        assert "organization_name" in response.placeholders
+        assert "department" not in SANDESH_SUPPORTED_PLACEHOLDERS
+        assert "Do NOT use {{department}}" in SYSTEM_CAMPAIGN_PROMPT
 
 
 @pytest.mark.asyncio

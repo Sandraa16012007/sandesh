@@ -164,7 +164,7 @@ export function TranslationComparison({ source, translation, stale, canEdit, can
                 </>
               )}
               <p className="break-words text-xs text-[#5B607A]">
-                {translation.provider === "mock" ? text.mock : text.model(translation.model)}
+                {translation.provider === "mock" ? "AI" : text.model(translation.model)}
               </p>
             </>
           ) : <p className="text-sm text-[#5B607A]">{text.previewEmpty}</p>}

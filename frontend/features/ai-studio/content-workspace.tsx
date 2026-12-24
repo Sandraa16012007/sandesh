@@ -231,7 +231,7 @@ export function ContentWorkspace({
                     {pending !== "generate" && <SparklesIcon size={16} />}
                     {pending === "generate" ? text.generating : campaignMode ? text.generateCampaign : text.generate}
                   </Button>
-                  {campaignMode && draft && (
+                  {draft && (
                     <>
                       <Button type="button" variant="outline" isLoading={pending === "shorten"} disabled={generatingDisabled || !canRevise} onClick={() => void write("shorten")}>{text.shorten}</Button>
                       <Button type="button" variant="outline" isLoading={pending === "expand"} disabled={generatingDisabled || !canRevise} onClick={() => void write("expand")}>{text.expand}</Button>
@@ -295,7 +295,6 @@ export function ContentWorkspace({
         <section className={panelClass} aria-labelledby="draft-preview-title">
           <h2 id="draft-preview-title" className="font-semibold">{text.preview}</h2>
           {draft?.provider === "gemini" && <p className="mt-1 text-xs text-[#5B607A]">Generated with Gemini · {draft.model}</p>}
-          {draft?.provider === "mock" && <p className="mt-1 text-xs text-[#5B607A]">Generated with the mock provider</p>}
           {draft && <div className="mt-2">
             {campaignMode ? <Link className="text-sm font-semibold text-[#6D4FD3] hover:underline"
               href={studioHref(campaign.id, "quality", { source: draft.id, copy: draft.id })}>Open in Quality &amp; Review</Link>

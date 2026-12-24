@@ -14,7 +14,7 @@ This document outlines intentional architectural boundaries, environment constra
 ### Delivery and engagement
 
 - Mailpit provides local email receipt evidence. Brevo supports allowlisted live email with a shared daily cap. Scheduled SMS, WhatsApp and Push use mock providers. Gmail and TextBee are available through the smoke command.
-- Tracked engagement uses expiring links and stored recipient responses. Mailpit and simulators do not report email opens. Brevo open and proxy-open counts depend on available provider evidence. See the [Milestone 3 guide](milestone-3-phase-1a.md).
+- Tracked engagement uses expiring links and stored recipient responses. Mailpit and simulators do not report email opens. Brevo open and proxy-open counts depend on available provider evidence. See the [Distribution & Delivery guide](distribution-delivery.md).
 
 ---
 

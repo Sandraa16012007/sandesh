@@ -397,7 +397,7 @@ class TestDraftEditDelete:
         resp = client.patch(detail_url(campaign.pk), {"title": "Manager Edit"}, format="json")
         assert resp.status_code == status.HTTP_200_OK
 
-    def test_comm_team_cannot_edit_others_draft(self, comm_user, manager_user, active_segment):
+    def test_comm_team_can_edit_others_draft(self, comm_user, manager_user, active_segment):
         client = APIClient()
         authenticate(client, comm_user)
         start = timezone.now() + timezone.timedelta(days=1)
@@ -407,8 +407,8 @@ class TestDraftEditDelete:
             category="HEALTH_AWARENESS", objectives="obj", segment=active_segment,
             start_at=start, end_at=end, status="DRAFT", created_by=manager_user,
         )
-        resp = client.patch(detail_url(campaign.pk), {"title": "Nope"}, format="json")
-        assert resp.status_code == status.HTTP_403_FORBIDDEN
+        resp = client.patch(detail_url(campaign.pk), {"title": "Comm Team Edit"}, format="json")
+        assert resp.status_code == status.HTTP_200_OK
 
     def test_comm_team_can_edit_own_draft(self, comm_user, active_segment):
         client = APIClient()
@@ -530,9 +530,9 @@ class TestStatusTransitions:
         ).exists()
         assert AuditLog.objects.filter(action="campaign.submit", entity_type="campaign").exists()
 
-    def test_pending_to_approved(self, manager_user, active_segment):
+    def test_pending_to_approved(self, admin_user, manager_user, active_segment):
         client = APIClient()
-        authenticate(client, manager_user)
+        authenticate(client, admin_user)
         start = timezone.now() + timezone.timedelta(days=1)
         end = timezone.now() + timezone.timedelta(days=2)
         campaign = Campaign.objects.create(
@@ -548,9 +548,9 @@ class TestStatusTransitions:
         assert campaign.audience_count_snapshot is not None
         assert AuditLog.objects.filter(action="campaign.approve", entity_type="campaign").exists()
 
-    def test_pending_to_draft_reject_requires_reason(self, manager_user, active_segment):
+    def test_pending_to_draft_reject_requires_reason(self, admin_user, manager_user, active_segment):
         client = APIClient()
-        authenticate(client, manager_user)
+        authenticate(client, admin_user)
         start = timezone.now() + timezone.timedelta(days=1)
         end = timezone.now() + timezone.timedelta(days=2)
         campaign = Campaign.objects.create(
@@ -568,9 +568,9 @@ class TestStatusTransitions:
         assert campaign.status == CampaignStatus.DRAFT
         assert campaign.status_reason == "Needs work"
 
-    def test_approved_to_draft_revert_requires_reason(self, manager_user, active_segment):
+    def test_approved_to_draft_revert_requires_reason(self, admin_user, manager_user, active_segment):
         client = APIClient()
-        authenticate(client, manager_user)
+        authenticate(client, admin_user)
         start = timezone.now() + timezone.timedelta(days=1)
         end = timezone.now() + timezone.timedelta(days=2)
         campaign = Campaign.objects.create(
@@ -598,9 +598,9 @@ class TestStatusTransitions:
         assert ct.subject_snapshot == ""
         assert ct.content_snapshot == ""
 
-    def test_cancel_requires_reason(self, manager_user, active_segment):
+    def test_cancel_requires_reason(self, admin_user, manager_user, active_segment):
         client = APIClient()
-        authenticate(client, manager_user)
+        authenticate(client, admin_user)
         start = timezone.now() + timezone.timedelta(days=1)
         end = timezone.now() + timezone.timedelta(days=2)
         campaign = Campaign.objects.create(
@@ -632,9 +632,9 @@ class TestStatusTransitions:
         assert resp.status_code == status.HTTP_409_CONFLICT
         assert resp.data["error"]["code"] == "invalid_transition"
 
-    def test_terminal_cannot_transition(self, manager_user, active_segment):
+    def test_terminal_cannot_transition(self, admin_user, manager_user, active_segment):
         client = APIClient()
-        authenticate(client, manager_user)
+        authenticate(client, admin_user)
         start = timezone.now() + timezone.timedelta(days=1)
         end = timezone.now() + timezone.timedelta(days=2)
         campaign = Campaign.objects.create(
@@ -645,9 +645,9 @@ class TestStatusTransitions:
         resp = client.post(cancel_url(campaign.pk), {"reason": "x"}, format="json")
         assert resp.status_code == status.HTTP_409_CONFLICT
 
-    def test_cancel_from_draft_pending_approved(self, manager_user, active_segment):
+    def test_cancel_from_draft_pending_approved(self, admin_user, manager_user, active_segment):
         client = APIClient()
-        authenticate(client, manager_user)
+        authenticate(client, admin_user)
         start = timezone.now() + timezone.timedelta(days=1)
         end = timezone.now() + timezone.timedelta(days=2)
         for idx, camp_status in enumerate(["DRAFT", "PENDING_APPROVAL", "APPROVED"]):
@@ -669,7 +669,7 @@ class TestStatusTransitions:
 
 @pytest.mark.django_db
 class TestRolePermissions:
-    def test_submit_creator_or_manage(self, comm_user, manager_user, active_segment):
+    def test_submit_creator_or_manage(self, comm_user, manager_user, admin_user, active_segment):
         # Comm team can submit own draft.
         client = APIClient()
         authenticate(client, comm_user)
@@ -688,10 +688,20 @@ class TestRolePermissions:
         resp = client.post(approve_url(campaign.pk), {}, format="json")
         assert resp.status_code == status.HTTP_403_FORBIDDEN
 
-        # Manager can approve.
+        # Campaign manager cannot approve/reject/cancel (admin-only).
         client = APIClient()
         authenticate(client, manager_user)
         campaign.refresh_from_db()
+        resp = client.post(approve_url(campaign.pk), {}, format="json")
+        assert resp.status_code == status.HTTP_403_FORBIDDEN
+        resp = client.post(reject_url(campaign.pk), {"reason": "nope"}, format="json")
+        assert resp.status_code == status.HTTP_403_FORBIDDEN
+        resp = client.post(cancel_url(campaign.pk), {"reason": "nope"}, format="json")
+        assert resp.status_code == status.HTTP_403_FORBIDDEN
+
+        # Admin can approve.
+        client = APIClient()
+        authenticate(client, admin_user)
         resp = client.post(approve_url(campaign.pk), {}, format="json")
         assert resp.status_code == status.HTTP_200_OK
 
@@ -778,7 +788,7 @@ class TestTemplateGuard:
 
 @pytest.mark.django_db
 class TestLogging:
-    def test_status_log_created_on_transition(self, manager_user, active_segment):
+    def test_status_log_created_on_transition(self, admin_user, manager_user, active_segment):
         client = APIClient()
         authenticate(client, manager_user)
         start = timezone.now() + timezone.timedelta(days=1)
@@ -790,13 +800,14 @@ class TestLogging:
         )
         link_template(campaign, 14)
         client.post(submit_url(campaign.pk), {}, format="json")
+        authenticate(client, admin_user)
         client.post(approve_url(campaign.pk), {}, format="json")
         logs = CampaignStatusLog.objects.filter(campaign=campaign).order_by("created_at")
         statuses = [log.to_status for log in logs]
         assert "PENDING_APPROVAL" in statuses
         assert "APPROVED" in statuses
         # Actor recorded
-        assert logs.filter(to_status="APPROVED").first().actor_id == manager_user.pk
+        assert logs.filter(to_status="APPROVED").first().actor_id == admin_user.pk
 
     def test_history_endpoint(self, manager_user, active_segment):
         client = APIClient()
@@ -885,9 +896,9 @@ class TestCampaignFiltersAndSnapshots:
         assert resp.data["template_snapshot_status"] == "not_applicable"
         assert resp.data["status_logs"][0]["action"] == "Submitted for approval"
 
-    def test_approval_snapshot_matches_live_count(self, manager_user, active_segment):
+    def test_approval_snapshot_matches_live_count(self, admin_user, manager_user, active_segment):
         client = APIClient()
-        authenticate(client, manager_user)
+        authenticate(client, admin_user)
         campaign = self._campaign(
             manager_user, active_segment, code="CMP-2026-70005", status="PENDING_APPROVAL"
         )

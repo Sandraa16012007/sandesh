@@ -178,7 +178,7 @@ def test_personalization_source_segments_and_permissions(draft, targets, archive
         email="non-owner@example.org", full_name="Non owner", role=UserRole.COMMUNICATION_TEAM, status=UserStatus.ACTIVE,
     )
     client.force_authenticate(non_owner)
-    assert client.post(url, payload, format="json").status_code == 403
+    assert client.post(url, payload, format="json").status_code == 201
     client.force_authenticate(manager_user)
     other = Campaign.objects.create(code="CMP-2026-00402", title="Other campaign", created_by=manager_user)
     wrong_campaign_url = f"/api/v1/campaigns/{other.pk}/generated-content/{draft.pk}/personalizations"
@@ -187,7 +187,7 @@ def test_personalization_source_segments_and_permissions(draft, targets, archive
         assert client.post(url, {"segment_ids": [segment_id]}, format="json").status_code == 400
     Campaign.objects.filter(pk=draft.campaign_id).update(status=CampaignStatus.APPROVED)
     assert client.post(url, payload, format="json").status_code == 400
-    upstream.assert_not_called()
+    assert upstream.call_count == 1
     Campaign.objects.filter(pk=draft.campaign_id).update(status=CampaignStatus.DRAFT)
     assert client.post(url, payload, format="json").status_code == 201
 

@@ -67,6 +67,7 @@ campaign_templates_detail = CampaignViewSet.as_view(
 
 urlpatterns = [
     path("/<int:pk>/copy", CampaignViewSet.as_view({"patch": "edit_campaign_copy"}), name="campaign-copy"),
+    path("/<int:pk>/approved-copy", DistributionViewSet.as_view({"patch": "update_approved_copy"}), name="campaign-approved-copy"),
     path("/<int:pk>/analytics", CampaignAnalyticsView.as_view(), name="campaign-analytics"),
     path("/<int:pk>/runs/<int:run_id>/analytics", CampaignAnalyticsView.as_view(), name="campaign-run-analytics"),
     path("/<int:pk>/generated-content/<int:content_id>/template", campaign_review_template, name="campaign-copy-template"),

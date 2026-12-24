@@ -96,11 +96,6 @@ def approval_problems(links, frozen, variants=None, campaign=None, render_values
                               for field, message in field_problems(channel, copy["subject"], copy["body"]))
             for field, value in copy.items():
                 tokens = set(extract_placeholders(value))
-                if language != link.language_id:
-                    missing = Counter(extract_placeholders((original or {}).get(field, ""))) - Counter(extract_placeholders(value))
-                    if missing:
-                        issues.append({"channel": channel, "language": language, "field": field,
-                                       "message": f"Restore the original placeholders {', '.join(sorted(missing))}."})
                 if campaign and render_values is not None:
                     for token in missing_campaign_values(campaign, language, tokens, render_values):
                         issues.append({"channel": channel, "language": language, "field": field,

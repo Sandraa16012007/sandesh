@@ -93,11 +93,12 @@ def revise(draft, *, parent=None, **changes):
 
 
 def test_single_template_freezes_pending_translation_and_resolves_run_three_placeholders(
-    draft, manager_user, settings, monkeypatch, language, state,
+    draft, manager_user, admin_user, settings, monkeypatch, language, state,
 ):
     settings.CAMPAIGN_ORGANIZATION_NAME = ""
     settings.CAMPAIGN_CONTACT_INFO = ""
     settings.CAMPAIGN_EMAIL_PROVIDER = "mailpit"
+    settings.CAMPAIGN_ENGAGEMENT_ENABLED = False
     from apps.organizations.models import Organization
     Organization.objects.update(is_active=False)
     api = APIClient()
@@ -119,10 +120,12 @@ def test_single_template_freezes_pending_translation_and_resolves_run_three_plac
                                       preferred_language=member_language, email=f"{member_language.code}@example.test",
                                       consent_given=True, consent_email=True)
     assert api.post(path + "/submit").status_code == 200
+    api.force_authenticate(admin_user)
     failed = api.post(path + "/approve")
     assert failed.status_code == 400
     errors = str(failed.data)
-    assert all(value in errors for value in ("ANY / hi / body", "organization_name", "contact_info", "Restore"))
+    assert all(value in errors for value in ("ANY / hi / body", "organization_name", "contact_info"))
+    assert "Restore" not in errors
     draft.campaign.refresh_from_db()
     assert draft.campaign.status == CampaignStatus.PENDING_APPROVAL
     assert draft.campaign.linked_templates.get().snapshot_at is None
@@ -136,6 +139,7 @@ def test_single_template_freezes_pending_translation_and_resolves_run_three_plac
     assert len(reloaded["linked_templates"]) == 1
     report = reloaded["approval_summary"]
     assert {copy["language"] for copy in report["copies"]} == {"en", "hi"}
+    api.force_authenticate(admin_user)
     approved = api.post(path + "/approve", {"copy_revision": report["copy_revision"]}, format="json")
     assert approved.status_code == 200, approved.data
     assert approved.data["approval_summary"]["ready"]
@@ -162,17 +166,16 @@ def test_owner_submits_manager_decides_and_comments_stay_out_of_audit(draft, api
     assert ContentReview.objects.count() == 1
     assert api.post(f"{url}/approve").status_code == 403
     assert api.post(f"{url}/reject", {"comment": "Incorrect"}).status_code == 403
-    assert api.post(f"{url}/template", {"name": "Test"}).status_code == 403
+    assert api.post(f"{url}/template", {"name": "Test"}).status_code == 201
+    draft.campaign.linked_templates.all().delete()
 
     draft.campaign.created_by = manager_user
     draft.campaign.save(update_fields=["created_by"])
-    assert api.post(f"{base}/quality-check").status_code == 403
-    assert api.post(f"{url}/submit").status_code == 403
-    draft.campaign.created_by = comm_user
-    draft.campaign.save(update_fields=["created_by"])
-
+    assert api.post(f"{base}/quality-check").status_code == 200
     submitted = api.post(f"{url}/submit", {"comment": "Please check the hours."})
     assert submitted.data["status"] == "PENDING_REVIEW"
+    draft.campaign.created_by = comm_user
+    draft.campaign.save(update_fields=["created_by"])
     assert submitted.data["submitted_by"] == comm_user.pk and submitted.data["submitted_at"]
     api.force_authenticate(manager_user)
     assert api.get(f"{url}/template?channel_hint=ANY").status_code == 200
@@ -193,10 +196,24 @@ def test_owner_submits_manager_decides_and_comments_stay_out_of_audit(draft, api
     assert draft.campaign.status_logs.count() == 0
 
 
-def test_blocked_report_and_request_changes_require_a_new_revision(draft, api, screener, manager_user):
+def test_blocked_report_can_override_and_request_changes_require_a_new_revision(draft, api, screener, manager_user):
     blocked = revise(draft, subject="Blocked")
     url = review_url(api, blocked)
-    assert api.post(f"{url}/submit").data["error"]["code"] == "quality_blocked"
+    submitted = api.post(f"{url}/submit")
+    assert submitted.status_code == 200
+    assert submitted.data["status"] == "PENDING_REVIEW"
+    assert AuditLog.objects.filter(
+        action=AuditAction.CONTENT_REVIEW_SUBMIT,
+        changes__quality_override=True,
+    ).exists()
+    api.force_authenticate(manager_user)
+    approved = api.post(f"{url}/approve")
+    assert approved.status_code == 200
+    assert approved.data["status"] == "APPROVED"
+    assert AuditLog.objects.filter(
+        action=AuditAction.CONTENT_REVIEW_APPROVE,
+        changes__quality_override=True,
+    ).exists()
     warned = revise(draft, subject="Unverified")
     url = review_url(api, warned)
     assert api.post(f"{url}/submit").data["report"]["status"] == "WARNING"
@@ -256,7 +273,7 @@ def approve_copy(api, draft, manager):
     return url
 
 
-def test_create_reviewed_template_and_preserve_campaign_approval_snapshots(draft, api, screener, manager_user):
+def test_create_reviewed_template_and_preserve_campaign_approval_snapshots(draft, api, screener, manager_user, admin_user):
     url = approve_copy(api, draft, manager_user)
     linked = api.post(f"{url}/template", {"name": "Reviewed library hours", "channel_hint": "EMAIL"})
     assert linked.status_code == 201, linked.data
@@ -274,6 +291,7 @@ def test_create_reviewed_template_and_preserve_campaign_approval_snapshots(draft
     assert api.post(f"{campaign_url(draft)}/submit").data["status"] == "PENDING_APPROVAL"
     template.content = ""
     template.save(update_fields=["content"])
+    api.force_authenticate(admin_user)
     invalid = api.post(f"{campaign_url(draft)}/approve")
     assert invalid.status_code == 400
     assert invalid.data["error"]["details"]["copy"] == ["EMAIL / en / body: Enter a message body."]
@@ -323,7 +341,7 @@ def test_review_candidates_audit_and_controlled_relink(draft, api, screener, man
     assert api.get(f"{candidates}/{draft.pk}").data["stale"]
 
 
-def test_link_existing_matching_template_keeps_selected_copy_after_source_revision(draft, api, screener, manager_user, language_en):
+def test_link_existing_matching_template_keeps_selected_copy_after_source_revision(draft, api, screener, manager_user, admin_user, language_en):
     url = approve_copy(api, draft, manager_user)
     template = MessageTemplate.objects.create(
         name="Reusable notice", language=language_en, category=draft.campaign.category,
@@ -337,11 +355,12 @@ def test_link_existing_matching_template_keeps_selected_copy_after_source_revisi
     assert MessageTemplate.objects.count() == 1
     revise(draft, parent=draft, subject="New revision")
     assert api.post(f"{campaign_url(draft)}/submit").data["status"] == "PENDING_APPROVAL"
+    api.force_authenticate(admin_user)
     assert api.post(f"{campaign_url(draft)}/approve").data["status"] == "APPROVED"
     assert MessageTemplate.objects.filter(pk=template.pk).exists()
 
 
-def test_one_approval_dispatches_pending_reviews_and_translation(draft, api, screener, manager_user, monkeypatch, state, settings):
+def test_one_approval_dispatches_pending_reviews_and_translation(draft, api, screener, manager_user, admin_user, monkeypatch, state, settings):
     from apps.audience.models import AudienceMember
     from apps.campaigns import distribution_worker
     from apps.campaigns.distribution_models import CampaignOccurrence
@@ -359,9 +378,8 @@ def test_one_approval_dispatches_pending_reviews_and_translation(draft, api, scr
     reviews = [review_url(api, copy) for copy in (draft, translation)]
     for path in reviews:
         assert api.post(path + "/submit").status_code == 200
-    assert api.post(content_url(draft) + "/template", {"name": "English included"}).status_code == 403
-    api.force_authenticate(manager_user)
     assert api.post(content_url(draft) + "/template", {"name": "English included"}).status_code == 201
+    api.force_authenticate(manager_user)
     campaign = campaign_url(draft)
     assert api.post(campaign + "/submit").status_code == 200
     assert api.post(content_url(translation) + "/template", {"name": "Hindi included"}).status_code == 201
@@ -369,6 +387,7 @@ def test_one_approval_dispatches_pending_reviews_and_translation(draft, api, scr
         AudienceMember.objects.create(full_name=language, preferred_language_id=language, state=state,
                                       email=f"copy-{index}@example.test", phone=f"+1202555010{index}",
                                       consent_given=True, consent_email=True, consent_sms=True, consent_source="test")
+    api.force_authenticate(admin_user)
     approved = api.post(campaign + "/approve")
     assert approved.status_code == 200 and approved.data["approval_summary"]["ready"]
     assert set(ContentReview.objects.values_list("status", flat=True)) == {"PENDING_REVIEW"}

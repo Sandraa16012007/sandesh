@@ -99,7 +99,12 @@ def test_permissions_probe_audit_and_scoped_reads(delivery_campaign, actors, set
     assert readiness.data["EMAIL"] == {"provider": "mailpit", "ready": True, "reason_code": "", "mode": "local",
                                        "live_daily_cap": settings.CAMPAIGN_EMAIL_LIVE_DAILY_CAP, "allowlist_configured": None,
                                        "engagement_link_enabled": False}
-    assert author.post(f.path + "/schedule", {"channels": ["EMAIL"]}, format="json").status_code == 403
+    assert author.post(f.path + "/schedule", {"channels": ["WHATSAPP"]}, format="json",
+                       HTTP_IDEMPOTENCY_KEY="comm-wa-denied").status_code == 403
+    assert author.post(f.path + "/schedule", {"channels": ["EMAIL"]}, format="json",
+                       HTTP_IDEMPOTENCY_KEY="comm-email-ok").status_code == 201
+    comm_sched = author.get(f.path + "/schedules").data["results"][0]["id"]
+    assert author.post(f"{f.path}/schedules/{comm_sched}/cancel", {}).status_code == 200
     assert f.manager.post(f.path + "/provider-test-send", {}).status_code == 403
     assert admin.post(f.path + "/provider-test-send", {"channel": "SMS", "destination": "+12025550101"},
                       format="json").data["result"] == "dry_run"
@@ -123,7 +128,7 @@ def test_permissions_probe_audit_and_scoped_reads(delivery_campaign, actors, set
     assert "recipient_id" not in public and "provider_message_id" not in public["attempts"][0]
     assert private["recipient_id"] and private["attempts"][0]["provider_message_id"] == "provider-id"
     assert "@example.test" not in str(private)
-    assert author.post(f"{deliveries}/{private['id']}/retry", {}).status_code == 403
+    assert author.post(f"{deliveries}/{private['id']}/retry", {}).status_code == 409
     other = Campaign.objects.create(code="CMP-OTHER", title="Other", category="PUBLIC_AWARENESS")
     assert f.manager.get(f"/api/v1/campaigns/{other.pk}/runs/{run.pk}/deliveries").status_code == 404
 
@@ -217,15 +222,16 @@ def test_recurrence_rescheduling_and_limited_catch_up(delivery_campaign, cadence
     assert runs[2].status == "CANCELLED"
 
 
-def test_membership_snapshot_optout_current_contact_and_cancellation(delivery_campaign):
+def test_membership_snapshot_optout_current_contact_and_cancellation(delivery_campaign, actors):
     f = delivery_campaign
+    admin = client(actors[UserRole.ADMIN])
     first = f.member("en", "0101")
     second = f.member("en", "0102")
     run = start(f)
     f.member("en", "0103")
     AudienceMember.objects.filter(pk=first.pk).update(is_unsubscribed=True)
     AudienceMember.objects.filter(pk=second.pk).update(email="updated@example.test")
-    assert f.manager.post(f.path + "/revert-to-draft", {"reason": "Edit"}, format="json").status_code == 409
+    assert admin.post(f.path + "/revert-to-draft", {"reason": "Edit"}, format="json").status_code == 409
     attempt = distribution_worker.claim_message(run.messages.get(recipient_id=second.pk, channel="EMAIL").pk, timezone.now())
     distribution_worker.perform_attempt(attempt)
     assert f.send.call_args.args[1].destination == "updated@example.test"
@@ -233,7 +239,8 @@ def test_membership_snapshot_optout_current_contact_and_cancellation(delivery_ca
     distribution_worker.perform_attempt(distribution_worker.claim_message(opted_out.pk, timezone.now()))
     opted_out.refresh_from_db()
     assert opted_out.reason_code == "GLOBAL_OPT_OUT" and f.send.call_count == 1
-    assert f.manager.post(f.path + "/cancel", {"reason": "Withdraw notice"}, format="json").status_code == 200
+    assert f.manager.post(f.path + "/cancel", {"reason": "Withdraw notice"}, format="json").status_code == 403
+    assert admin.post(f.path + "/cancel", {"reason": "Withdraw notice"}, format="json").status_code == 200
     distribution_worker.dispatch_due()
     assert set(run.messages.values_list("recipient_id", flat=True)) == {first.pk, second.pk}
     assert Counter(run.messages.values_list("status", flat=True)) == Counter(ACCEPTED=1, SKIPPED=1, CANCELLED=2)
@@ -346,7 +353,8 @@ def test_cancel_between_claim_and_send_and_delete_only_after_attempt_finishes(de
     distribution_worker.perform_attempt(claimed)
     assert run.messages.get().status == "CANCELLED"
     f.send.assert_not_called()
-    assert f.manager.post(f.path + "/revert-to-draft", {"reason": "Update copy"}, format="json").status_code == 200
+    assert f.manager.post(f.path + "/revert-to-draft", {"reason": "Update copy"}, format="json").status_code == 403
+    assert client(actors[UserRole.ADMIN]).post(f.path + "/revert-to-draft", {"reason": "Update copy"}, format="json").status_code == 200
     assert run.messages.exists()
     assert client(actors[UserRole.COMMUNICATION_TEAM]).delete(f.path).status_code == 403
     assert f.manager.delete(f.path).status_code == 204
@@ -392,7 +400,7 @@ def test_sms_segment_encoding_counts_rendered_units():
     assert sms_size("😀" * 36) == ("UCS-2", 2)
 
 
-def test_approval_warns_about_current_delivery_exclusions_and_omits_department(delivery_campaign):
+def test_approval_warns_about_current_delivery_exclusions_and_omits_department(delivery_campaign, actors):
     f = delivery_campaign
     f.campaign.status = CampaignStatus.PENDING_APPROVAL
     f.campaign.save(update_fields=["status"])
@@ -412,7 +420,8 @@ def test_approval_warns_about_current_delivery_exclusions_and_omits_department(d
     assert warnings["MISSING_CONTACT"]["count"] == 1
     assert warnings["MISSING_APPROVED_TRANSLATION"]["language"] == "ta"
 
-    response = f.manager.post(f.path + "/approve", {"copy_revision": report["copy_revision"]}, format="json")
+    assert f.manager.post(f.path + "/approve", {"copy_revision": report["copy_revision"]}, format="json").status_code == 403
+    response = client(actors[UserRole.ADMIN]).post(f.path + "/approve", {"copy_revision": report["copy_revision"]}, format="json")
     assert response.status_code == 200, response.data
     link.refresh_from_db()
     assert link.content_snapshot == "Library hours for {{city}}"

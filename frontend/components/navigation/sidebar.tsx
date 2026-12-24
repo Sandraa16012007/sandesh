@@ -12,14 +12,11 @@ import {
   CampaignsIcon,
   SparklesIcon,
   TemplatesIcon,
-  AuditLogsIcon,
-  SettingsIcon,
   CloseIcon,
   AnalyticsIcon,
   IntegrationsIcon,
   ProfileIcon,
 } from "@/components/icons";
-import { SystemStatus } from "@/features/dashboard/components/system-status";
 import { useAppDispatch, useAppSelector } from "@/lib/store";
 import { clearAuth } from "@/features/auth/authSlice";
 import { logoutApi } from "@/api/auth";
@@ -77,25 +74,6 @@ function NavLinkItem({
   );
 }
 
-interface DisabledNavItemProps {
-  icon: React.FC<{ size?: number | string; className?: string }>;
-  label: string;
-}
-
-function DisabledNavItem({ icon: Icon, label }: DisabledNavItemProps) {
-  return (
-    <div className="group flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium text-[#9EA2B8] cursor-not-allowed opacity-60 select-none">
-      <div className="flex items-center gap-3">
-        <Icon size={19} className="text-[#9EA2B8] shrink-0" />
-        <span>{label}</span>
-      </div>
-      <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded-full bg-[#EBE8F7] text-[#9EA2B8] shrink-0">
-        Soon
-      </span>
-    </div>
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Role label map
 // ---------------------------------------------------------------------------
@@ -133,8 +111,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const canCampaigns = usePermission("campaigns.view");
   const canTemplates = usePermission("templates.view");
   const canUsers = usePermission("users.manage");
-  const canSettings = usePermission("org.manage");
-  const canAudit = usePermission("audit.view");
 
   // Read-only badges for Communication Team
   const audienceReadOnly = useIsReadOnly("audience");
@@ -172,7 +148,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return pathname === href || pathname.startsWith(`${href}/`);
   };
 
-  const hasAdminSection = canUsers || canSettings || canAudit;
+  const hasAdminSection = canUsers;
 
   const navContent = (
     <div className="flex flex-col h-full justify-between overflow-y-auto">
@@ -270,9 +246,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
             />
           )}
 
-          {canCampaigns && <NavLinkItem href="/integrations" icon={IntegrationsIcon} label="Integrations"
-            active={isActive("/integrations")} onClick={onClose} />}
-          <DisabledNavItem icon={AnalyticsIcon} label="Analytics" />
+          {canCampaigns && (
+            <NavLinkItem
+              href="/analytics"
+              icon={AnalyticsIcon}
+              label="Analytics"
+              active={isActive("/analytics")}
+              onClick={onClose}
+            />
+          )}
 
           {/* Administration section — only if user has at least one admin permission */}
           {hasAdminSection && (
@@ -286,40 +268,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
 
           {canUsers && (
-            <NavLinkItem
-              href="/users"
-              icon={UsersIcon}
-              label="Users"
-              active={isActive("/users")}
-              onClick={onClose}
-            />
-          )}
-          {canSettings && (
-            <NavLinkItem
-              href="/settings"
-              icon={SettingsIcon}
-              label="Settings"
-              active={isActive("/settings")}
-              onClick={onClose}
-            />
-          )}
-          {canAudit && (
-            <NavLinkItem
-              href="/audit-logs"
-              icon={AuditLogsIcon}
-              label="Audit Log"
-              active={isActive("/audit-logs")}
-              onClick={onClose}
-            />
+            <>
+              <NavLinkItem
+                href="/users"
+                icon={UsersIcon}
+                label="Users"
+                active={isActive("/users")}
+                onClick={onClose}
+              />
+              <NavLinkItem
+                href="/integrations"
+                icon={IntegrationsIcon}
+                label="Integrations"
+                active={isActive("/integrations")}
+                onClick={onClose}
+              />
+            </>
           )}
         </nav>
       </div>
 
       {/* Bottom Section */}
       <div className="p-4 space-y-3.5 border-t border-[#E3E1F1]/70 bg-gradient-to-b from-transparent to-[#FAF9FD]/50">
-        {/* System Status component */}
-        <SystemStatus />
-
         {/* Profile Link — always visible for authenticated users */}
         <Link
           href="/profile"

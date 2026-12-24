@@ -1,5 +1,6 @@
 import { isAxiosError } from "axios";
 import { apiClient } from "./client";
+import type { Campaign } from "@/types/campaigns";
 import type {
   DeliveryContent, DeliveryFilters, DistributionChannel, DistributionDelivery, DistributionPage, DistributionRun,
   DistributionRunDetail, DistributionSchedule, EngagementSummary, ProbeResult, ReachEstimate, Readiness, SchedulePayload,
@@ -54,6 +55,13 @@ export async function cancelSchedule(id: number, scheduleId: number) {
 
 export async function retryDelivery(id: number, runId: number, messageId: number) {
   return (await apiClient.post<DistributionDelivery>(`/campaigns/${id}/runs/${runId}/deliveries/${messageId}/retry`, {})).data;
+}
+
+export async function updateApprovedCopy(
+  id: number,
+  payload: { template_id: number; language: string; subject: string; body: string },
+) {
+  return (await apiClient.patch<Campaign>(`/campaigns/${id}/approved-copy`, payload)).data;
 }
 
 export async function testProvider(id: number, channel: DistributionChannel, destination: string, send: boolean) {

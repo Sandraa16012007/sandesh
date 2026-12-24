@@ -22,7 +22,7 @@ sandesh/
 │   ├── project-structure.md  # Annotated architecture tree (this document)
 │   ├── architecture.md       # Architectural deep-dive & integration flows
 │   ├── known-limitations.md  # Master data, external service limits, Milestone 2+ scope
-│   ├── milestone-3-phase-1a.md # Demo commands, browser walkthroughs, and delivery verification
+│   ├── distribution-delivery.md # Demo commands, browser walkthroughs, and delivery verification
 │   ├── ai-service.md         # Milestone 2 Phase 1: AI Service, Gemini & Rate Limiter guide
 │   └── api/                  # OpenAPI spec, Postman collection & endpoint docs
 ├── ai-service/               # FastAPI AI & multilingual service (Milestone 2)

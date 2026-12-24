@@ -21,24 +21,24 @@ export interface CampaignActionFlags {
  */
 export function getCampaignActions(
   campaign: Pick<Campaign, "status" | "created_by">,
-  user: { id: number; permissions?: string[] } | null
+  user: { id: number; role?: string | null; permissions?: string[] } | null
 ): CampaignActionFlags {
   const isOwner = Boolean(user && campaign.created_by === user.id);
+  const isAdmin = user?.role === "ADMIN";
   const manager = Boolean(user && hasPermission(user, "campaigns.manage"));
-  const creator =
-    isOwner && Boolean(user && hasPermission(user, "campaigns.create"));
-  const canDraftAction = campaign.status === "DRAFT" && (manager || creator);
+  const author = Boolean(user && hasPermission(user, "campaigns.create"));
+  const canAuthorDraft = campaign.status === "DRAFT" && (manager || author);
 
   return {
-    canEdit: canDraftAction,
-    canEditCopy: (campaign.status === "DRAFT" || campaign.status === "PENDING_APPROVAL") && (manager || creator),
-    canSubmit: canDraftAction,
-    canDelete: manager || canDraftAction,
-    canApprove: campaign.status === "PENDING_APPROVAL" && manager,
-    canReject: campaign.status === "PENDING_APPROVAL" && manager,
-    canRevert: (campaign.status === "APPROVED" || campaign.status === "CANCELLED") && manager,
+    canEdit: canAuthorDraft,
+    canEditCopy: (campaign.status === "DRAFT" || campaign.status === "PENDING_APPROVAL") && (manager || author),
+    canSubmit: campaign.status === "DRAFT" && (manager || (isOwner && author)),
+    canDelete: manager || (campaign.status === "DRAFT" && isOwner && author),
+    canApprove: campaign.status === "PENDING_APPROVAL" && isAdmin,
+    canReject: campaign.status === "PENDING_APPROVAL" && isAdmin,
+    canRevert: (campaign.status === "APPROVED" || campaign.status === "CANCELLED") && isAdmin,
     canCancel:
       ["DRAFT", "PENDING_APPROVAL", "APPROVED"].includes(campaign.status) &&
-      manager,
+      isAdmin,
   };
 }

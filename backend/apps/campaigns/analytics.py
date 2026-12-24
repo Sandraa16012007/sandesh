@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from datetime import timezone as utc
 
 from django.db.models import Exists, OuterRef, Prefetch, Subquery
 from django.db.models.fields.json import KeyTextTransform
@@ -128,8 +129,11 @@ def summarize_messages(occurrences, filters):
     messages = CampaignMessage.objects.filter(occurrence__in=occurrences)
     if channel := filters.get("channel"):
         messages = messages.filter(channel=channel)
-    messages = messages.select_related("occurrence__schedule").only(
-        "id", "occurrence_id", "occurrence__schedule_id", "occurrence__schedule__campaign_id",
+    messages = messages.select_related("occurrence__schedule__campaign").only(
+        "id", "occurrence_id", "occurrence__scheduled_at",
+        "occurrence__schedule_id", "occurrence__schedule__campaign_id",
+        "occurrence__schedule__campaign__code", "occurrence__schedule__campaign__title",
+        "occurrence__schedule__campaign__status", "occurrence__schedule__campaign__audience_count_snapshot",
         "channel", "recipient_id", "status", "selected_language", "selection",
     ).prefetch_related(Prefetch("attempts", queryset=reported_attempts(), to_attr="report_attempts")).order_by("pk")
     overall = Rollup()
@@ -137,7 +141,11 @@ def summarize_messages(occurrences, filters):
     by_language = defaultdict(Rollup)
     by_provider = defaultdict(Rollup)
     by_campaign = defaultdict(Rollup)
+    by_date = defaultdict(Rollup)
     by_run = defaultdict(Rollup)
+    campaign_meta = {}
+    campaign_recipients = defaultdict(set)
+    all_targeted_recipients = set()
     for message in messages.iterator(chunk_size=500):
         attempt = canonical_attempt(message)
         mode = provider_mode(attempt)
@@ -145,15 +153,35 @@ def summarize_messages(occurrences, filters):
         if ("provider_mode" in filters and filters["provider_mode"] != mode
                 or "sent_language" in filters and filters["sent_language"] != language):
             continue
-        campaign_id = message.occurrence.schedule.campaign_id
+        campaign = message.occurrence.schedule.campaign
+        campaign_id = campaign.pk
+        if campaign_id not in campaign_meta:
+            campaign_meta[campaign_id] = {
+                "campaign_code": campaign.code,
+                "campaign_title": campaign.title,
+                "campaign_status": campaign.status,
+                "audience_count_snapshot": campaign.audience_count_snapshot,
+            }
+        campaign_recipients[campaign_id].add(message.recipient_id)
+        all_targeted_recipients.add(message.recipient_id)
+        date_key = message.occurrence.scheduled_at.astimezone(utc.utc).date().isoformat()
         for bucket in (overall, by_channel[message.channel], by_language[language], by_provider[mode],
-                       by_campaign[campaign_id], by_run[(campaign_id, message.occurrence_id)]):
+                       by_campaign[campaign_id], by_date[date_key], by_run[(campaign_id, message.occurrence_id)]):
             bucket.count(message, attempt)
     return {
-        "totals": overall.result(),
+        "totals": {**overall.result(), "targeted_recipients": len(all_targeted_recipients)},
         "by_channel": [{"channel": key, **bucket.result()} for key, bucket in sorted(by_channel.items())],
         "by_sent_language": [{"sent_language": key or None, **bucket.result()} for key, bucket in sorted(by_language.items())],
         "by_provider_mode": [{"provider_mode": key, **bucket.result()} for key, bucket in sorted(by_provider.items())],
-        "by_campaign": [{"campaign_id": key, **bucket.result()} for key, bucket in sorted(by_campaign.items())],
+        "by_date": [{"date": key, **bucket.result()} for key, bucket in sorted(by_date.items())],
+        "by_campaign": [
+            {
+                "campaign_id": key,
+                **campaign_meta[key],
+                "targeted_recipients": len(campaign_recipients[key]),
+                **bucket.result(),
+            }
+            for key, bucket in sorted(by_campaign.items())
+        ],
         "by_run": [{"campaign_id": cid, "run_id": rid, **bucket.result()} for (cid, rid), bucket in sorted(by_run.items())],
     }

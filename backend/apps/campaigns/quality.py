@@ -161,16 +161,21 @@ def submit_review(campaign, content_id, review_id, comment, request):
     _, content, review = lock_review(campaign, content_id, review_id)
     if review.status != ContentReview.Status.CHECKED:
         raise Conflict("Only checked content can be submitted for review.", code="invalid_review_state")
-    if review.report["status"] == "BLOCKED":
-        raise Conflict("Resolve blocking quality findings before submitting.", code="quality_blocked")
     if content.quality_reviews.filter(status=ContentReview.Status.CHANGES_REQUESTED).exists():
         raise Conflict("Save a new copy revision to address the review comments.", code="invalid_review_state")
+    blocked = review.report["status"] == "BLOCKED"
     review.status = ContentReview.Status.PENDING_REVIEW
     review.submitted_at = timezone.now()
     review.submitted_by = request.user
     review.submission_comment = comment
     review.save(update_fields=["status", "submitted_at", "submitted_by", "submission_comment"])
-    audit_review(AuditAction.CONTENT_REVIEW_SUBMIT, review, request)
+    audit_review(
+        AuditAction.CONTENT_REVIEW_SUBMIT,
+        review,
+        request,
+        quality_status=review.report["status"],
+        quality_override=blocked,
+    )
     return review
 
 
@@ -179,15 +184,20 @@ def decide_review(campaign, content_id, review_id, comment, request, *, approve)
     _, _, review = lock_review(campaign, content_id, review_id)
     if review.status != ContentReview.Status.PENDING_REVIEW:
         raise Conflict("Only pending content reviews can receive a decision.", code="invalid_review_state")
-    if approve and review.report["status"] == "BLOCKED":
-        raise Conflict("Resolve blocking quality findings before approving.", code="quality_blocked")
+    blocked = approve and review.report["status"] == "BLOCKED"
     review.status = ContentReview.Status.APPROVED if approve else ContentReview.Status.CHANGES_REQUESTED
     review.reviewed_at = timezone.now()
     review.reviewed_by = request.user
     review.reviewer_comment = comment
     review.save(update_fields=["status", "reviewed_at", "reviewed_by", "reviewer_comment"])
     action = AuditAction.CONTENT_REVIEW_APPROVE if approve else AuditAction.CONTENT_REVIEW_REJECT
-    audit_review(action, review, request)
+    audit_review(
+        action,
+        review,
+        request,
+        quality_status=review.report["status"],
+        quality_override=blocked,
+    )
     return review
 
 

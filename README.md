@@ -99,19 +99,19 @@ For comprehensive guides, refer to the `docs/` directory:
 - [Development Setup & Operations](docs/development-setup.md) — Workflows, real vs mock API modes, Celery, and troubleshooting.
 - [System Architecture](docs/architecture.md) — Architecture diagrams, authentication lifecycle, CSV import, and campaign approval flows.
 - [Project Structure](docs/project-structure.md) — Annotated directory tree of the frontend and backend applications.
-- [Milestone 3 Guide](docs/milestone-3-phase-1a.md) — Local setup, multilingual templates, single approval, delivery, feedback links, and dashboard analytics.
-- [Known Limitations](docs/known-limitations.md) — Incomplete master data, host OS considerations, and features reserved for later milestones.
+- [Distribution & Delivery Guide](docs/distribution-delivery.md) — Local setup, multilingual templates, single approval, delivery, feedback links, and dashboard analytics.
+- [Known Limitations](docs/known-limitations.md) — Incomplete master data, host OS considerations, and deferred features.
 - [Product Requirements Document](docs/PRD.md) — Full product specification and architecture.
 
 ## Delivery and engagement
 
-Email dispatch supports local Mailpit and allowlisted Brevo. SMS, WhatsApp and Push use simulators. The dashboard reads persisted audience, campaign and template records, and shows recent delivery and engagement metrics from the analytics API. Administrators see the full pending registration count.
+Email dispatch supports local Mailpit and allowlisted Brevo. SMS, WhatsApp and Push use simulators. The dashboard reads persisted audience, campaign and template records, and shows recent delivery and engagement metrics from the analytics API, while `/analytics` provides date-wise, campaign-wise, channel, language, and sentiment breakdowns. **Integrations** lives under **Administration** in the sidebar (alongside **Users**), and AI content generation omits the `{{department}}` placeholder. Administrators see the full pending registration count.
 
-Local Mailpit campaign email uses `campaigns@sandesh.com` and includes a seven-day response link when engagement is enabled. The local environment example points links at the frontend on port 3000. In Distribution, **Send in English anyway** uses approved English copy for eligible recipients who lack compatible copy in their preferred language. [Configuration and test steps](docs/milestone-3-phase-1a.md#test-tracking-and-english-fallback-in-mailpit)
+Local Mailpit campaign email uses `campaigns@sandesh.com` and includes a seven-day response link when engagement is enabled. The local environment example points links at the frontend on port 3000. In Distribution, **Send in English anyway** uses approved English copy for eligible recipients who lack compatible copy in their preferred language, and **Approved language previews** lets authorized dispatchers edit the final copy before delivery (syncing the linked template when editing the primary language). [Configuration and test steps](docs/distribution-delivery.md#test-tracking-and-english-fallback-in-mailpit)
 
 ---
 
-## AI Content Generation (Milestone 2, Days 1–2)
+## AI Content Generation
 
 SANDESH integrates an isolated generative AI microservice (`ai-service`) with the core Django backend and Next.js frontend to assist campaign managers in authoring targeted public communication.
 
@@ -130,14 +130,14 @@ SANDESH integrates an isolated generative AI microservice (`ai-service`) with th
   - Apply migration `campaigns.0003_generation_drafts` with `docker compose exec backend python manage.py migrate`.
 - **AI Content Studio (`/ai-studio`)**:
   - Open from the sidebar or use **Open AI Content Studio** on a campaign detail page to preselect that campaign.
-  - Choose a content type and channel hint, add optional instructions, and generate a saved draft. Use version history to review past drafts, edit the current version, or explicitly regenerate it.
+  - Choose a content type and channel hint, add optional instructions, and generate a saved draft. Use version history to review past drafts, edit the current version (including removing placeholders), or use **Shorten**, **Expand**, or **Regenerate**.
   - The studio loads saved drafts without spending Gemini quota. Generation pauses when Gemini returns a quota limit, and manual revision remains available for editable drafts.
   - See the [Day 2 studio guide](docs/ai-service.md#62-ai-content-studio-ai-studio) and [sample draft lineage](frontend/features/ai-studio/fixtures/generated-content.json).
 - **Campaign AI panel (`/campaigns/[id]`)**:
   - The **Generate with AI** tab uses the studio's saved drafts, version history, and editor for that campaign.
   - The tab also provides tone selection, multi-channel selection, and **Shorten** and **Expand** actions.
 
-## Local Translation (Milestone 2, Day 3 Phase 1)
+## Local Translation
 
 The AI service translates with AI4Bharat IndicTrans2 on CPU. The campaign API translates saved English draft titles, subjects, bodies, and channel variants into Hindi, Malayalam, Bengali, and Marathi. It stores successful results against the source version for human review, reuses those results on retry, and flags them when the draft changes. Translation runs independently of the Gemini generation provider.
 
@@ -147,7 +147,7 @@ Day 3 Phase 2 adds the **Translations** tab to AI Content Studio. Select an Engl
 
 Translation runs as durable background jobs through the dedicated `translation-worker` Compose service. Apply campaign migration `0006_translation_jobs` and recreate the AI service to switch off auto-reload. The Studio resumes job progress after refresh. See [translation operations](docs/ai-service.md#translation-operations).
 
-## Audience personalization (Milestone 2, Day 4 Phase 1)
+## Audience personalization
 
 Campaign editors can create audience-specific versions of a saved English draft for up to ten active segments in one request. The local engine adapts the tone, wording, and presentation using coarse audience groups. Each version records the exact source revision, segment, and rules used. Local personalization works with either generation provider and uses zero Gemini quota.
 
@@ -159,9 +159,9 @@ Open **AI Content Studio → Personalization** to create audience variations, in
 
 Apply migration `0008_content_tone_optimization`. Provision the pinned multilingual model once for native-language sentiment inference. The local rules also run without model weights. See the [setup, model evaluation and limitations](docs/ai-service.md#sentiment-and-tone-optimization) and the [API contract](docs/api/campaigns.md#copy-analysis-and-optimization).
 
-## Quality, compliance and content approval (Milestone 2, Day 5 Phase 1)
+## Quality, compliance and content approval
 
-The campaign API screens saved AI copy locally and stores the findings against the exact version. Campaign editors submit checked copy for review. Campaign managers and admins decide whether that version can be linked as a message template. Campaign submission and approval remain explicit steps. The frontend uses Plus Jakarta Sans throughout, with script fallbacks for multilingual copy.
+The campaign API screens saved AI copy locally and stores the findings against the exact version. Campaign editors submit checked copy for review (including **Submit anyway** when quality checks are blocked, recorded in audit history). Campaign managers and admins decide whether that version can be approved (including approving blocked checks with audit logging) and linked as a message template. Campaign submission and approval remain explicit steps. The frontend uses Plus Jakarta Sans throughout, with script fallbacks for multilingual copy.
 
 1. Rebuild and start the backend and AI service with `docker compose up -d --build backend ai-service`.
 2. Apply migration `0009_content_review` with `docker compose exec backend python manage.py migrate`. For a fresh database, run `docker compose exec backend python manage.py seed_masters` to populate template languages.
@@ -202,9 +202,9 @@ Open **AI Content Studio → Quality & Review** to screen a saved version, submi
 
 - **Central Permission Definitions**: 16 PRD permission codes defined centrally in `apps.accounts.permissions.PermissionCode` (`dashboard.view`, `users.manage`, `org.manage`, `audit.view`, `audience.view`, `audience.write`, `audience.delete`, `audience.import`, `segments.view`, `segments.write`, `campaigns.view`, `campaigns.create`, `campaigns.manage`, `templates.view`, `templates.write`, `templates.manage`).
 - **Exact Role-to-Permission Mapping (PRD 6.4)**:
-  - `ADMIN` (16 permissions): Full platform governance, user management, audit logs, audience CRUD + import, segments, campaigns, templates.
-  - `CAMPAIGN_MANAGER` (11 permissions): Audience management, segment authoring, campaign management & approval, template management.
-  - `COMMUNICATION_TEAM` (7 permissions): Content authoring (campaign drafts & templates), read-only access to audience and segments with automated contact-data masking.
+  - `ADMIN` (16 permissions): Full platform governance, user management, audit logs, audience CRUD + import, segments, campaigns (sole role for campaign approval, rejection, revert, and cancellation), templates, and analytics.
+  - `CAMPAIGN_MANAGER` (11 permissions): Audience management, segment authoring, campaign draft/template/delivery management (all channels), template management, and analytics.
+  - `COMMUNICATION_TEAM` (7 permissions): Content authoring (campaign drafts & templates), Email/SMS delivery scheduling and retry on approved campaigns, read-only access to audience and segments with automated contact-data masking, and analytics (`/analytics`).
 - **Reusable DRF Permission Classes**:
   - `HasPermission`: Denies by default unless user is active, authenticated, and possesses all view-declared permission codes.
   - `RequirePermission(code)`: Factory creating individual DRF permission classes (e.g. `HasUsersManage`, `HasDashboardView`, `HasAudienceWrite`).
@@ -439,8 +439,7 @@ docker compose exec backend python manage.py create_initial_admin
   - `Segment` stores name, description, JSON filter rules (schema version 1),
     `rules_version`, `is_active` (archived when `false`), cached `last_count`,
     `last_count_at`, creator/updater, and timestamps. Case-insensitive unique
-    name. No reference to the (not-yet-built) campaign app — the
-    campaign↔segment relationship is deferred to Milestone 2.
+    name. Campaign linkage is managed in the `campaigns` module.
 - **Rule schema (PRD 9.7.1)** — every filter key optional, absent/empty matches
   all eligible members; OR within a list, AND across keys:
   - `age_min`/`age_max` (derived from `date_of_birth`, inclusive birthday
@@ -511,8 +510,7 @@ docker compose exec backend python manage.py create_initial_admin
   | `DRAFT` / `PENDING_APPROVAL` / `APPROVED` | cancel | `CANCELLED` | required |
 
   `CANCELLED` and `COMPLETED` are terminal. Invalid transitions return
-  **HTTP 409** with error code `invalid_transition`. There is no
-  `SCHEDULED`/`ACTIVE` lifecycle in this milestone.
+  **HTTP 409** with error code `invalid_transition`.
 - **Submit guard**: target segment must exist and be active; `start_at` and
   `end_at` must be valid with a future start; objectives are required; at least
   one message template must be linked. When no template is linked the API
@@ -640,8 +638,8 @@ Comprehensive automated testing covering PRD Day 1 and Day 2 specifications:
 docker compose exec backend pytest -v
 ```
 
-- The cleanup verification passed 515 Django tests, 98 FastAPI tests, and 113 frontend tests. [Verification and baseline comparison](docs/milestone-3-phase-1a.md#cleanup-branch-verification)
-- Earlier milestone coverage inventory
+- The verification passed 515 Django tests, 98 FastAPI tests, and 113 frontend tests (with additional frontend tests added for final preview editing, standalone Shorten/Expand, and blocked-check override). [Verification and baseline comparison](docs/distribution-delivery.md#cleanup-branch-verification)
+- Detailed coverage inventory
   - `apps/accounts/tests/test_auth.py`: 17 tests (registration, login, refresh, logout, token cookies)
   - `apps/accounts/tests/test_models.py`: 9 tests (user model, constraints, role statuses)
   - `apps/accounts/tests/test_permissions.py`: 96 tests (permission codes × roles × anonymous, masking, dynamic role changes)

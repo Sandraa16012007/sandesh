@@ -308,6 +308,11 @@ def test_cohort_rates_bound_to_confirmed_messages_and_deduplicated(manager_user)
     }
     for metric in ("proxy_open_rate", "ctr", "response_rate", "participation_rate"):
         assert totals["rates"][metric]["value"] == 0.5
+    assert totals["targeted_recipients"] == 5
+    assert result["by_date"][0]["date"] == ANALYTICS_TIME.date().isoformat()
+    assert result["by_date"][0]["confirmed_reach"] == 3
+    assert result["by_campaign"][0]["campaign_code"] == "CMP-RATES"
+    assert result["by_campaign"][0]["targeted_recipients"] == 5
     assert totals["sentiment"]["statuses"] == {"classified": 1, "pending": 1, "unclassified": 0, "failed": 0}
     assert totals["sentiment"]["labels"]["positive"] == 1
     assert next(row for row in result["by_sent_language"] if row["sent_language"] == "hi")["fallback_messages"] == 1

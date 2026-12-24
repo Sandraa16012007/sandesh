@@ -122,13 +122,15 @@ def test_ai_generate_forbidden_for_user_without_permission(draft_campaign, comm_
         assert response.status_code == status.HTTP_403_FORBIDDEN
 
 
-def test_ai_generate_forbidden_for_other_user_draft(draft_campaign, other_comm_user):
-    """A creator cannot trigger generation for another creator's draft."""
-    client = APIClient()
-    client.force_authenticate(user=other_comm_user)
-    url = f"/api/v1/campaigns/{draft_campaign.pk}/generate"
-    response = client.post(url, data={})
-    assert response.status_code == status.HTTP_403_FORBIDDEN
+def test_ai_generate_allowed_for_other_user_draft(draft_campaign, other_comm_user):
+    """Communication team members can trigger generation for any draft campaign."""
+    with patch("urllib.request.urlopen") as mock_urlopen:
+        mock_urlopen.return_value = _make_http_response(MOCK_AI_SERVICE_RESPONSE)
+        client = APIClient()
+        client.force_authenticate(user=other_comm_user)
+        url = f"/api/v1/campaigns/{draft_campaign.pk}/generate"
+        response = client.post(url, data={}, format="json")
+        assert response.status_code == status.HTTP_200_OK
 
 
 def test_ai_generate_allowed_for_manager_on_any_draft(draft_campaign, manager_user):
@@ -146,10 +148,12 @@ def test_ai_generate_allowed_for_manager_on_any_draft(draft_campaign, manager_us
 # 2. Status Guard (Before Approval)
 # -----------------------------------------------------------------------------
 
-def test_ai_generate_rejected_after_campaign_approval(approved_campaign, comm_user):
+def test_ai_generate_rejected_after_campaign_approval(approved_campaign, comm_user, manager_user):
     client = APIClient()
     client.force_authenticate(user=comm_user)
     url = f"/api/v1/campaigns/{approved_campaign.pk}/generate"
+    assert client.post(url, data={}).status_code == status.HTTP_403_FORBIDDEN
+    client.force_authenticate(user=manager_user)
     response = client.post(url, data={})
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert "only allowed before campaign approval" in response.json()["error"]["message"]
@@ -440,12 +444,14 @@ def test_saved_content_access(generation_client, upstream, draft_campaign, appro
     other = APIClient()
     other.force_authenticate(user=other_comm_user)
     assert other.get(detail).status_code == 200
-    assert other.patch(detail, {"subject": "New title"}, format="json").status_code == 403
-    assert other.post(f"{detail}/regenerate", {}, format="json").status_code == 403
+    assert other.post(f"{detail}/regenerate", {}, format="json").status_code == 201
+    assert other.patch(detail, {"subject": "New title"}, format="json").status_code == 409
+    assert GeneratedContent.objects.count() == 2
 
     draft_campaign.status = CampaignStatus.APPROVED
     draft_campaign.save(update_fields=["status"])
     assert generation_client.get(detail).status_code == 200
-    assert generation_client.patch(detail, {"subject": "New title"}, format="json").status_code == 400
-    assert generation_client.post(f"{detail}/regenerate", {}, format="json").status_code == 400
-    assert GeneratedContent.objects.count() == upstream.call_count == 1
+    assert other.patch(detail, {"subject": "New title"}, format="json").status_code == 403
+    assert generation_client.patch(detail, {"subject": "New title"}, format="json").status_code == 403
+    assert GeneratedContent.objects.count() == 2
+    assert upstream.call_count == 2

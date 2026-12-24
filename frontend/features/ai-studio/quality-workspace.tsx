@@ -173,10 +173,10 @@ function ReviewVersion({ campaign, copy }: { campaign: Campaign; copy: ReviewCan
             {reviews.isFetching ? "Loading review reports…" : "This version needs a current quality report."}
           </p>}
           {current && <Report review={current} />}
-          {current && usable && !rejected && current.status === "CHECKED" && current.report.status !== "BLOCKED" &&
-            <Decision key={`${current.id}:submit`} mode="submit" busy={busy} save={saveDecision} />}
+          {current && usable && !rejected && current.status === "CHECKED" &&
+            <Decision key={`${current.id}:submit`} mode="submit" blocked={current.report.status === "BLOCKED"} busy={busy} save={saveDecision} />}
           {current?.status === "PENDING_REVIEW" && usable && canManage &&
-            <Decision key={`${current.id}:review`} mode="review" busy={busy} save={saveDecision} />}
+            <Decision key={`${current.id}:review`} mode="review" blocked={current.report.status === "BLOCKED"} busy={busy} save={saveDecision} />}
           {current?.status === "PENDING_REVIEW" && !canManage && <p className={muted}>Waiting for a campaign manager to decide.</p>}
           {rejected && <p className={muted}>Save a new revision to address the reviewer’s comments.</p>}
           {history.filter(({ stale }) => stale).map((report) => (
@@ -188,7 +188,7 @@ function ReviewVersion({ campaign, copy }: { campaign: Campaign; copy: ReviewCan
           {reviews.hasNextPage && <More loading={reviews.isFetching} load={() => void reviews.fetchNextPage()} />}
         </section>
       </div>
-      {canManage && !copy.stale && (
+      {canEdit && !copy.stale && (
         <section className={`${panelClass} space-y-3`}>
           <h3 className="font-semibold">Include in campaign</h3>
           {campaign.linked_templates?.filter(item => item.language === copy.language).map(item =>
@@ -239,21 +239,30 @@ function Report({ review }: { review: ContentReview }) {
   );
 }
 
-function Decision({ mode, busy, save }: {
-  mode: "submit" | "review"; busy: boolean;
+function Decision({ mode, blocked = false, busy, save }: {
+  mode: "submit" | "review"; blocked?: boolean; busy: boolean;
   save: (action: "submit" | "approve" | "reject", comment: string) => Promise<void>;
 }) {
   const [comment, setComment] = useState("");
   return <div className="space-y-3 border-t border-[#E3E1F1] pt-3">
+    {blocked && (
+      <p className="text-xs text-[#9A3412]">
+        Quality checks returned a blocked status. You can still {mode === "submit" ? "submit" : "approve"} this copy; the override will be recorded in audit history.
+      </p>
+    )}
     <label className={label}>
       {mode === "submit" ? "Submission comment (optional)" : "Reviewer comment (required to request changes)"}
       <textarea className={`${fieldClass} min-h-20 resize-y`} maxLength={2000} value={comment}
         onChange={(event) => setComment(event.target.value)} disabled={busy} />
     </label>
     {mode === "submit" ? (
-      <Button type="button" size="sm" disabled={busy} onClick={() => void save("submit", comment.trim())}>Submit for review</Button>
+      <Button type="button" size="sm" disabled={busy} onClick={() => void save("submit", comment.trim())}>
+        {blocked ? "Submit anyway" : "Submit for review"}
+      </Button>
     ) : <div className="flex flex-wrap gap-2">
-      <Button type="button" size="sm" disabled={busy} onClick={() => void save("approve", comment.trim())}>Approve content</Button>
+      <Button type="button" size="sm" disabled={busy} onClick={() => void save("approve", comment.trim())}>
+        {blocked ? "Approve anyway" : "Approve content"}
+      </Button>
       <Button type="button" size="sm" variant="outline" disabled={busy || !comment.trim()}
         onClick={() => void save("reject", comment.trim())}>Request changes</Button>
     </div>}

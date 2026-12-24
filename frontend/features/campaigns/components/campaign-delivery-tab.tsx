@@ -8,6 +8,8 @@ import { ConfirmActionDialog } from "@/features/users/components/confirm-action-
 import { InlineAlert } from "@/features/users/components/inline-alert";
 import { Modal } from "@/features/users/components/modal";
 import { DELIVERY_STATUSES, DISTRIBUTION_CHANNELS, type DeliveryFilters, type DeliveryStatus, type DistributionChannel } from "@/types/distribution";
+import { usePermission } from "@/hooks";
+import { useAppSelector } from "@/lib/store";
 import { useDistributionResource } from "../hooks/useDistributionResource";
 import {
   CHANNEL_LABEL, SIMULATION_LABEL, DistributionPanel, StatusBadge, controlClass, formatInstant, labelClass, languageName, reasonName, stateName,
@@ -63,6 +65,13 @@ function RunDelivery({ campaignId, runId, languages, refreshRuns }: {
   const totals = current?.delivery_totals ?? {};
   const statuses = DELIVERY_STATUSES.filter(status => (totals[status] ?? 0) > 0 || ["ACCEPTED", "DELIVERED", "SIMULATED", "UNKNOWN"].includes(status));
 
+  const canManageAll = usePermission("campaigns.manage");
+  const userRole = useAppSelector((state) => state.auth.user?.role);
+  const isCommTeam = userRole === "COMMUNICATION_TEAM";
+  const canCancelSchedule =
+    Boolean(current?.schedule_cancellable) &&
+    (canManageAll || (isCommTeam && Boolean(current?.channels.every((c) => c === "EMAIL" || c === "SMS"))));
+
   function updateFilter<K extends keyof DeliveryFilters>(key: K, value: DeliveryFilters[K]) {
     setPage(1);
     setFilters(previous => ({ ...previous, [key]: value || undefined }));
@@ -77,8 +86,8 @@ function RunDelivery({ campaignId, runId, languages, refreshRuns }: {
   return <>
     <DistributionPanel title={`Run #${runId}`} action={<div className="flex flex-wrap gap-2">
       <Button type="button" variant="outline" size="sm" onClick={refresh}>Refresh delivery</Button>
-      {current?.schedule_cancellable && <Can permission="campaigns.manage"><Button type="button" size="sm" variant="danger"
-        onClick={() => setAction({ kind: "cancel", scheduleId: current.schedule_id })}>Cancel schedule</Button></Can>}
+      {canCancelSchedule && current && <Button type="button" size="sm" variant="danger"
+        onClick={() => setAction({ kind: "cancel", scheduleId: current.schedule_id })}>Cancel schedule</Button>}
     </div>}>
       {notice && <InlineAlert tone="success" onDismiss={() => setNotice("")}>{notice}</InlineAlert>}
       {run.error && <InlineAlert tone="error" title="Could not load run details">{run.error.message}</InlineAlert>}
@@ -142,8 +151,10 @@ function RunDelivery({ campaignId, runId, languages, refreshRuns }: {
             <td className="px-3 py-3"><span title={row.reason_code}>{row.reason_code ? reasonName(row.reason_code) : "—"}</span>
               {!!row.missing_placeholders?.length && <p className="text-xs text-[#5B607A]">{row.missing_placeholders.join(", ")}</p>}
               <Can permission="campaigns.manage"><Button type="button" size="sm" variant="ghost" className="mt-1" onClick={() => setViewMessage(row.id)}>View message</Button></Can>
-              {row.retry_available && <Can permission="campaigns.manage"><Button type="button" size="sm" variant="outline" className="mt-1"
-                onClick={() => setAction({ kind: "retry", messageId: row.id, runId })}>Retry delivery</Button></Can>}</td>
+              {row.retry_available && (canManageAll || (isCommTeam && (row.channel === "EMAIL" || row.channel === "SMS"))) && (
+                <Button type="button" size="sm" variant="outline" className="mt-1"
+                  onClick={() => setAction({ kind: "retry", messageId: row.id, runId })}>Retry delivery</Button>
+              )}</td>
           </tr>)}</tbody>
         </table>
       </div>}
@@ -201,7 +212,7 @@ function MessageContent({ campaignId, runId, messageId, onClose }: { campaignId:
       {data.mock_engagement_available && <div className="space-y-2">
         {fixture.error && <InlineAlert tone="error">The local SMS link is unavailable.</InlineAlert>}
         {fixture.url ? <a className="inline-flex min-h-10 items-center font-semibold text-[#5B3FBD] underline"
-          href={fixture.url} target="_blank" rel="noreferrer">Open mock SMS link</a>
+          href={fixture.url} target="_blank" rel="noreferrer">Open SMS link</a>
           : <Button type="button" variant="outline" isLoading={fixture.loading} onClick={() => void loadFixture()}>Reveal local SMS link</Button>}
       </div>}
     </div>}

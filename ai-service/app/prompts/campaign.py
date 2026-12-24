@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from app.schemas.generation import CampaignCategoryEnum, DeliveryChannelEnum, GenerateCampaignRequest, PromptType
 
-# The 10 standard SANDESH placeholders (PRD Day 5 / apps.templates.services)
+# Standard SANDESH placeholders (PRD Day 5 / apps.templates.services)
 SANDESH_SUPPORTED_PLACEHOLDERS = [
     "recipient_name",
     "email",
@@ -17,7 +17,6 @@ SANDESH_SUPPORTED_PLACEHOLDERS = [
     "district",
     "state",
     "preferred_language",
-    "department",
     "organization_name",
     "campaign_title",
     "contact_info",
@@ -31,10 +30,9 @@ Guidelines:
 2. PERSONALIZATION: Integrate standard SANDESH placeholders using {{placeholder_name}} syntax where appropriate:
    - {{recipient_name}}: Greeting or addressing the citizen (e.g. "Dear {{recipient_name}},")
    - {{district}} / {{city}} / {{state}}: Localizing announcements (e.g. "for residents in {{district}}")
-   - {{department}}: Issuing body (e.g. "{{department}}")
    - {{organization_name}}: Organization (e.g. "{{organization_name}}")
    - {{contact_info}}: Helpline, email, or website (e.g. "Helpline: {{contact_info}}")
-   Do NOT invent non-standard placeholders. Use only the supported_placeholders in the campaign brief.
+   Do NOT use {{department}} or invent non-standard placeholders. Use only the supported_placeholders in the campaign brief.
 3. SOURCE FACTS: Use supplied facts only. Never invent dates, locations, contacts, official instructions, or eligibility.
 4. CHANNELS: Return exactly one variant per requested channel and follow the channel guidance.
 5. STRUCTURED OUTPUT: Output strictly valid JSON matching the required schema. Do not add markdown backticks outside JSON.

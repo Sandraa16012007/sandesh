@@ -79,6 +79,7 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionCode> = {
   "/audience": "audience.view",
   "/segments": "segments.view",
   "/campaigns": "campaigns.view",
+  "/analytics": "campaigns.view",
   "/integrations": "campaigns.view",
   "/ai-studio": "campaigns.view",
   "/templates": "templates.view",

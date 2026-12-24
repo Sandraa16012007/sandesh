@@ -2,17 +2,20 @@
 
 from datetime import timezone as utc
 
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Count, Prefetch
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import serializers, viewsets
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 
-from apps.accounts.permissions import HasCampaignsManage, HasCampaignsView, IsAdminRole
+from apps.accounts.permissions import HasCampaignsManage, HasCampaignsView, IsAdminRole, IsCommunicationTeamRole
 from apps.audit_logs.constants import AuditAction
 
+from .approval import field_problems
 from .distribution_copy import CHANNELS, provider_readiness, reach_estimate
 from .distribution_models import CampaignDeliveryAttempt, CampaignMessage, CampaignOccurrence, CampaignSchedule, DeliveryStatus, OccurrenceStatus
 from .distribution_schedules import CADENCES, MAX_OCCURRENCES, OPEN_RUNS, cancel_schedule, create_schedule, distribution_audit, reschedule
@@ -20,7 +23,9 @@ from .distribution_worker import MAX_ATTEMPTS, retry_message, same_approval
 from .engagement_api import engagement_summary, fixture_link, has_fixture_link, private_response
 from .engagement_links import TOKEN_LENGTH, tracking_url
 from .engagement_models import EngagementLink
-from .models import Campaign
+from .models import Campaign, CampaignStatus
+from .serializers import CampaignDetailSerializer
+from .services import Conflict
 from .smoke_delivery import SMOKE_PROVIDERS, SmokeError, configured_provider, run_probe
 from .views import CampaignPagination
 
@@ -52,6 +57,13 @@ class ScheduleInput(ChannelInput):
 
 class RescheduleInput(serializers.Serializer):
     scheduled_at = UTCDateTimeField()
+
+
+class ApprovedCopyInput(serializers.Serializer):
+    template_id = serializers.IntegerField(min_value=1)
+    language = serializers.CharField(max_length=8)
+    subject = serializers.CharField(max_length=200, allow_blank=True, default="")
+    body = serializers.CharField(max_length=10000)
 
 
 class ProbeInput(serializers.Serializer):
@@ -125,6 +137,8 @@ class DeliverySerializer(DistributionSerializer):
         if (not self.context.get("retry_open") or obj.status != DeliveryStatus.FAILED
                 or not 0 < obj.attempt_count < MAX_ATTEMPTS):
             return False
+        if not self.context.get("can_manage_all_channels") and obj.channel not in COMM_TEAM_CHANNELS:
+            return False
         attempts = list(obj.attempts.all())
         return bool(attempts and attempts[-1].transient_failure)
 
@@ -142,6 +156,18 @@ class DeliveryFilter(serializers.Serializer):
     selected_language = serializers.CharField(max_length=8, required=False)
 
 
+COMM_TEAM_CHANNELS = {"EMAIL", "SMS"}
+
+
+class CanDispatchCampaign(BasePermission):
+    """Allow campaign managers/admins (all channels) or communication team (Email/SMS)."""
+
+    message = "You do not have permission to dispatch or manage deliveries for this campaign."
+
+    def has_permission(self, request, view) -> bool:
+        return HasCampaignsManage().has_permission(request, view) or IsCommunicationTeamRole().has_permission(request, view)
+
+
 class DistributionViewSet(viewsets.GenericViewSet):
     queryset = Campaign.objects.all()
     serializer_class = RunSerializer
@@ -150,10 +176,17 @@ class DistributionViewSet(viewsets.GenericViewSet):
     def get_permissions(self):
         if self.action == "test_send":
             return [IsAdminRole()]
-        if self.action in {"create_schedule", "reschedule", "cancel_schedule", "retry", "message_content",
-                           "mock_engagement_link", "revoke_engagement_link"}:
+        if self.action in {"message_content", "mock_engagement_link", "revoke_engagement_link"}:
             return [HasCampaignsManage()]
+        if self.action in {"create_schedule", "reschedule", "cancel_schedule", "retry", "update_approved_copy"}:
+            return [CanDispatchCampaign()]
         return [HasCampaignsView()]
+
+    def _require_allowed_channels(self, request, channels):
+        if HasCampaignsManage().has_permission(request, self):
+            return
+        if not channels or not set(channels) <= COMM_TEAM_CHANNELS:
+            raise PermissionDenied("Communication team members can only manage Email and SMS deliveries.")
 
     def get_serializer_context(self):
         return {**super().get_serializer_context(), "can_manage": HasCampaignsManage().has_permission(self.request, self)}
@@ -202,6 +235,7 @@ class DistributionViewSet(viewsets.GenericViewSet):
     def create_schedule(self, request, pk=None):
         serializer = ScheduleInput(data=request.data)
         serializer.is_valid(raise_exception=True)
+        self._require_allowed_channels(request, serializer.validated_data["channels"])
         schedule, created = create_schedule(pk, key=request.headers.get("Idempotency-Key"), request=request,
                                             **serializer.validated_data)
         return Response(ScheduleSerializer(schedule).data, status=201 if created else 200)
@@ -217,11 +251,15 @@ class DistributionViewSet(viewsets.GenericViewSet):
     def reschedule(self, request, pk=None, schedule_id=None):
         serializer = RescheduleInput(data=request.data)
         serializer.is_valid(raise_exception=True)
+        schedule = get_object_or_404(self.get_object().schedules, pk=schedule_id)
+        self._require_allowed_channels(request, schedule.channels)
         schedule = reschedule(pk, schedule_id, serializer.validated_data["scheduled_at"], request)
         return Response(ScheduleSerializer(schedule).data)
 
     @extend_schema(request=None, responses=ScheduleSerializer)
     def cancel_schedule(self, request, pk=None, schedule_id=None):
+        schedule = get_object_or_404(self.get_object().schedules, pk=schedule_id)
+        self._require_allowed_channels(request, schedule.channels)
         return Response(ScheduleSerializer(cancel_schedule(pk, schedule_id, request)).data)
 
     @extend_schema(responses=RunSerializer(many=True))
@@ -240,16 +278,25 @@ class DistributionViewSet(viewsets.GenericViewSet):
         rows = run.messages.filter(**filters.validated_data).order_by("pk").prefetch_related(
             Prefetch("attempts", queryset=CampaignDeliveryAttempt.objects.order_by("number")),
         )
+        can_manage_all = HasCampaignsManage().has_permission(request, self)
+        can_dispatch = CanDispatchCampaign().has_permission(request, self)
         retry_open = (
-            HasCampaignsManage().has_permission(request, self) and run.schedule.cancelled_at is None
+            can_dispatch and run.schedule.cancelled_at is None
             and run.status in {OccurrenceStatus.ACTIVE, OccurrenceStatus.COMPLETED}
             and same_approval(run.schedule.campaign, run.schedule)
             and not self.run_queryset().filter(status__in=OPEN_RUNS).exclude(schedule_id=run.schedule_id).exists()
         )
-        return self.paged(rows, DeliverySerializer, retry_open=retry_open)
+        return self.paged(rows, DeliverySerializer, retry_open=retry_open, can_manage_all_channels=can_manage_all)
 
     @extend_schema(request=None, responses={202: DeliverySerializer})
     def retry(self, request, pk=None, run_id=None, message_id=None):
+        message_obj = get_object_or_404(
+            CampaignMessage,
+            pk=message_id,
+            occurrence_id=run_id,
+            occurrence__schedule__campaign_id=pk,
+        )
+        self._require_allowed_channels(request, [message_obj.channel])
         message = retry_message(pk, run_id, message_id, request)
         return Response(DeliverySerializer(message, context=self.get_serializer_context()).data, status=202)
 
@@ -296,3 +343,70 @@ class DistributionViewSet(viewsets.GenericViewSet):
         distribution_audit(AuditAction.CAMPAIGN_DISTRIBUTION_TEST_SEND, pk, request, channel=data["channel"],
                            provider=provider, result=result["result"], dry_run=not data["send"])
         return Response({"provider": provider, "channel": data["channel"], **result}, status=status)
+
+    @extend_schema(request=ApprovedCopyInput, responses={200: CampaignDetailSerializer})
+    @transaction.atomic
+    def update_approved_copy(self, request, pk=None):
+        campaign = get_object_or_404(Campaign.objects.select_for_update(), pk=pk)
+        if campaign.status != CampaignStatus.APPROVED:
+            raise Conflict("Only approved campaigns can edit the final delivery preview.")
+        serializer = ApprovedCopyInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        link = campaign.linked_templates.select_related("template").filter(template_id=data["template_id"]).first()
+        if link is None:
+            raise ValidationError({"template_id": "Template is not linked to this campaign."})
+
+        channel = link.channel_hint_snapshot or link.template.channel_hint
+        if not HasCampaignsManage().has_permission(request, self) and channel not in (COMM_TEAM_CHANNELS | {"ANY"}):
+            raise PermissionDenied("Communication team members can only edit Email and SMS copy.")
+
+        subject = data["subject"]
+        body = data["body"]
+        problems = list(field_problems(channel, subject, body))
+        if problems:
+            errors = {}
+            for field, message in problems:
+                errors.setdefault(field, []).append(message)
+            raise ValidationError(errors)
+
+        language = data["language"]
+        variants = dict(link.variant_snapshots or {})
+        if not variants and link.snapshot_at:
+            variants[link.language_id] = {"subject": link.subject_snapshot, "body": link.content_snapshot}
+        if language != link.language_id and language not in variants:
+            raise ValidationError({"language": "Choose an approved language of the included template."})
+
+        variants[language] = {"subject": subject, "body": body}
+        link.variant_snapshots = variants
+        update_fields = ["variant_snapshots"]
+        synced_template = False
+        if language == link.language_id:
+            link.subject_snapshot = subject
+            link.content_snapshot = body
+            update_fields.extend(["subject_snapshot", "content_snapshot"])
+            template = link.template
+            template.subject = subject
+            template.content = body
+            template.updated_by = request.user
+            template.save(update_fields=["subject", "content", "updated_by", "updated_at"])
+            synced_template = True
+        if link.draft_variants:
+            draft_variants = dict(link.draft_variants)
+            if language in draft_variants:
+                draft_variants[language] = {"subject": subject, "body": body}
+                link.draft_variants = draft_variants
+                update_fields.append("draft_variants")
+        link.save(update_fields=update_fields)
+
+        distribution_audit(
+            AuditAction.CAMPAIGN_UPDATE,
+            campaign.pk,
+            request,
+            template_id=link.template_id,
+            language=language,
+            synced_template=synced_template,
+            final_preview_edit=True,
+        )
+        return Response(CampaignDetailSerializer(campaign, context={"request": request}).data)

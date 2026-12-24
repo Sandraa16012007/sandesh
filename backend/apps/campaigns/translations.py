@@ -15,7 +15,7 @@ from rest_framework.exceptions import ValidationError
 
 from apps.audit_logs.constants import AuditAction
 from apps.audit_logs.services import record_audit_event
-from apps.templates.services import extract_placeholders
+from apps.templates.services import VALID_PLACEHOLDERS, extract_placeholders
 
 from .generation import get_generated_content
 from .models import Campaign, COPY_EDITABLE_STATUSES, GeneratedContent, GenerationRequest
@@ -252,8 +252,9 @@ def revise_translation(campaign, source_id, translation_id, changes, actor):
         if field in changes and changes[field] != destination.get(field):
             if field == "subject" and channel and not original.get("subject"):
                 raise ValidationError({field: _("This channel does not have a subject to revise.")})
-            if Counter(extract_placeholders(changes[field])) != Counter(extract_placeholders(original.get(field) or "")):
-                raise ValidationError({field: _("Keep all template placeholders from the original text.")})
+            unknown = sorted(set(extract_placeholders(changes[field])) - VALID_PLACEHOLDERS)
+            if unknown:
+                raise ValidationError({field: _("Replace unsupported placeholders: %(names)s.") % {"names": ", ".join(unknown)}})
             destination[field] = changes[field]
             edited = True
     if not edited:

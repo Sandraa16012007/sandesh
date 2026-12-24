@@ -94,14 +94,36 @@ describe("Campaign distribution screens", () => {
     expect(getCampaignApi).toHaveBeenCalledWith(7);
   });
 
-  it("uses rendered estimates, approved copy, and channel-specific exclusions for read-only viewers", async () => {
+  it("allows editing approved language preview copy and syncs with backend", async () => {
+    const onRefresh = vi.fn();
+    mockApi.updateApprovedCopy.mockResolvedValue({ ...campaign });
+    mount(<CampaignDistributionTab campaign={campaign} onScheduled={vi.fn()} onRefresh={onRefresh} />, "COMMUNICATION_TEAM");
+    expect(await screen.findByText("Frozen library notice.")).toBeInTheDocument();
+    const editButtons = screen.getAllByRole("button", { name: "Edit copy" });
+    fireEvent.click(editButtons[0]);
+    fireEvent.change(screen.getByLabelText("Subject"), { target: { value: "Updated library hours" } });
+    fireEvent.change(screen.getByLabelText("Body"), { target: { value: "Updated notice body." } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(mockApi.updateApprovedCopy).toHaveBeenCalledWith(7, {
+      template_id: 5,
+      language: "en",
+      subject: "Updated library hours",
+      body: "Updated notice body.",
+    }));
+    expect(await screen.findByText("Updated notice body.")).toBeInTheDocument();
+    expect(onRefresh).toHaveBeenCalled();
+  });
+
+  it("uses rendered estimates, approved copy, and channel-specific exclusions for communication team (Email/SMS only)", async () => {
     mount(<CampaignDistributionTab campaign={campaign} onScheduled={vi.fn()} />, "COMMUNICATION_TEAM");
     expect(await screen.findByText("Distinct recipients")).toBeInTheDocument();
     expect(await screen.findByText("3 estimated rendered SMS segments")).toBeInTheDocument();
     expect(screen.getByText("Frozen library notice.")).toBeInTheDocument();
     expect(screen.getByText("पुस्तकालय का समय")).toBeInTheDocument();
     expect(screen.getByText("Missing channel contact")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Review send now" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Review send now" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "WhatsApp" })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Push" })).toBeDisabled();
     fireEvent.click(screen.getByRole("checkbox", { name: "Email" }));
     await waitFor(() => expect(mockApi.estimateReach).toHaveBeenLastCalledWith(7, ["SMS"], expect.any(AbortSignal), false));
   });
@@ -223,7 +245,7 @@ describe("Campaign distribution screens", () => {
     const sms = await screen.findByRole("region", { name: "SMS · Hindi" });
     expect(within(sms).getAllByText("Unavailable")).toHaveLength(2);
     expect(within(sms).getAllByText("0")).toHaveLength(4);
-    expect(within(sms).getByText("Mock SMS · simulated")).toBeInTheDocument();
+    expect(within(sms).getByText("SMS · sandbox")).toBeInTheDocument();
     expect(screen.getByText("Brevo · fixture")).toBeInTheDocument();
     expect(screen.getByLabelText("Ratings")).toHaveTextContent("5 out of 51");
     expect(mockApi.getEngagement).toHaveBeenCalledWith(7, 31, expect.any(AbortSignal));
@@ -239,7 +261,7 @@ describe("Campaign distribution screens", () => {
     mockApi.testProvider.mockResolvedValueOnce({ provider: "mock", result: "dry_run" })
       .mockResolvedValueOnce({ provider: "mock", result: "simulated" });
     mount(<CampaignIntegrationsTab campaignId={7} />, "ADMIN");
-    await screen.findByText("Mock SMS · local");
+    await screen.findByText("SMS · local");
     fireEvent.change(screen.getByLabelText("Test channel"), { target: { value: "SMS" } });
     fireEvent.change(screen.getByLabelText("Test destination"), { target: { value: "+12025550101" } });
     expect(screen.getByRole("button", { name: "Review test send" })).toBeDisabled();

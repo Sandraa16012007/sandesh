@@ -283,7 +283,7 @@ describe("AI Content Studio", () => {
     expect(writes(request)).toHaveLength(4);
   });
 
-  it("shows blocked reports and prevents submission and publishing", async () => {
+  it("shows blocked reports and allows submitting anyway", async () => {
     window.history.replaceState(null, "", `/ai-studio?campaign=7&tab=quality&copy=${original.id}`);
     const candidate = { ...original, kind: "DRAFT", language: "en", stale: false, translation_review_status: null };
     const request = mockApi({ quality(config) {
@@ -300,9 +300,18 @@ describe("AI Content Studio", () => {
     } });
     render(studio());
     expect(await screen.findByText("Remove identifiers.")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Submit for review" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Submit anyway" })).toBeVisible();
     expect(screen.queryByRole("button", { name: /link template/ })).not.toBeInTheDocument();
     expect(writes(request)).toEqual([]);
+  });
+
+  it("shows shorten and expand buttons in standalone AI Content Studio", async () => {
+    window.history.replaceState(null, "", "/ai-studio?campaign=7");
+    mockApi();
+    render(studio());
+    expect(await screen.findByText(original.subject)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Shorten" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Expand" })).toBeVisible();
   });
 
   it("generates a variation, analyzes its tone, compares local edits, and saves another revision", async () => {
@@ -638,7 +647,7 @@ describe("AI Content Studio", () => {
 
   it.each([
     { status: "APPROVED" as const, status_display: "Approved" },
-    { created_by: 2 },
+    { status: "CANCELLED" as const, status_display: "Cancelled" },
   ])("shows saved content with read-only permissions (%j)", async (override) => {
     const request = mockApi({ current: { ...campaign, ...override } });
     render(studio());
